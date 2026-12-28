@@ -86,6 +86,13 @@ async function runBudgetContract(db, label) {
   await assert.rejects(() => confirmQuote(db, { projectId: 'pb1', quoteId: expired.id, idempotencyKey: 'exp-key', now }), (e) => e instanceof DomainError && e.code === 'CONFLICT');
   assert.equal((await getQuoteRecord(db, expired.id)).status, 'open');
 
+  // A zero-cost quote cannot create a reservation (amount must be positive): explicit 400, not a DB error.
+  const free = await createQuote(db, { projectId: 'pb1', digest: 'digest-free', rateVersion: 'rates-v1', expiresAt: future, items: [{ skillId: 'style', operation: 'derive.local', route: 'local', zone: 'internal', quantity: 1, unitAmount: 0 }] });
+  assert.equal(free.reserveCeiling, 0);
+  await assert.rejects(() => confirmQuote(db, { projectId: 'pb1', quoteId: free.id, idempotencyKey: 'free-key', now }), (e) => e instanceof DomainError && e.code === 'VALIDATION_FAILED');
+  assert.equal((await getQuoteRecord(db, free.id)).status, 'open');
+  assert.equal((await getBudgetSummary(db, 'pb1')).committed, 46);
+
   // Insufficient budget is BUDGET_EXCEEDED and leaves no reservation or ledger row.
   const tooBig = await createQuote(db, { projectId: 'pb1', digest: 'digest-big', rateVersion: 'rates-v1', expiresAt: future, items: [{ skillId: 's', operation: 'o', route: 'r', zone: 'external', quantity: 1, unitAmount: 55 }] });
   await assert.rejects(() => confirmQuote(db, { projectId: 'pb1', quoteId: tooBig.id, idempotencyKey: 'big-key', now }), (e) => e instanceof DomainError && e.code === 'BUDGET_EXCEEDED' && e.details.available === 54);
@@ -141,6 +148,12 @@ async function runBudgetContract(db, label) {
   await assert.rejects(() => postLedgerEntry(db, { projectId: 'pb1', entryType: 'adjust', amount: 0 }), (e) => e instanceof DomainError && e.code === 'VALIDATION_FAILED');
   await assert.rejects(() => postLedgerEntry(db, { projectId: 'pb1', entryType: 'reserve', amount: 5 }), (e) => e instanceof DomainError && e.code === 'VALIDATION_FAILED');
   await assert.rejects(() => postLedgerEntry(db, { projectId: 'pb2', reservationId: first.reservation.id, entryType: 'refund', amount: -1 }), (e) => e instanceof DomainError && e.code === 'VALIDATION_FAILED');
+  // Guard rails: refund cap, settled-only refunds, matching reservation quote, one currency per project.
+  await assert.rejects(() => postLedgerEntry(db, { projectId: 'pb1', reservationId: first.reservation.id, quoteId: q1b.id, entryType: 'refund', amount: -1 }), (e) => e instanceof DomainError && e.code === 'VALIDATION_FAILED');
+  await assert.rejects(() => postLedgerEntry(db, { projectId: 'pb1', reservationId: first.reservation.id, entryType: 'refund', amount: -36 }), (e) => e instanceof DomainError && e.code === 'VALIDATION_FAILED');
+  await assert.rejects(() => postLedgerEntry(db, { projectId: 'pb1', reservationId: over.reservation.id, entryType: 'refund', amount: -8 }), (e) => e instanceof DomainError && e.code === 'VALIDATION_FAILED');
+  await assert.rejects(() => postLedgerEntry(db, { projectId: 'pb1', entryType: 'dispute', amount: 1, currency: 'USD' }), (e) => e instanceof DomainError && e.code === 'VALIDATION_FAILED');
+  await assert.rejects(() => postLedgerEntry(db, { projectId: 'pb1', entryType: 'dispute', amount: 1, currency: 'RMBX' }), (e) => e instanceof DomainError && e.code === 'VALIDATION_FAILED');
   summary = await getBudgetSummary(db, 'pb1');
   assert.equal(summary.spent, 42);
   assert.equal(summary.disputed, 2);
@@ -206,8 +219,9 @@ test('sqlite: P1-07 budget, reservations and ledger contract (local default driv
   }
 });
 
-test('postgres: P1-07 budget, reservations and ledger contract (online / CI driver)', { skip: !process.env.DATABASE_URL }, async () => {
-  const url = process.env.DATABASE_URL;
+const pgUrl = process.env.DATABASE_URL && !/^sqlite:/i.test(process.env.DATABASE_URL) ? process.env.DATABASE_URL : undefined;
+test('postgres: P1-07 budget, reservations and ledger contract (online / CI driver)', { skip: !pgUrl }, async () => {
+  const url = pgUrl;
   const schema = 'acme_budget_' + randomUUID().replace(/-/g, '').slice(0, 12);
   const admin = new pg.Pool({ connectionString: url });
   await admin.query('CREATE SCHEMA ' + schema);

@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { runMigrations, loadMigrations, defaultMigrationsDir } from '../dist/db/migrate.js';
 
-const url = process.env.DATABASE_URL;
+const url = process.env.DATABASE_URL && !/^sqlite:/i.test(process.env.DATABASE_URL) ? process.env.DATABASE_URL : undefined;
 
 /** Each test runs in its own throwaway schema so shared CI databases never collide. */
 async function withSchema(fn) {

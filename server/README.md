@@ -28,7 +28,7 @@ Environment: `HOST`, `PORT` (8787), `LOG_LEVEL`, `SQLITE_PATH`, `DATABASE_URL`.
 - `budget_reservation` — one per quote, per-project idempotency key, `settled_amount` may exceed `amount` (overage is recorded truthfully).
 - `ledger_entry` — append-only signed changes to committed budget: `reserve +R`, `release -X`, `settle +actual`, `refund -X`, `dispute +X`, `adjust ±X`. UPDATE/DELETE are rejected by triggers on both drivers; SQLite tables are `STRICT` so money stays integer.
 
-`npm test` runs the same domain contract (`test/domain-schema.test.mjs`) against SQLite locally and against PostgreSQL when `DATABASE_URL` is set (CI).
+`npm test` runs the same domain contracts (`test/domain-schema.test.mjs`, `test/budget-ledger.test.mjs`) against SQLite locally and against PostgreSQL when `DATABASE_URL` is a PostgreSQL URL (CI). A `DATABASE_URL` starting with `sqlite:` selects SQLite and skips the PostgreSQL suites.
 
 ## Budget and ledger (P1-07)
 

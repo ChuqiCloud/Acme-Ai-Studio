@@ -369,6 +369,10 @@ export async function confirmQuote(
     }
 
     const reservationId = randomUUID();
+    if (quote.reserveCeiling <= 0) {
+      // budget_reservation.amount must be positive; a zero-cost quote needs no hold and cannot be confirmed here.
+      throw new DomainError('VALIDATION_FAILED', 'quote has a zero reserve ceiling and needs no reservation', { reserveCeiling: quote.reserveCeiling });
+    }
     await tx.query(
       'INSERT INTO budget_reservation (id, project_id, quote_id, idempotency_key, amount) VALUES (?, ?, ?, ?, ?)',
       [reservationId, input.projectId, input.quoteId, input.idempotencyKey, quote.reserveCeiling],
@@ -560,8 +564,16 @@ export async function postLedgerEntry(
   if (input.entryType !== 'refund' && input.entryType !== 'dispute' && input.entryType !== 'adjust') {
     throw new DomainError('VALIDATION_FAILED', 'entryType must be refund, dispute or adjust');
   }
+  const currency = input.currency ?? 'CNY';
+  if (!/^[A-Za-z]{3}$/.test(currency)) {
+    throw new DomainError('VALIDATION_FAILED', 'currency must be a 3-letter code');
+  }
   return db.transaction(async (tx) => {
     await requireProject(tx, input.projectId);
+    const mixed = await tx.query<{ currency: string }>('SELECT DISTINCT currency FROM ledger_entry WHERE project_id = ?', [input.projectId]);
+    if (mixed.rows.some((row) => row.currency !== currency)) {
+      throw new DomainError('VALIDATION_FAILED', 'project ledger already uses another currency', { currency, existing: mixed.rows.map((r) => r.currency) });
+    }
     if (input.reservationId) {
       const res = await tx.query<{ project_id: string }>('SELECT project_id FROM budget_reservation WHERE id = ?', [input.reservationId]);
       if (res.rows.length === 0) throw new DomainError('NOT_FOUND', 'reservation not found', { reservationId: input.reservationId });
@@ -575,6 +587,28 @@ export async function postLedgerEntry(
       if (quote.rows[0]?.project_id !== input.projectId) {
         throw new DomainError('VALIDATION_FAILED', 'quote belongs to another project', { quoteId: input.quoteId });
       }
+      if (input.reservationId) {
+        const resQuote = await tx.query<{ quote_id: string }>('SELECT quote_id FROM budget_reservation WHERE id = ?', [input.reservationId]);
+        if (resQuote.rows[0] && resQuote.rows[0].quote_id !== input.quoteId) {
+          throw new DomainError('VALIDATION_FAILED', 'quote does not match the reservation', { quoteId: input.quoteId, reservationQuote: resQuote.rows[0].quote_id });
+        }
+      }
+    }
+    if (input.entryType === 'refund' && input.reservationId) {
+      const res = await tx.query<{ status: string; settled_amount: number | string | null }>('SELECT status, settled_amount FROM budget_reservation WHERE id = ?', [input.reservationId]);
+      const settled = res.rows[0];
+      if (!settled || settled.status !== 'settled') {
+        throw new DomainError('VALIDATION_FAILED', 'refund requires a settled reservation', { reservationId: input.reservationId });
+      }
+      const settledAmount = toNumber(settled.settled_amount ?? 0);
+      const refunds = await tx.query<{ total: number | string | null }>(
+        "SELECT SUM(amount) AS total FROM ledger_entry WHERE reservation_id = ? AND entry_type = 'refund'",
+        [input.reservationId],
+      );
+      const alreadyRefunded = Math.abs(toNumber(refunds.rows[0]?.total ?? 0));
+      if (alreadyRefunded + Math.abs(input.amount) > settledAmount) {
+        throw new DomainError('VALIDATION_FAILED', 'refund exceeds the settled amount', { settledAmount, alreadyRefunded, requested: Math.abs(input.amount) });
+      }
     }
     const id = randomUUID();
     await appendLedgerInternal(tx, {
@@ -584,7 +618,7 @@ export async function postLedgerEntry(
       quoteId: input.quoteId ?? null,
       entryType: input.entryType,
       amount: input.amount,
-      currency: input.currency ?? 'CNY',
+      currency,
       note: input.note ?? '',
     });
     const row = await tx.query<LedgerRow>('SELECT * FROM ledger_entry WHERE id = ?', [id]);

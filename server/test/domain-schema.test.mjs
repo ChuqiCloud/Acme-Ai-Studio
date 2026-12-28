@@ -189,8 +189,9 @@ test('sqlite: P1 domain tables contract (local default driver)', async () => {
   }
 });
 
-test('postgres: P1 domain tables contract (online / CI driver)', { skip: !process.env.DATABASE_URL }, async () => {
-  const url = process.env.DATABASE_URL;
+const pgUrl = process.env.DATABASE_URL && !/^sqlite:/i.test(process.env.DATABASE_URL) ? process.env.DATABASE_URL : undefined;
+test('postgres: P1 domain tables contract (online / CI driver)', { skip: !pgUrl }, async () => {
+  const url = pgUrl;
   const schema = 'acme_domain_' + randomUUID().replace(/-/g, '').slice(0, 12);
   const admin = new pg.Pool({ connectionString: url });
   await admin.query('CREATE SCHEMA ' + schema);
