@@ -809,7 +809,7 @@ export async function freezeSkillQuote(db: Database, actor: Actor, input: Freeze
 }
 
 /** Reads one frozen quote. Members with budget visibility may see it; others may not. */
-export async function readFrozenQuote(db: Database, actor: Actor, quoteId: string): Promise<FrozenQuote> {
+export async function readFrozenQuote(db: DbExecutor, actor: Actor, quoteId: string): Promise<FrozenQuote> {
   const rows = await db.query<{ project_id: string }>('SELECT project_id FROM quote WHERE id = ?', [quoteId]);
   const project = rows.rows[0];
   if (project === undefined) throw new DomainError('NOT_FOUND', 'quote not found', { quoteId });
@@ -821,7 +821,7 @@ export async function readFrozenQuote(db: Database, actor: Actor, quoteId: strin
  * Re-checks everything a frozen quote was bound to (task P2-06). The caller decides what to do;
  * this only reports the differences so the client can show exactly what changed and re-plan.
  */
-export async function checkFrozenQuoteFreshness(db: Database, actor: Actor, quoteId: string, now: Date = new Date()): Promise<FreshnessReport> {
+export async function checkFrozenQuoteFreshness(db: DbExecutor, actor: Actor, quoteId: string, now: Date = new Date()): Promise<FreshnessReport> {
   const quote = await readFrozenQuote(db, actor, quoteId);
   const differences: FreshnessDifference[] = [];
   const policy = await getProjectPolicy(db, quote.projectId);

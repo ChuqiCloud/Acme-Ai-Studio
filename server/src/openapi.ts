@@ -1415,6 +1415,42 @@ export function buildOpenApi(version: string) {
           },
         },
       },
+      '/v1/projects/{projectId}/skill-quotes/{quoteId}/confirm': {
+        post: {
+          operationId: 'confirmSkillQuoteBatch',
+          summary: 'Confirm one frozen quote as a batch: reserve its full ceiling once, atomically, and write the dispatch intent to the outbox in the same transaction. The quote digest, actor, permission version, project and egress policy version, rate versions, routes, effective skill releases and the remaining budget are re-checked inside the transaction, so a quote that moved is refused with REQUOTE_REQUIRED and the located differences instead of running on stale terms. The Idempotency-Key header is required: the same key with the same quote returns the existing reservation (200, replayed true), the same key with another quote is 409, and a different key for an already confirmed quote is 409.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'quoteId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'Idempotency-Key', in: 'header', required: true, schema: { type: 'string' }, description: 'Client-chosen key, 1..200 characters. Repeats replay the same reservation.' },
+          ],
+          requestBody: { required: false, content: json('ConfirmBatchRequest') },
+          responses: {
+            '201': { description: 'Batch confirmed: reservation held, ledger entry and outbox row written', content: json('BatchConfirmation') },
+            '200': { description: 'Replay: the same idempotency key returned the existing reservation', content: json('BatchConfirmation') },
+            '400': { description: 'Validation failed (missing key, empty batch, zero cost)', content: json('ErrorEnvelope') },
+            '403': { description: 'No budget_confirm permission', content: json('ErrorEnvelope') },
+            '404': { description: 'Quote not found in this project', content: json('ErrorEnvelope') },
+            '409': { description: 'The quote moved (details.code QUOTE_STALE with differences), was already confirmed with another key, or the key was reused for another quote', content: json('ErrorEnvelope') },
+            '422': { description: 'The reserve ceiling exceeds the available project budget', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/batch-confirmations/{idempotencyKey}': {
+        get: {
+          operationId: 'getBatchConfirmation',
+          summary: 'Read the batch a client already confirmed with this idempotency key, so a reconnecting tab can restore the exact reserved batch instead of confirming again. Requires budget_view.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'idempotencyKey', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          responses: {
+            '200': { description: 'Batch confirmation', content: json('BatchConfirmation') },
+            '403': { description: 'No budget visibility', content: json('ErrorEnvelope') },
+            '404': { description: 'No batch was confirmed with this key', content: json('ErrorEnvelope') },
+          },
+        },
+      },
       '/v1/projects/{projectId}/conversations': {
         get: {
           operationId: 'listConversations',
@@ -3471,6 +3507,57 @@ export function buildOpenApi(version: string) {
                 },
               },
             },
+          },
+        },
+        ConfirmBatchRequest: {
+          type: 'object', additionalProperties: false,
+          properties: {
+            idempotencyKey: { type: 'string', description: 'Alternative to the Idempotency-Key header.' },
+            note: { type: 'string', description: 'Optional operator note, recorded on the reserve ledger entry only.' },
+          },
+        },
+        BatchPlanNode: {
+          type: 'object', additionalProperties: false,
+          required: ['nodeKey', 'ordinal', 'skillPackageId', 'skillReleaseId', 'skillVersion', 'skillId', 'operation', 'shotId', 'outputSlot', 'outputIndex', 'route', 'channelId', 'region', 'modelId', 'modelVersion', 'dependsOn', 'maxStepAmount', 'inputs'],
+          properties: {
+            nodeKey: { type: 'string' }, ordinal: { type: 'integer' },
+            skillPackageId: { type: 'string' }, skillReleaseId: { type: 'string' }, skillVersion: { type: 'string' }, skillId: { type: 'string' },
+            operation: { type: 'string' }, shotId: { type: ['string', 'null'] },
+            outputSlot: { type: 'string' }, outputIndex: { type: 'integer' },
+            route: { type: 'string' },
+            channelId: { type: ['string', 'null'] }, region: { type: ['string', 'null'] },
+            modelId: { type: ['string', 'null'] }, modelVersion: { type: ['string', 'null'] },
+            dependsOn: { type: 'array', items: { type: 'string' } },
+            maxStepAmount: { type: 'integer', description: 'Per-node ceiling: this node may never be dispatched for more than the amount it was quoted at.' },
+            inputs: {
+              type: 'array',
+              items: {
+                type: 'object', additionalProperties: false,
+                required: ['slot', 'source', 'fromKey', 'assetRevisionId'],
+                properties: {
+                  slot: { type: 'string' }, source: { enum: ['skill', 'asset', 'project'] },
+                  fromKey: { type: 'string' }, assetRevisionId: { type: ['string', 'null'] },
+                },
+              },
+            },
+          },
+        },
+        BatchConfirmation: {
+          type: 'object', additionalProperties: false,
+          required: ['version', 'reservationId', 'projectId', 'quoteId', 'idempotencyKey', 'status', 'amount', 'currency', 'replayed', 'quoteDigest', 'skillPlanDigest', 'skillCompileVersion', 'policyVersion', 'permissionVersion', 'egressPolicy', 'actorUserId', 'confirmedAt', 'expiresAt', 'nodeCount', 'shotIds', 'nodes', 'outboxIds', 'budget'],
+          properties: {
+            version: { type: 'string' }, reservationId: { type: 'string' },
+            projectId: { type: 'string' }, quoteId: { type: 'string' }, idempotencyKey: { type: 'string' },
+            status: { type: 'string' }, amount: { type: 'integer' }, currency: { type: 'string' },
+            replayed: { type: 'boolean', description: 'True when the same key returned the existing reservation instead of creating one.' },
+            quoteDigest: { type: 'string' }, skillPlanDigest: { type: ['string', 'null'] }, skillCompileVersion: { type: ['string', 'null'] },
+            policyVersion: { type: 'integer' }, permissionVersion: { type: ['integer', 'null'] }, egressPolicy: { type: ['string', 'null'] },
+            actorUserId: { type: ['string', 'null'] },
+            confirmedAt: { type: 'string' }, expiresAt: { type: 'string' },
+            nodeCount: { type: 'integer' }, shotIds: { type: 'array', items: { type: 'string' } },
+            nodes: { type: 'array', items: { $ref: '#/components/schemas/BatchPlanNode' } },
+            outboxIds: { type: 'array', items: { type: 'string' } },
+            budget: { $ref: '#/components/schemas/BudgetSummary' },
           },
         },
         Conversation: {

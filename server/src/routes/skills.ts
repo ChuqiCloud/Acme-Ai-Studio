@@ -4,6 +4,7 @@ import { requireActor } from '../auth.js';
 import { DomainError } from '../domain/errors.js';
 import { requireInstanceAdmin } from '../domain/identity.js';
 import { requireProjectPermission } from '../domain/projects.js';
+import { confirmFrozenQuoteBatch, readBatchConfirmation } from '../domain/batch-confirm.js';
 import {
   getSkillRelease,
   grantSkillToProject,
@@ -281,6 +282,34 @@ export function registerSkillRoutes(app: FastifyInstance, database: Database): v
     const report = await checkFrozenQuoteFreshness(database, actor, quoteId);
     if (report.projectId !== projectId) throw new DomainError('NOT_FOUND', 'quote not found in this project', { quoteId, projectId });
     return report;
+  });
+
+  app.post('/v1/projects/:projectId/skill-quotes/:quoteId/confirm', async (request, reply) => {
+    const actor = requireActor(request);
+    const { projectId, quoteId } = request.params as { projectId: string; quoteId: string };
+    await requireProjectPermission(database, actor, projectId, 'budget_confirm');
+    const body = bodyObject(request.body);
+    const raw = request.headers['idempotency-key'] ?? body.idempotencyKey;
+    const headerKey = Array.isArray(raw) ? raw[0] : raw;
+    if (typeof headerKey !== 'string' || headerKey.trim().length === 0 || headerKey.length > 200) {
+      throw new DomainError('VALIDATION_FAILED', 'Idempotency-Key header is required', { code: 'IDEMPOTENCY_KEY_REQUIRED' });
+    }
+    if (body.note !== undefined && typeof body.note !== 'string') throw new DomainError('VALIDATION_FAILED', 'note must be a string');
+    const result = await confirmFrozenQuoteBatch(database, actor, {
+      projectId,
+      quoteId,
+      idempotencyKey: headerKey.trim(),
+      ...(typeof body.note === 'string' ? { note: body.note } : {}),
+    });
+    reply.code(result.replayed ? 200 : 201);
+    return result;
+  });
+
+  app.get('/v1/projects/:projectId/batch-confirmations/:idempotencyKey', async (request) => {
+    const actor = requireActor(request);
+    const { projectId, idempotencyKey } = request.params as { projectId: string; idempotencyKey: string };
+    await requireProjectPermission(database, actor, projectId, 'budget_view');
+    return readBatchConfirmation(database, actor, projectId, idempotencyKey);
   });
 
   app.get('/v1/projects/:projectId/skills/:packageId', async (request) => {
