@@ -30,6 +30,20 @@ Environment: `HOST`, `PORT` (8787), `LOG_LEVEL`, `SQLITE_PATH`, `DATABASE_URL`.
 
 `npm test` runs the same domain contract (`test/domain-schema.test.mjs`) against SQLite locally and against PostgreSQL when `DATABASE_URL` is set (CI).
 
+## Budget and ledger (P1-07)
+
+Routes (all return the shared error envelope `{ error: { code, message, requestId, details? } }`):
+
+- `POST /v1/projects/{projectId}/quotes` — create an `open` quote with itemized integer amounts (`amount = quantity * unitAmount`); quotes never reserve budget.
+- `GET /v1/quotes/{quoteId}` — quote with items.
+- `POST /v1/projects/{projectId}/budget/confirm` (header `Idempotency-Key`, body `{ quoteId }`) — confirms the quote once and reserves `reserveCeiling`; the same key + quote replays the same reservation, another key or another quote conflicts, insufficient budget is `422 BUDGET_EXCEEDED`.
+- `POST /v1/projects/{projectId}/reservations/{reservationId}/settle` (`{ actualAmount }`) — retires the hold and books the actual charge (overage above the hold is recorded truthfully); replaying with the same amount is idempotent.
+- `POST /v1/projects/{projectId}/reservations/{reservationId}/release` — frees the remaining hold.
+- `GET /v1/projects/{projectId}/budget` — limit, committed, held, spent, disputed, available (derived from the ledger).
+- `GET /v1/projects/{projectId}/ledger?limit=&after=` and `POST /v1/projects/{projectId}/ledger` — oldest-first ledger pages; manual `refund` (negative), `dispute` (positive) and `adjust` (non-zero) entries.
+
+Concurrent confirmations never overdraw: PostgreSQL locks the project row with `SELECT ... FOR UPDATE`, SQLite serializes transactions on its single connection. `test/budget-ledger.test.mjs` runs the same contract on SQLite locally and PostgreSQL in CI; `test/budget-api.test.mjs` covers the HTTP routes.
+
 ## Endpoints
 
 `GET /health/live`, `GET /health/ready` (`checks.database`: `ok` | `unavailable`; 503 when unavailable), `GET /openapi.json`.
@@ -43,4 +57,4 @@ discrepancy. Control endpoints: `POST /v1/admin/behavior`, `POST /v1/admin/jobs`
 `GET /v1/admin/usage/:id`, `POST /v1/admin/callbacks`, `POST /v1/admin/reset`. Run standalone with
 `npm run mock-vendor` (default `http://127.0.0.1:8799`).
 
-This is a simulator and skeleton only: no real provider calls, persistent worker recovery or production accounting.
+The mock vendor is a simulator only (no real provider calls). Durable job queue/worker recovery (P1-08), authentication and authorization (P1-02) are not implemented yet; budget and ledger persistence (P1-07) is implemented on both drivers.

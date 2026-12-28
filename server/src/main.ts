@@ -14,7 +14,7 @@ if (report.applied.length > 0) console.log('applied migrations: ' + report.appli
 
 const app = buildApp({
   logLevel: config.logLevel,
-  checkDatabase: () => database.ping(),
+  database,
 });
 
 const shutdown = async (signal: string) => {

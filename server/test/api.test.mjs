@@ -80,7 +80,13 @@ test('openapi document is 3.1 and lists probes plus the error schema', async () 
     assert.equal(doc.openapi, '3.1.0');
     assert.ok(doc.paths['/health/live']);
     assert.ok(doc.paths['/health/ready']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/quotes']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/budget/confirm']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/reservations/{reservationId}/settle']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/ledger']);
     assert.ok(doc.components.schemas.ErrorEnvelope);
+    assert.ok(doc.components.schemas.Quote);
+    assert.ok(doc.components.schemas.BudgetSummary);
   } finally {
     await app.close();
   }

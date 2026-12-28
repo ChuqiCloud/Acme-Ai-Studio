@@ -2,12 +2,13 @@ import pg from 'pg';
 
 export type Pool = pg.Pool;
 
-export function createPool(databaseUrl: string): Pool {
+export function createPool(databaseUrl: string, options: pg.PoolConfig = {}): Pool {
   return new pg.Pool({
     connectionString: databaseUrl,
     max: 10,
     idleTimeoutMillis: 10_000,
     connectionTimeoutMillis: 5_000,
+    ...options,
   });
 }
 

@@ -1,15 +1,16 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import type { Database, DbExecutor, QueryResult } from './database.js';
 import { defaultSqliteMigrationsDir, loadMigrations, type MigrationReport } from './migrate.js';
 
-export interface SqliteDatabase {
+export interface SqliteDatabase extends Database {
   kind: 'sqlite';
   path: string;
   migrate(dir?: string): Promise<MigrationReport>;
   ping(): Promise<'ok' | 'unavailable'>;
   close(): Promise<void>;
-  query<T extends Record<string, unknown> = Record<string, unknown>>(sql: string, params?: SQLInputValue[]): Promise<{ rows: T[] }>;
+  query<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<QueryResult<T>>;
 }
 
 export function isMemoryPath(path: string): boolean {
@@ -24,6 +25,20 @@ export function createSqliteDatabase(path: string): SqliteDatabase {
   db.exec('PRAGMA busy_timeout = 5000');
   db.exec('PRAGMA foreign_keys = ON');
   if (!isMemoryPath(path)) db.exec('PRAGMA journal_mode = WAL');
+
+  // node:sqlite shares one connection; serialize all access so a transaction is never interleaved
+  // with another request's statements.
+  let chain: Promise<unknown> = Promise.resolve();
+  const serialize = <T>(fn: () => Promise<T> | T): Promise<T> => {
+    const run = chain.then(fn, fn);
+    chain = run.then(() => undefined, () => undefined);
+    return run;
+  };
+  const runQuery = <T>(sql: string, params: unknown[] = []): QueryResult<T> => {
+    const raw = db.prepare(sql).all(...(params as SQLInputValue[])) as Array<Record<string, unknown>>;
+    // node:sqlite returns null-prototype rows; normalize to plain objects for callers and JSON.
+    return { rows: raw.map((row) => ({ ...row })) as unknown as T[] };
+  };
 
   const migrate = async (dir: string = defaultSqliteMigrationsDir()): Promise<MigrationReport> => {
     const files = await loadMigrations(dir);
@@ -73,11 +88,26 @@ export function createSqliteDatabase(path: string): SqliteDatabase {
     async close() {
       db.close();
     },
-    async query<T extends Record<string, unknown>>(sql: string, params: SQLInputValue[] = []) {
-      const raw = db.prepare(sql).all(...params) as Array<Record<string, unknown>>;
-      // node:sqlite returns null-prototype rows; normalize to plain objects for callers and JSON.
-      const rows = raw.map((row) => ({ ...row })) as T[];
-      return { rows };
+    query<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<QueryResult<T>> {
+      return serialize(() => runQuery<T>(sql, params));
+    },
+    transaction<T>(fn: (tx: DbExecutor) => Promise<T>): Promise<T> {
+      return serialize(async () => {
+        db.exec('BEGIN IMMEDIATE');
+        try {
+          const tx: DbExecutor = {
+            async query<R = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<QueryResult<R>> {
+              return runQuery<R>(sql, params);
+            },
+          };
+          const result = await fn(tx);
+          db.exec('COMMIT');
+          return result;
+        } catch (error) {
+          db.exec('ROLLBACK');
+          throw error;
+        }
+      });
     },
   };
 }

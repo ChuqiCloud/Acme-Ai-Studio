@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
-import { ApiError, errorBody } from './errors.js';
+import type { Database } from './db/database.js';
+import { ApiError, errorBody, statusFor } from './errors.js';
+import { DomainError } from './domain/errors.js';
 import { REDACT_PATHS, scrub, scrubText } from './logging.js';
 import { buildOpenApi } from './openapi.js';
+import { registerBudgetRoutes } from './routes/index.js';
 
 export type DatabaseCheck = () => Promise<'ok' | 'unavailable'>;
 
@@ -11,6 +14,8 @@ export interface AppOptions {
   logLevel?: string;
   /** When omitted, /health/ready reports database: 'not_configured' and the API still starts. */
   checkDatabase?: DatabaseCheck;
+  /** When provided, domain routes (P1-07 budget/ledger) are registered and readiness pings it. */
+  database?: Database;
   logger?: boolean;
   /** Test hook: receives every already-scrubbed log line written by the logger. */
   logSink?: { write(line: string): void };
@@ -70,6 +75,10 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
       reply.code(error.statusCode).send(errorBody(error.code, error.message, requestId, error.details));
       return;
     }
+    if (error instanceof DomainError) {
+      reply.code(statusFor(error.code)).send(errorBody(error.code, error.message, requestId, error.details));
+      return;
+    }
     const status = typeof (error as { statusCode?: number }).statusCode === 'number' ? (error as { statusCode: number }).statusCode : 500;
     if (status >= 400 && status < 500) {
       reply.code(400).send(errorBody('VALIDATION_FAILED', 'request is invalid', requestId));
@@ -88,9 +97,10 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   app.get('/health/ready', async (request, reply) => {
     const requestId = String(request.id);
     let database: 'ok' | 'not_configured' | 'unavailable' = 'not_configured';
-    if (options.checkDatabase) {
+    const check = options.checkDatabase ?? (options.database ? () => options.database!.ping() : undefined);
+    if (check) {
       try {
-        database = await options.checkDatabase();
+        database = await check();
       } catch {
         database = 'unavailable';
       }
@@ -101,6 +111,10 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   });
 
   app.get('/openapi.json', async () => buildOpenApi(version));
+
+  if (options.database) {
+    registerBudgetRoutes(app, options.database);
+  }
 
   return app;
 }
