@@ -3,7 +3,8 @@ node_modules/
 .env.*
 .studio/
 __pycache__/
-.impeccable/review/
+.codex/
+.impeccable/
 server/node_modules/
 server/dist/
 # local SQLite files (server/.studio/ is already ignored)

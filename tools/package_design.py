@@ -9,8 +9,6 @@ FILES = [
     "README.md",
     "PRODUCT.md",
     "DESIGN.md",
-    ".impeccable/design.json",
-    ".impeccable/surfaces/prototype-index-html.md",
     "AcmeStudio-demo.html",
     "AcmeStudio-design.html",
     "package.json",
