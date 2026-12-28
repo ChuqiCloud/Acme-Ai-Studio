@@ -1,0 +1,23 @@
+{
+  "name": "acme-ai-studio",
+  "private": true,
+  "version": "0.2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "test:ui": "node tests/ui.mjs && node tests/skill-ui.mjs",
+    "test:reader": "node tests/reader.mjs",
+    "spike": "node server/pi-spike.mjs"
+  },
+  "dependencies": {
+    "@earendil-works/pi-agent-core": "1.12.0",
+    "@earendil-works/pi-ai": "1.12.0",
+    "@earendil-works/pi-schema": "1.12.0"
+  },
+  "devDependencies": {
+    "playwright-core": "1.60.0"
+  }
+}

@@ -1,0 +1,74 @@
+#shortcuts{gap:5px}
+#shortcuts button{padding-inline:7px;gap:5px;flex:auto}
+#skillEntry{color:var(--accent)}
+#modal:has(#skillPanel){width:min(94vw,856px);max-width:none}
+#modal:has(#skillPanel) #content{padding-bottom:0}
+#skillPanel{display:grid;grid-template-columns:minmax(320px,1fr) minmax(0,1fr);gap:30px}
+#presets{display:flex;gap:6px;margin-bottom:10px}
+#presets button{flex:1;padding:7px}
+#skillShots{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px;margin-top:8px}
+#skillShots button{min-width:0;display:block;padding:2px;font-size:12px;line-height:1.6;font-variant-numeric:tabular-nums}
+#skillShots img{width:100%;display:block;aspect-ratio:16/9;border-radius:4px}
+#skillShots button[aria-pressed=false] img{opacity:.64}
+#savedCombos{margin-top:10px;font-size:13px;overflow-wrap:anywhere}
+#savedCombos summary{cursor:pointer;color:var(--accent);padding:8px 0}
+#savedCombos small{display:block;line-height:1.6}
+#comboList>div,.comboName{display:flex;align-items:center;gap:6px;padding:8px 0}
+#comboList>div{border-bottom:1px solid var(--line)}
+#comboList span,.comboName input{min-width:0;flex:1}
+#savedCombos button{min-height:36px}
+#comboNotice{color:var(--hot)}
+#content #skillChoices label{display:flex;align-items:center;gap:13px;cursor:pointer;margin:0;border-bottom:1px solid var(--line);padding:11px 3px;min-height:62px}
+#skillChoices label:hover{background:var(--field)}
+#skillChoices label:has(input:disabled){cursor:default;color:var(--muted)}
+#skillChoices input{flex:none;width:18px;height:18px;margin:0;cursor:inherit}
+#skillChoices span{flex:1}
+#skillChoices strong{font-size:14px;color:var(--ink);font-weight:550}
+#skillChoices small,.skillFooter small,.skillLine small{display:block;line-height:1.6;margin-top:2px}
+#skillChoices label>small{margin:0;flex:none}
+#skillChoices label:has(:checked)>small{color:var(--accent)}
+.skillSample h3{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:12px}
+.turnaround{margin:0 auto 12px}
+.turnaround img{display:block;width:100%;height:auto;border-radius:6px}
+.turnaround figcaption{display:grid;grid-template-columns:28fr 29fr 15fr 28fr;text-align:center;color:var(--muted);font-size:12px;margin-top:5px}
+#content .skillSample label{margin:13px 0 5px}
+#skillNote{min-height:58px;height:65px;line-height:1.55;margin-bottom:6px}
+#skillNote::placeholder{color:var(--muted)}
+#modal:has(#skillPanel){scroll-padding-block:68px 100px}
+.skillFooter{position:sticky;bottom:0;background:var(--panel);display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 0 18px;border-top:1px solid var(--line);margin-top:18px}
+.skillFooter button{min-height:40px;padding-inline:18px}
+#skillTotal{font-size:13px;color:var(--hot);line-height:1.55}
+#skillTotal b{font-size:16px}
+.skillLine{border-bottom:1px solid var(--line);padding:9px 0}
+.skillLine b{display:flex;justify-content:space-between;font-weight:550;font-size:13px}
+.skillLine b span{font-weight:400}
+.response h4,.assetHeading{font-size:14px;margin:14px 0 0;color:var(--accent);font-weight:550}
+.skillLine~details p+p{margin-top:10px}
+.skillText{white-space:pre-line}
+.palette,.locations{display:flex;margin:8px 0 16px}
+.palette span{height:24px;flex:1}
+.locations{gap:8px}
+.locations img{width:calc(50% - 4px);border-radius:6px}
+@media(min-width:811px) and (max-width:1190px){#shortcuts button{padding-inline:5px}#shortcuts button:not(#skillEntry) i{display:none}}
+@media(max-width:760px){
+  #skillPanel{display:flex;flex-direction:column;gap:18px}
+  #content #skillChoices label{padding-block:8px;min-height:54px}
+  #presets button{min-height:38px}
+  .skillFooter{padding-block:10px;gap:8px}
+  .skillFooter button{padding-inline:10px}
+  .skillFooter small{font-size:11px;line-height:1.3}
+  #skillShots button{min-height:44px}
+  #savedCombos summary{padding-block:12px}
+  #skillTotal{font-size:12px}
+  .skillSample figure{max-width:440px}
+}
+@media(max-width:440px){
+  #shortcuts button{padding-inline:4px}
+  #shortcuts button:not(#skillEntry) i{display:none}
+}
+@media(max-width:355px){
+  .skillFooter{flex-wrap:wrap}
+  .skillFooter button{width:100%}
+  #content #skillChoices label{gap:8px}
+  #presets button{padding-inline:4px;font-size:12px}
+}

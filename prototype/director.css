@@ -1,0 +1,116 @@
+#workspace{display:flex;align-items:center;gap:2px;border-radius:8px;padding:3px;background:#0b1015}
+#workspace button{border:0;gap:0;font-size:13px;padding-inline:16px;background:transparent;color:var(--muted)}
+#workspace button:hover{background:#26303a}
+#workspace button[aria-pressed=true]{background:#36414f;color:var(--ink)!important}
+#director,#simpleTools,#backBar,.simple #timeline,.simple .inspector,.simple nav,.simple .batch,.simple #filter{display:none}
+.simple #studio{display:grid;grid-template-areas:"chat main" "chat shots" "chat tools";grid-template-columns:clamp(380px,34vw,570px) minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto auto;--gutter:clamp(16px,2.2vw,42px)}
+.simple main{padding-inline:var(--gutter)}
+.simple main>.panelhead{min-height:61px}
+.simple .shots{display:block;padding:0 var(--gutter);background:#0e1216;border:0}
+.simple .shots .panelhead{display:none}
+.simple #list{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;padding:10px 0;border-top:1px solid var(--line)}
+.simple .shot{display:block;padding:2px;margin:0;border-width:2px;position:relative;overflow:hidden}
+.simple .shot.active{border-color:var(--accent)}
+.simple .shot img{display:block;width:100%;max-width:none;border-radius:4px}
+.simple .shot small{display:none}
+.simple .shot b{position:static;font-size:12px;margin:7px 2px 2px;font-weight:500;background:none;padding:0;text-align:center}
+.simple .shot.active b{color:var(--accent)}
+.simple #simpleTools{grid-area:tools;display:flex;align-items:center;gap:8px;background:#0e1216;padding:4px var(--gutter) 19px}
+#simpleTools button:last-child{margin-left:auto}
+.simple #director{grid-area:chat;background:var(--panel);display:flex;flex-direction:column;min-height:0;min-width:0;border-right:1px solid var(--line);--inset:clamp(17px,1.85vw,34px)}
+#director .panelhead{padding-inline:var(--inset);border-bottom:1px solid var(--line);min-height:61px}
+#director h1,#messages h3{display:flex;align-items:center;gap:9px}
+#director h1 i,#messages h3 i{color:var(--accent)}
+#director h1 i,#director h1 svg{width:20px;height:20px}
+#allowance{font-size:13px;padding-right:0}
+#watchAgain{display:none}
+.response small{white-space:pre-line}
+#conversation{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:22px var(--inset) 10px;scrollbar-gutter:stable}
+#conversation:focus-visible{outline-offset:-3px}
+#sceneCard{background:transparent;justify-content:flex-start;gap:14px;width:100%;text-align:left;padding:0;border:0;margin-bottom:26px}
+#sceneCard img{width:30%;max-width:140px;border-radius:6px}
+#sceneCard strong{display:block;font-size:14px;font-weight:550;margin-bottom:5px}
+#sceneCard small{display:block}
+#sceneCard:hover strong{color:var(--accent)}
+#sceneCard i,#examples i:last-child{margin-left:auto;color:var(--muted)}
+#welcome h2{font-size:22px;line-height:1.4;margin:4px 0 8px}
+#welcome p,#messages p{line-height:1.75;white-space:pre-wrap;overflow-wrap:anywhere}
+#welcome p{color:#c1ccd9}
+#examples{margin-top:17px}
+#examples button{width:100%;gap:12px;background:none;border:0;border-radius:0;min-height:50px;border-bottom:1px solid var(--line);text-align:left;justify-content:flex-start;white-space:normal;font-size:14px;padding:8px 0}
+#examples button i:first-child{color:var(--muted)}
+#examples button:hover{color:var(--accent)}
+#compose{padding:10px var(--inset) 15px}
+#compose>small{display:block;text-align:center;margin-top:9px}
+#shortcuts{display:flex;gap:8px;margin-bottom:11px}
+#shortcuts button{padding-inline:10px;font-size:12px;min-height:34px}
+#composer{background:var(--field);border:1px solid #465362;border-radius:12px;padding:10px 12px}
+#composer:focus-within{border-color:var(--accent)}
+#request{display:block;resize:none;min-height:0;height:72px;border:none;outline:none;font-size:14px;line-height:1.65;padding:1px 2px;background:none}
+#request::placeholder{color:#aebccc}
+#composer select{background:#181f27;font-size:13px;width:auto;max-width:67%;padding:6px 7px;min-height:35px}
+#send{min-height:36px;padding-inline:14px}
+#send:disabled{color:#c0c9d4;background:#3a4654}
+#messages{display:flex;flex-direction:column;gap:18px}
+#messages:empty{display:none}
+#messages p.user{background:#2c3846;border-radius:12px;align-self:flex-end;max-width:92%;padding:9px 14px}
+#messages h3{margin-bottom:7px}
+#messages .response{line-height:1.65;min-width:0}
+.response .operations{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:center}
+.response .item{padding:10px 0;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px}
+.response .item img{width:69px}
+.response .item small,.response .item div{overflow-wrap:anywhere;font-size:12px}
+.response .item b{font-size:13px}
+.response details{margin:9px 0 0;overflow-wrap:anywhere;font-size:13px}
+.response summary{cursor:pointer;color:var(--blue);padding:5px 0}
+.response .total{font-size:13px;display:block;color:var(--muted);margin-top:8px}
+.response .total strong{color:var(--ink);font-size:15px}
+.response .item button{padding-inline:9px}
+.response .result{margin:6px 0 0}
+.response .warn{color:var(--hot);font-size:13px}
+#messages .response:last-child{padding-bottom:8px}
+@media(min-width:1100px){.simple #takes{min-height:90px}.simple #transport{padding-block:10px}}
+@media(max-height:810px){.simple main>.panelhead,#director .panelhead{min-height:48px}#conversation{padding-top:14px}#sceneCard{margin-bottom:16px}#examples{margin-top:8px}#examples button{min-height:43px}#request{height:53px}.simple #simpleTools{padding-bottom:10px}#compose{padding-bottom:10px}}
+@media(max-width:1110px){header .brand{font-size:0;gap:0}.simple .shot b{margin:0;position:absolute;left:6px;bottom:6px;background:#0d141ddd;border-radius:3px;padding:2px 4px;font-size:0}.simple .shot b span{font-size:11px;margin:0}.simple #list{gap:4px}#workspace button{padding-inline:10px}header{gap:9px}header .wide{display:none}.simple #shotName small{display:none}.simple #studio{--gutter:14px}.simple #takes h3{display:none}.simple #compare i{display:none}}
+@media(max-width:945px){.simple #studio{grid-template-columns:360px minmax(0,1fr)}.simple .take{width:67px}.simple .takeActions button{padding-inline:6px}.simple .ratio{display:none}.simple .takeActions{gap:4px}.simple #simpleTools{gap:3px}}
+@media(max-width:810px),(max-width:1100px) and (orientation:portrait){
+  header{gap:7px}.brand svg{width:24px}.sep,header .wide{display:none}
+  #workspace{margin-left:auto}header .actions{gap:4px;margin-left:6px}
+  #workspace button{font-size:13px;min-height:34px;padding-inline:11px}
+  .simple #studio{display:flex;height:calc(100dvh - 55px);min-height:410px;padding:0;--gutter:var(--pad)}
+  .simple #director{width:100%;max-width:760px;margin:0 auto;flex:1;border:0;--inset:clamp(15px,4.6vw,30px)}
+  .simple:not(.watch) :is(main,.shots,#simpleTools),.simple.watch #director{display:none}
+  .simple.watch #studio{height:auto}
+  .simple.watch #backBar{display:flex;justify-content:space-between;border-bottom:1px solid var(--line);padding-block:4px}
+  .simple #simpleTools{order:3;padding-top:8px;padding-bottom:calc(16px + env(safe-area-inset-bottom));flex-wrap:wrap}
+  .simple .shot{width:87px;flex-shrink:0}
+  .simple #list{display:flex;gap:6px}
+  .simple .shot b{position:absolute}
+  #director .panelhead{min-height:50px}
+  #director h1{font-size:15px}
+  #watchAgain:not([hidden]){display:flex;padding-inline:3px;color:var(--accent)}
+  #conversation{padding-top:14px;scrollbar-gutter:auto}
+  #sceneCard{margin-bottom:20px}
+  #welcome h2{font-size:20px}
+  #sceneCard img{width:32%}
+  #examples button{min-height:46px}
+  #compose{padding-bottom:calc(9px + env(safe-area-inset-bottom))}
+  #shortcuts{gap:6px;margin-bottom:9px}
+  #shortcuts button{font-size:12px;flex:1;gap:5px;padding:5px;min-height:38px}
+  #request{font-size:16px;height:63px}
+  #send,#composer select{min-height:40px}
+  nav button{padding-inline:0;min-width:0}
+  .response .operations button{min-height:40px}
+}
+@media(max-width:570px){#workspace span,header .demo{display:none}header .project{font-size:14px}header .actions{margin:0;gap:0}header .solid{padding:6px 8px}header .solid i{display:none}#simpleTools button{padding-inline:6px}}
+@media(max-width:375px){header{gap:5px}#workspace button{padding-inline:8px}.simple .take{width:59px}#simpleTools .flat i{display:none}#shortcuts button i{display:none}.response .item{gap:7px}.response .item img{width:53px}}
+@media(max-width:340px){header .brand{display:none}}
+@media(max-height:680px){
+  #sceneCard img{max-width:76px}
+  #sceneCard{margin-bottom:10px}
+  #examples button{min-height:39px}
+  #welcome h2{font-size:18px;margin-bottom:4px}
+  #request{height:50px}
+}
+@media(prefers-reduced-motion:no-preference){.simple .shot{transition:background-color .16s ease-out,border-color .16s ease-out}}
+

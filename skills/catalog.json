@@ -1,0 +1,8 @@
+[
+  {"id":"breakdown","title":"剧本拆镜","version":"1.0.0","kind":"local","scope":"batch","units":1,"after":[],"inputs":["script","shots"],"output":"shotNotes","tool":"derive.local"},
+  {"id":"style","title":"统一画风","version":"1.0.0","kind":"local","scope":"batch","units":1,"after":[],"inputs":["styleReference","brief"],"output":"styleGuide","tool":"derive.local"},
+  {"id":"character","title":"角色多视图","version":"1.0.0","kind":"image","scope":"batch","units":4,"after":["breakdown","style"],"inputs":["identity","look","styleGuide"],"output":"characterSheet","tool":"image.reference"},
+  {"id":"scene","title":"场景参考","version":"1.0.0","kind":"image","scope":"batch","units":2,"after":["breakdown","style"],"inputs":["location","time","styleGuide"],"output":"sceneRefs","tool":"image.reference"},
+  {"id":"board","title":"分镜构图","version":"1.0.0","kind":"image","scope":"shot","units":1,"after":["breakdown","style","character","scene"],"inputs":["shotNotes","styleGuide","sceneRefs","characterSheet?"],"output":"boardFrame","tool":"image.reference"},
+  {"id":"motion","title":"镜头试拍","version":"1.0.0","kind":"video","scope":"shot","units":5,"after":["board"],"inputs":["boardFrame","camera","duration"],"output":"videoTake","tool":"video.firstFrame"}
+]

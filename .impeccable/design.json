@@ -1,0 +1,563 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-28T12:12:22Z",
+  "title": "Design System: Acme AI Studio",
+  "extensions": {
+    "colorMeta": {
+      "accent": {
+        "role": "primary",
+        "displayName": "琥珀",
+        "tonalRamp": [
+          "oklch(15% 0.0388 71.6)",
+          "oklch(26% 0.0712 71.6)",
+          "oklch(38% 0.1035 71.6)",
+          "oklch(49% 0.1229 71.6)",
+          "oklch(61% 0.1294 71.6)",
+          "oklch(72% 0.1164 71.6)",
+          "oklch(84% 0.0841 71.6)",
+          "oklch(95% 0.0323 71.6)"
+        ]
+      },
+      "ok": {
+        "role": "secondary",
+        "displayName": "青绿",
+        "tonalRamp": [
+          "oklch(15% 0.0338 177.3)",
+          "oklch(26% 0.0620 177.3)",
+          "oklch(38% 0.0901 177.3)",
+          "oklch(49% 0.1071 177.3)",
+          "oklch(61% 0.1127 177.3)",
+          "oklch(72% 0.1014 177.3)",
+          "oklch(84% 0.0732 177.3)",
+          "oklch(95% 0.0282 177.3)"
+        ]
+      },
+      "hot": {
+        "role": "secondary",
+        "displayName": "浅金",
+        "tonalRamp": [
+          "oklch(15% 0.0329 72.9)",
+          "oklch(26% 0.0602 72.9)",
+          "oklch(38% 0.0876 72.9)",
+          "oklch(49% 0.1041 72.9)",
+          "oklch(61% 0.1095 72.9)",
+          "oklch(72% 0.0986 72.9)",
+          "oklch(84% 0.0712 72.9)",
+          "oklch(95% 0.0274 72.9)"
+        ]
+      },
+      "blue": {
+        "role": "secondary",
+        "displayName": "浅蓝",
+        "tonalRamp": [
+          "oklch(15% 0.0258 257.7)",
+          "oklch(26% 0.0474 257.7)",
+          "oklch(38% 0.0689 257.7)",
+          "oklch(49% 0.0818 257.7)",
+          "oklch(61% 0.0862 257.7)",
+          "oklch(72% 0.0775 257.7)",
+          "oklch(84% 0.0560 257.7)",
+          "oklch(95% 0.0215 257.7)"
+        ]
+      },
+      "bg": {
+        "role": "neutral",
+        "displayName": "石墨灰",
+        "tonalRamp": [
+          "oklch(15% 0.0036 254.1)",
+          "oklch(26% 0.0066 254.1)",
+          "oklch(38% 0.0096 254.1)",
+          "oklch(49% 0.0114 254.1)",
+          "oklch(61% 0.0120 254.1)",
+          "oklch(72% 0.0108 254.1)",
+          "oklch(84% 0.0078 254.1)",
+          "oklch(95% 0.0030 254.1)"
+        ]
+      },
+      "rail": {
+        "role": "neutral",
+        "displayName": "导航底",
+        "tonalRamp": [
+          "oklch(15% 0.0052 248.6)",
+          "oklch(26% 0.0096 248.6)",
+          "oklch(38% 0.0139 248.6)",
+          "oklch(49% 0.0165 248.6)",
+          "oklch(61% 0.0174 248.6)",
+          "oklch(72% 0.0156 248.6)",
+          "oklch(84% 0.0113 248.6)",
+          "oklch(95% 0.0043 248.6)"
+        ]
+      },
+      "panel": {
+        "role": "neutral",
+        "displayName": "面板灰",
+        "tonalRamp": [
+          "oklch(15% 0.0049 252.5)",
+          "oklch(26% 0.0089 252.5)",
+          "oklch(38% 0.0130 252.5)",
+          "oklch(49% 0.0154 252.5)",
+          "oklch(61% 0.0162 252.5)",
+          "oklch(72% 0.0146 252.5)",
+          "oklch(84% 0.0106 252.5)",
+          "oklch(95% 0.0041 252.5)"
+        ]
+      },
+      "field": {
+        "role": "neutral",
+        "displayName": "字段底",
+        "tonalRamp": [
+          "oklch(15% 0.0061 251.6)",
+          "oklch(26% 0.0111 251.6)",
+          "oklch(38% 0.0161 251.6)",
+          "oklch(49% 0.0192 251.6)",
+          "oklch(61% 0.0202 251.6)",
+          "oklch(72% 0.0182 251.6)",
+          "oklch(84% 0.0131 251.6)",
+          "oklch(95% 0.0050 251.6)"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "分隔线",
+        "tonalRamp": [
+          "oklch(15% 0.0062 254.1)",
+          "oklch(26% 0.0114 254.1)",
+          "oklch(38% 0.0166 254.1)",
+          "oklch(49% 0.0197 254.1)",
+          "oklch(61% 0.0207 254.1)",
+          "oklch(72% 0.0187 254.1)",
+          "oklch(84% 0.0135 254.1)",
+          "oklch(95% 0.0052 254.1)"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "灰蓝",
+        "tonalRamp": [
+          "oklch(15% 0.0076 254.0)",
+          "oklch(26% 0.0140 254.0)",
+          "oklch(38% 0.0203 254.0)",
+          "oklch(49% 0.0241 254.0)",
+          "oklch(61% 0.0254 254.0)",
+          "oklch(72% 0.0228 254.0)",
+          "oklch(84% 0.0165 254.0)",
+          "oklch(95% 0.0063 254.0)"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "冷白",
+        "tonalRamp": [
+          "oklch(15% 0.0019 255.5)",
+          "oklch(26% 0.0034 255.5)",
+          "oklch(38% 0.0050 255.5)",
+          "oklch(49% 0.0059 255.5)",
+          "oklch(61% 0.0062 255.5)",
+          "oklch(72% 0.0056 255.5)",
+          "oklch(84% 0.0041 255.5)",
+          "oklch(95% 0.0016 255.5)"
+        ]
+      },
+      "button-ink": {
+        "role": "neutral",
+        "displayName": "深褐",
+        "tonalRamp": [
+          "oklch(15% 0.0071 74.9)",
+          "oklch(26% 0.0129 74.9)",
+          "oklch(38% 0.0188 74.9)",
+          "oklch(49% 0.0223 74.9)",
+          "oklch(61% 0.0235 74.9)",
+          "oklch(72% 0.0212 74.9)",
+          "oklch(84% 0.0153 74.9)",
+          "oklch(95% 0.0059 74.9)"
+        ]
+      },
+      "hover": {
+        "role": "neutral",
+        "displayName": "悬停底",
+        "tonalRamp": [
+          "oklch(15% 0.0073 248.5)",
+          "oklch(26% 0.0133 248.5)",
+          "oklch(38% 0.0193 248.5)",
+          "oklch(49% 0.0230 248.5)",
+          "oklch(61% 0.0242 248.5)",
+          "oklch(72% 0.0218 248.5)",
+          "oklch(84% 0.0157 248.5)",
+          "oklch(95% 0.0060 248.5)"
+        ]
+      },
+      "accent-hover": {
+        "role": "primary",
+        "displayName": "浅琥珀",
+        "tonalRamp": [
+          "oklch(15% 0.0301 76.1)",
+          "oklch(26% 0.0552 76.1)",
+          "oklch(38% 0.0804 76.1)",
+          "oklch(49% 0.0954 76.1)",
+          "oklch(61% 0.1004 76.1)",
+          "oklch(72% 0.0904 76.1)",
+          "oklch(84% 0.0653 76.1)",
+          "oklch(95% 0.0251 76.1)"
+        ]
+      },
+      "monitor": {
+        "role": "neutral",
+        "displayName": "监看区底",
+        "tonalRamp": [
+          "oklch(15% 0.0031 248.4)",
+          "oklch(26% 0.0057 248.4)",
+          "oklch(38% 0.0083 248.4)",
+          "oklch(49% 0.0099 248.4)",
+          "oklch(61% 0.0104 248.4)",
+          "oklch(72% 0.0094 248.4)",
+          "oklch(84% 0.0068 248.4)",
+          "oklch(95% 0.0026 248.4)"
+        ]
+      },
+      "switch-active": {
+        "role": "neutral",
+        "displayName": "模式选中底",
+        "tonalRamp": [
+          "oklch(15% 0.0085 254.6)",
+          "oklch(26% 0.0155 254.6)",
+          "oklch(38% 0.0226 254.6)",
+          "oklch(49% 0.0268 254.6)",
+          "oklch(61% 0.0282 254.6)",
+          "oklch(72% 0.0254 254.6)",
+          "oklch(84% 0.0183 254.6)",
+          "oklch(95% 0.0070 254.6)"
+        ]
+      },
+      "message": {
+        "role": "neutral",
+        "displayName": "用户消息底",
+        "tonalRamp": [
+          "oklch(15% 0.0089 252.6)",
+          "oklch(26% 0.0163 252.6)",
+          "oklch(38% 0.0237 252.6)",
+          "oklch(49% 0.0281 252.6)",
+          "oklch(61% 0.0296 252.6)",
+          "oklch(72% 0.0266 252.6)",
+          "oklch(84% 0.0192 252.6)",
+          "oklch(95% 0.0074 252.6)"
+        ]
+      },
+      "scope": {
+        "role": "neutral",
+        "displayName": "处理范围底",
+        "tonalRamp": [
+          "oklch(15% 0.0056 252.0)",
+          "oklch(26% 0.0102 252.0)",
+          "oklch(38% 0.0149 252.0)",
+          "oklch(49% 0.0177 252.0)",
+          "oklch(61% 0.0186 252.0)",
+          "oklch(72% 0.0167 252.0)",
+          "oklch(84% 0.0121 252.0)",
+          "oklch(95% 0.0046 252.0)"
+        ]
+      },
+      "send-disabled": {
+        "role": "neutral",
+        "displayName": "发送禁用底",
+        "tonalRamp": [
+          "oklch(15% 0.0086 252.5)",
+          "oklch(26% 0.0157 252.5)",
+          "oklch(38% 0.0228 252.5)",
+          "oklch(49% 0.0271 252.5)",
+          "oklch(61% 0.0285 252.5)",
+          "oklch(72% 0.0257 252.5)",
+          "oklch(84% 0.0185 252.5)",
+          "oklch(95% 0.0071 252.5)"
+        ]
+      },
+      "send-disabled-ink": {
+        "role": "neutral",
+        "displayName": "发送禁用字",
+        "tonalRamp": [
+          "oklch(15% 0.0055 253.4)",
+          "oklch(26% 0.0101 253.4)",
+          "oklch(38% 0.0146 253.4)",
+          "oklch(49% 0.0174 253.4)",
+          "oklch(61% 0.0183 253.4)",
+          "oklch(72% 0.0165 253.4)",
+          "oklch(84% 0.0119 253.4)",
+          "oklch(95% 0.0046 253.4)"
+        ]
+      },
+      "shot-active": {
+        "role": "neutral",
+        "displayName": "当前分镜底",
+        "tonalRamp": [
+          "oklch(15% 0.0058 70.3)",
+          "oklch(26% 0.0106 70.3)",
+          "oklch(38% 0.0155 70.3)",
+          "oklch(49% 0.0184 70.3)",
+          "oklch(61% 0.0194 70.3)",
+          "oklch(72% 0.0174 70.3)",
+          "oklch(84% 0.0126 70.3)",
+          "oklch(95% 0.0048 70.3)"
+        ]
+      },
+      "adopted": {
+        "role": "secondary",
+        "displayName": "已采纳底",
+        "tonalRamp": [
+          "oklch(15% 0.0081 195.8)",
+          "oklch(26% 0.0148 195.8)",
+          "oklch(38% 0.0215 195.8)",
+          "oklch(49% 0.0255 195.8)",
+          "oklch(61% 0.0268 195.8)",
+          "oklch(72% 0.0242 195.8)",
+          "oklch(84% 0.0174 195.8)",
+          "oklch(95% 0.0067 195.8)"
+        ]
+      },
+      "disabled": {
+        "role": "neutral",
+        "displayName": "通用禁用底",
+        "tonalRamp": [
+          "oklch(15% 0.0060 251.5)",
+          "oklch(26% 0.0109 251.5)",
+          "oklch(38% 0.0159 251.5)",
+          "oklch(49% 0.0189 251.5)",
+          "oklch(61% 0.0199 251.5)",
+          "oklch(72% 0.0179 251.5)",
+          "oklch(84% 0.0129 251.5)",
+          "oklch(95% 0.0050 251.5)"
+        ]
+      },
+      "disabled-ink": {
+        "role": "neutral",
+        "displayName": "通用禁用字",
+        "tonalRamp": [
+          "oklch(15% 0.0068 252.6)",
+          "oklch(26% 0.0125 252.6)",
+          "oklch(38% 0.0182 252.6)",
+          "oklch(49% 0.0216 252.6)",
+          "oklch(61% 0.0227 252.6)",
+          "oklch(72% 0.0204 252.6)",
+          "oklch(84% 0.0148 252.6)",
+          "oklch(95% 0.0057 252.6)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "title": {
+        "displayName": "镜头标题",
+        "purpose": "当前镜头名称"
+      },
+      "panel-title": {
+        "displayName": "面板标题",
+        "purpose": "区分工作区"
+      },
+      "body": {
+        "displayName": "正文",
+        "purpose": "项目和常规文字"
+      },
+      "control": {
+        "displayName": "控件",
+        "purpose": "按钮文字"
+      },
+      "label": {
+        "displayName": "辅助标注",
+        "purpose": "时间码、状态和说明"
+      },
+      "welcome": {
+        "displayName": "对话开场",
+        "purpose": "桌面开场提问"
+      },
+      "welcome-mobile": {
+        "displayName": "单栏开场",
+        "purpose": "手机和竖屏平板开场提问"
+      },
+      "welcome-short": {
+        "displayName": "短屏开场",
+        "purpose": "视口高度不超过 680px 时的开场提问"
+      },
+      "status": {
+        "displayName": "审核状态",
+        "purpose": "镜头标题旁的待审核或已采纳版本"
+      },
+      "version": {
+        "displayName": "版本角标",
+        "purpose": "缩略图上的预览与入剪标记"
+      },
+      "message": {
+        "displayName": "对话正文",
+        "purpose": "用户输入的消息与导演回复"
+      },
+      "request": {
+        "displayName": "对话输入",
+        "purpose": "桌面创作指令"
+      }
+    },
+    "shadows": [],
+    "motion": [
+      {
+        "name": "shot-selection",
+        "value": "background-color .16s ease-out, border-color .16s ease-out",
+        "purpose": "普通模式分镜切换，仅在未要求减少动态效果时启用。"
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "桌面收紧",
+        "value": "1240px"
+      },
+      {
+        "name": "普通模式隐藏镜名",
+        "value": "1110px"
+      },
+      {
+        "name": "竖屏改为单栏",
+        "value": "1100px"
+      },
+      {
+        "name": "收起分镜侧栏",
+        "value": "1060px"
+      },
+      {
+        "name": "普通模式缩窄对话栏",
+        "value": "945px"
+      },
+      {
+        "name": "单栏",
+        "value": "810px"
+      },
+      {
+        "name": "开场标题高度阈值",
+        "value": "680px"
+      },
+      {
+        "name": "竖屏平板下限",
+        "value": "600px"
+      },
+      {
+        "name": "缩写模式按钮",
+        "value": "570px"
+      },
+      {
+        "name": "窄屏",
+        "value": "420px"
+      },
+      {
+        "name": "收紧对话快捷操作",
+        "value": "375px"
+      },
+      {
+        "name": "缩小镜头标题",
+        "value": "355px"
+      },
+      {
+        "name": "小屏",
+        "value": "345px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "主按钮",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "确认模拟生成",
+      "html": "<button class=\"ds-button-primary\">确认模拟生成</button>",
+      "css": ".ds-button-primary{font:13px/1.35 \"Segoe UI\", system-ui, \"PingFang SC\", \"Microsoft YaHei\", sans-serif;color:var(--ink,#f2f5f9);background:var(--field,#212932);border:1px solid #3b4550;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:6px 11px;min-height:32px;cursor:pointer;background:var(--accent,#ffbc65);color:#21190e;border-color:transparent;font-weight:650;}.ds-button-primary:hover{background:#ffd08c}.ds-button-primary:focus-visible{outline:2px solid var(--accent,#ffbc65);outline-offset:2px}"
+    },
+    {
+      "name": "次按钮",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "版本对比",
+      "html": "<button class=\"ds-button\"><svg width=\"17\" height=\"17\" aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M9 5H3v14h6M15 5h6v14h-6M12 2v20\"/></svg>版本对比</button>",
+      "css": ".ds-button{font:12px/1.35 \"Segoe UI\", system-ui, \"PingFang SC\", \"Microsoft YaHei\", sans-serif;color:var(--ink,#f2f5f9);background:var(--field,#212932);border:1px solid #3b4550;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:6px 11px;min-height:32px;cursor:pointer;}.ds-button:hover{background:#313c47}.ds-button:focus-visible{outline:2px solid var(--accent,#ffbc65);outline-offset:2px}"
+    },
+    {
+      "name": "辅助按钮",
+      "kind": "button",
+      "refersTo": "button-flat",
+      "description": "任务中心",
+      "html": "<button class=\"ds-button-flat\"><svg width=\"17\" height=\"17\" aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M9 5h12M9 12h12M9 19h12M3 4l1 1 2-2M3 11l1 1 2-2M4 18h1\"/></svg>任务中心</button>",
+      "css": ".ds-button-flat{font:13px/1.35 \"Segoe UI\", system-ui, \"PingFang SC\", \"Microsoft YaHei\", sans-serif;color:var(--ink,#f2f5f9);background:var(--field,#212932);border:1px solid #3b4550;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:6px 11px;min-height:32px;cursor:pointer;color:var(--muted,#a6b2c1);background:transparent;border-color:transparent;padding:5px 7px;}.ds-button-flat:hover{background:#313c47}.ds-button-flat:focus-visible{outline:2px solid var(--accent,#ffbc65);outline-offset:2px}"
+    },
+    {
+      "name": "运镜描述",
+      "kind": "input",
+      "refersTo": "field",
+      "description": "可调高度的多行描述",
+      "html": "<textarea aria-label=\"动作与运镜\" class=\"ds-prompt\">阿遥停在崖边，橙色围巾向左飘起。</textarea>",
+      "css": ".ds-prompt{font:13px/1.35 \"Segoe UI\", system-ui, \"PingFang SC\", \"Microsoft YaHei\", sans-serif;color:var(--ink,#f2f5f9);background:var(--field,#212932);border:1px solid #3b4550;border-radius:7px;padding:9px 10px;width:90%;line-height:1.8;min-height:85px;resize:vertical;caret-color:var(--accent,#ffbc65)}.ds-prompt:focus-visible{outline:2px solid var(--accent,#ffbc65);outline-offset:2px}"
+    },
+    {
+      "name": "项目导航",
+      "kind": "nav",
+      "refersTo": "navigation",
+      "description": "桌面导航栏中的当前工具",
+      "html": "<nav class=\"ds-nav\"><button><svg width=\"21\" height=\"21\" aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 4h18v16H3zM3 8h18M3 16h18M8 4v4m8-4v4M8 16v4m8-4v4\"/></svg>分镜</button><button><svg width=\"21\" height=\"21\" aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M8 8 21 20M8 16 21 4M9 6a3 3 0 1 1-6 0 3 3 0 1 1 6 0M9 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0\"/></svg>剪辑</button></nav>",
+      "css": ".ds-nav{display:flex;flex-direction:column;gap:7px;background:var(--rail,#131a21);padding:16px 8px;width:56px}.ds-nav button{font:13px/1.35 \"Segoe UI\", system-ui, \"PingFang SC\", \"Microsoft YaHei\", sans-serif;color:var(--ink,#f2f5f9);background:var(--field,#212932);border:1px solid #3b4550;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:6px 11px;min-height:32px;cursor:pointer;color:var(--muted,#a6b2c1);background:transparent;border-color:transparent;min-height:58px;font-size:12px;flex-direction:column;gap:5px}.ds-nav button:first-child{background:#392f24;color:var(--accent,#ffbc65)}.ds-nav button:hover{background:#313c47}.ds-nav button:focus-visible{outline:2px solid var(--accent,#ffbc65);outline-offset:2px}"
+    },
+    {
+      "name": "当前镜头",
+      "kind": "card",
+      "refersTo": "shot-active",
+      "description": "分镜表中的待审核镜头",
+      "html": "<button class=\"ds-shot\"><span></span><div><b><em>03</em>崖边停步</b><small><em>待审核</em> · 5 秒</small></div></button>",
+      "css": ".ds-shot{font:13px/1.35 \"Segoe UI\", system-ui, \"PingFang SC\", \"Microsoft YaHei\", sans-serif;color:var(--ink,#f2f5f9);background:var(--field,#212932);border:1px solid #3b4550;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:6px 11px;min-height:32px;cursor:pointer;width:234px;max-width:100%;border-radius:8px;gap:12px;padding:9px 8px;text-align:left;justify-content:flex-start;background:#372f26;border-color:#a77c47}.ds-shot span{width:42%;aspect-ratio:16/9;border-radius:4px;background:url(data:image/webp;base64,UklGRpwFAABXRUJQVlA4IJAFAABwIACdASqQAFEAPpFAm0mlo6KhKPRLeLASCUAZxgJyPJXtx79ITfcTc7tpqO9KsAygGg16bfdlukY0Hn2lcaijtmxnPpNVhH381NwIvU0S+NF8TYxby7RYU4Ap2MEQlhZftxDZpX4YaZdNgQWxqgjQekbEeae6NALAmFkr67fH85JxGe7NKG7ra+JV26OgMRJ4XaT6vt6QhQrSx+qA4bo9EiYOnFogPN1XTxtxGbB3zjYPS/lw4PWKZmw65cP88Qd38gdvoYqWFkSea48WF2cRQlk2tZXAFG7PvHNw3IuyptluoaRN00Hbs8y7hHJ4irRTglVkLKW0rMa+us3udZaVNLKZf6rVmJcoIpYAAP70S2DvpfHuIbpkP3NSQQeGkPO/ktWl4qqGtzINOZylg6RPhFFwl46FYKfxht7F5HEw22WhWaHzjOQVwKVqX3HzOt4bu5oia0SJvn7kLpsoE4/eQhRcLHreaJ5dO0gn0b1XR4OMHZVaquGpZY07dwGR88ZSbHxAdVo8tgAlQRgvTO8n010HtnMZsRvuBlBaT+xsatYlAaqPb7JWHxRRn2ErQn7ViiWJiSgHHfkBn8hOQ19BbCgx3NLnh0MfABPxvHmzqDhgcQ137rqxcHA/OJtuGsOjgd3RytEwC5Nqln+j4pD3zj4nh2mGYMnmqv4/J/IPe5BtlqiVUn+bW0cZnFOdsAYsVJEyVWEEtZRGBt2M1wrkshAMrC2uhyc/gO0xePRPdQWSj4TYzURE5Hc/YUonihxW64cB3Pbk0R9O0KIngp7hb+GhhyAxRe9CPZSWFf+n3I5+j9IhxvyXYPqmCynZvQPcGgFnFc3w2ueFeapgdyp3oa7K/AggmeF2Mk/q14Rq0WeuFgeaxveWKh8B8fl+4hoBZtE1WWAZskwo9fvIQi4rh96LUAh6LsLqrSH4A67maA7fd6UvXV8Z7H76PeXz2W/UtU3rvfYlYnPNMgEsUc2Mt/NTysb58oGnmITyyrujqw9yKH8/pXkbdPqSXRsTYzxeisZb7h0n0R3peILGR9peoMFu99i/tAOq5136ihaasnyqkcG+qXikJ8rAeuuO83YMQXJQeKFLr9bn3Xl5K3N3UnBvXMoQHyIPKsQrE1qFq2J1cLZwZ0W9VBtHELoj6iltRyQtLWilfza7OlrjZBf4/59+q4i6EE9LZkKkoOKYyPedvaAEM3nhGJZ59IG/1rhFkW+9UJmd3VVL8ZN7aV8k7MahslM5XQurDONigpBt+Cm8PQldin9veCvbHTdeoMX9MFL5DigJIe+oThHiJTUghJcJA3QQEHPxUeoG5w8ag6fFQRwx469Zz6Yre6J7twC2d1sti/FpWBuqBr0AKBRbnlujVWf3fVmrWR/9FCH18U7xHowgSPnW67/99lm90ZpyIY3W7Bzi1Sb/kCNqQ9aNxhVyNKWsNeSNhgr5Y8eq72G5GELTBaLoINRIrvgt3Xkfgk79bFNf2G43FrBJYFbCuhZsBMwoS8CwbvOwc0SsxTZYruYdAUaU9jWfLsKqjwxgMIZliXNcC0FuFuhxrI1BV0+LWD09bQPi8dBjBCaYuXHMwuf37q6O9F6xfRsKBssFGeUd9Ise3lzQqdfez8s/5lqS6YSBx1AdWm2ivHPNRoAnluGH6aKq+IRWenOjeCr6RBXfm1wmWW93sQUv4+78NMyL+hEHZV2Cks5ZeyEX3gy/DXG3Z2xYfsJmddNkalp7uJSC6DeJ0NR7XyTyDQYkSpi2pIzsUQBnVpngXFtsQJWFiGfOn9z22QsIYYEAgFm0v9dHwh9eGtkIxNwkoTipUfv/BBOYCsxk/5IXqBGNRKt62xeqzTKLVGJWUYAABDHoCbNxoh56hBuJNrz/u/giALbcX34dAltm+vn4FAAAAA==) center/cover}.ds-shot b{font-weight:600}.ds-shot small{display:block;font-size:12px;margin-top:6px;color:var(--hot,#f8c179)}.ds-shot:hover{background:#313c47}.ds-shot:focus-visible{outline:2px solid var(--accent,#ffbc65);outline-offset:2px}.ds-shot small{color:var(--muted,#a6b2c1)}.ds-shot em{font-style:normal;color:var(--hot,#f8c179)}.ds-shot b em{font-weight:500;margin-right:6px}"
+    },
+    {
+      "name": "候选版本",
+      "kind": "custom",
+      "refersTo": "take",
+      "description": "左侧已入剪但待审核，右侧正在预览",
+      "html": "<div class=\"ds-takes\"><button><span>V1 · 入剪</span></button><button><span>V2 · 预览</span></button></div>",
+      "css": ".ds-takes{display:flex;gap:9px;background:#0e1216;padding:8px}.ds-takes button{font:13px/1.35 \"Segoe UI\", system-ui, \"PingFang SC\", \"Microsoft YaHei\", sans-serif;color:var(--ink,#f2f5f9);background:var(--field,#212932);border:1px solid #3b4550;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:6px 11px;min-height:32px;cursor:pointer;position:relative;width:96px;aspect-ratio:16/9;padding:2px;border-radius:6px;border-color:#404955;background:none}.ds-takes button::before{content:\"\";width:100%;height:100%;border-radius:4px;background:url(data:image/webp;base64,UklGRpwFAABXRUJQVlA4IJAFAABwIACdASqQAFEAPpFAm0mlo6KhKPRLeLASCUAZxgJyPJXtx79ITfcTc7tpqO9KsAygGg16bfdlukY0Hn2lcaijtmxnPpNVhH381NwIvU0S+NF8TYxby7RYU4Ap2MEQlhZftxDZpX4YaZdNgQWxqgjQekbEeae6NALAmFkr67fH85JxGe7NKG7ra+JV26OgMRJ4XaT6vt6QhQrSx+qA4bo9EiYOnFogPN1XTxtxGbB3zjYPS/lw4PWKZmw65cP88Qd38gdvoYqWFkSea48WF2cRQlk2tZXAFG7PvHNw3IuyptluoaRN00Hbs8y7hHJ4irRTglVkLKW0rMa+us3udZaVNLKZf6rVmJcoIpYAAP70S2DvpfHuIbpkP3NSQQeGkPO/ktWl4qqGtzINOZylg6RPhFFwl46FYKfxht7F5HEw22WhWaHzjOQVwKVqX3HzOt4bu5oia0SJvn7kLpsoE4/eQhRcLHreaJ5dO0gn0b1XR4OMHZVaquGpZY07dwGR88ZSbHxAdVo8tgAlQRgvTO8n010HtnMZsRvuBlBaT+xsatYlAaqPb7JWHxRRn2ErQn7ViiWJiSgHHfkBn8hOQ19BbCgx3NLnh0MfABPxvHmzqDhgcQ137rqxcHA/OJtuGsOjgd3RytEwC5Nqln+j4pD3zj4nh2mGYMnmqv4/J/IPe5BtlqiVUn+bW0cZnFOdsAYsVJEyVWEEtZRGBt2M1wrkshAMrC2uhyc/gO0xePRPdQWSj4TYzURE5Hc/YUonihxW64cB3Pbk0R9O0KIngp7hb+GhhyAxRe9CPZSWFf+n3I5+j9IhxvyXYPqmCynZvQPcGgFnFc3w2ueFeapgdyp3oa7K/AggmeF2Mk/q14Rq0WeuFgeaxveWKh8B8fl+4hoBZtE1WWAZskwo9fvIQi4rh96LUAh6LsLqrSH4A67maA7fd6UvXV8Z7H76PeXz2W/UtU3rvfYlYnPNMgEsUc2Mt/NTysb58oGnmITyyrujqw9yKH8/pXkbdPqSXRsTYzxeisZb7h0n0R3peILGR9peoMFu99i/tAOq5136ihaasnyqkcG+qXikJ8rAeuuO83YMQXJQeKFLr9bn3Xl5K3N3UnBvXMoQHyIPKsQrE1qFq2J1cLZwZ0W9VBtHELoj6iltRyQtLWilfza7OlrjZBf4/59+q4i6EE9LZkKkoOKYyPedvaAEM3nhGJZ59IG/1rhFkW+9UJmd3VVL8ZN7aV8k7MahslM5XQurDONigpBt+Cm8PQldin9veCvbHTdeoMX9MFL5DigJIe+oThHiJTUghJcJA3QQEHPxUeoG5w8ag6fFQRwx469Zz6Yre6J7twC2d1sti/FpWBuqBr0AKBRbnlujVWf3fVmrWR/9FCH18U7xHowgSPnW67/99lm90ZpyIY3W7Bzi1Sb/kCNqQ9aNxhVyNKWsNeSNhgr5Y8eq72G5GELTBaLoINRIrvgt3Xkfgk79bFNf2G43FrBJYFbCuhZsBMwoS8CwbvOwc0SsxTZYruYdAUaU9jWfLsKqjwxgMIZliXNcC0FuFuhxrI1BV0+LWD09bQPi8dBjBCaYuXHMwuf37q6O9F6xfRsKBssFGeUd9Ise3lzQqdfez8s/5lqS6YSBx1AdWm2ivHPNRoAnluGH6aKq+IRWenOjeCr6RBXfm1wmWW93sQUv4+78NMyL+hEHZV2Cks5ZeyEX3gy/DXG3Z2xYfsJmddNkalp7uJSC6DeJ0NR7XyTyDQYkSpi2pIzsUQBnVpngXFtsQJWFiGfOn9z22QsIYYEAgFm0v9dHwh9eGtkIxNwkoTipUfv/BBOYCsxk/5IXqBGNRKt62xeqzTKLVGJWUYAABDHoCbNxoh56hBuJNrz/u/giALbcX34dAltm+vn4FAAAAA==) center/cover}.ds-takes button:last-child{border:2px solid var(--accent,#ffbc65);padding:1px}.ds-takes button:last-child::before{background:url(data:image/webp;base64,UklGRpwFAABXRUJQVlA4IJAFAACQHgCdASqQAFEAPpE+mUoloyshqPEcsWASCUAZTsobi9Ms5/HeEwz3khbh+7gPQA6YZgGIJ5Y04IwcBvY1ysx+OTZrdeUewcrgncDmVHB82R3w5sBR1IMKIpGPSTSsWvprjmOoPkzw098A4h1/EiQ5tnMk/5hOqO17hM3b1whDTng6uSua+d37XWN8gjWI5i7s0D8ahLa7f4gh61tCRtuUsKgUWqiy0mniXSPptIoV7VsA1kAazLc99a253gYloJa6Sc3c0s9AWGCJc+EyfqMzC/HCX/+HdSLnVdnMjYYcwJzIr6G26WPap+UlP3av3Qmwcn10ld+sgNYL/6tgAP76+36bm4cMznIXDdgVmqyEPibuwH3hM9+ddXFZ+wOtswF6UuskWHNpvxHBO85PJidmv6gKMmo1QAX4+W9fH83ru1Nqz+oughPrCj/JbAhSNNUT0RRCqjFUUhqvnE3xBXuqZIKQHm0AOHF4JD1R+KshAIf18uOGIQa2g4zZAczWLpv28wt9eCF/ZT4urO5/VGQ3OyookZjqdGfh5YO/an4aXwILEshxfMQClGLexniYwhZy0VYtdxwZZ2caKZ11yraD3qHG9dngVDel2FCeIbbcbZmUVS7g+9WvK7gWHoN/j7l6YPBtOoHB2qcW5Eh4wVM4lC58CQPzxmeHXll5lADWtwYsZpcAdC5kPD8ajXwlyYmUUY5GpezorXxonUIZJZClv/Z9tTEk5aMzn3PBAw9l5Kw+qWJzX3lrFIuXCGYAOA1X8b17eU8nbDfCqsR5u7YR7rufMVs8Z/doVMBv7z2k2s0RTzZ+KEJevGhcRF11VbodrvlkbkRFmJXcOsKdqC8l8n01XweuKI0jMO8JQjo0J5pxh8sgG9WCR+/3uZ9Qdi+mpzUqwM/A2ChSM34yE4g524h5oz9aUW+C+3ifJcm+WkCjuMupGi3eh85nu7CEj/Vg7Db4KzngkhZZ7U9NZq1gsE/MJl4u1aTYTHLXVqGRPzzUHQ5U2wGayR+kbBHw3DPT1t/v0zBbeT2vRuHMOv4gc2MWr2yNuAKfvDS76WT5XKq+zIf+Y+TJ7dkqMgjs9kCQh/dNnl6xjNJ/A11T50MmEDxbGscSw4KpoZxX2KWuSmnKCRr8bdBcySpm2Hq73af7BLIcFr2edsuVyvy0mHaDttu/XtDVCu5B9PVSP5FamjhTbfz1dcYcH0z4zWQHfXCzp3mJ8NhRXv1oOqdvWNnYdqlaODcsOjRvZWVZ1LVZFLtW653fkkQeOqjXwJZSKXArfh8XuMe55M5TMY6+Q8SfGEqexIBCQ2R0FEr3tvNodJ/iuZeyNplDv15ZlQ/Bb4VmCpy4i5dHaCLdZrm4A1/kVPsjDnfazG9NdexSiXIl+w98H0+df7z4niUCI+GwBFa0+auMIPl+XH1KCIDeBM/O2B2YQVDFsslOD1+4EQ5BHYy52/1N/RBe+ZUhh9JrwNrSQDhZLEbj33JWASyyHy0w+lFa0D9vZP8yBR5dBNcPrztjXpF5Z2MWJUNT18bupoZ/Np+b5DR33zuVyc6j/P/OT5d5oiry9vg6kdNZ+xqFeCUdiSxSWGDv+Gpxs7HTMrY8DXKpFX0vc2JAVMMKBooan7FeVzQkH8aa/6pXA5ylMMh5JUt/rIDdxUgGimNXQG6VtrqJJOjKm6EkvWXXD4/B0RFpgAbur8GBp/CavpGqbTvOhfZf7+sznFRwgPOoQf73ZTJwtl3T6NXcOPTaYUH5eGHUT6Fws4gNk7veAA9GfrRa5mGpwdXF2bOYW12Il/MTtOn7QA8TAzpHPEr/caqk7X+rx6L2aN4R3bhHaZKYVkKT+jSjs9PeL+YeMOY0fIUszwSCl6CtSVMHnFkXGuM2QMMQAB53fxfxBYiHIAAAAA==) center/cover}.ds-takes button:hover{background:#313c47}.ds-takes span{position:absolute;bottom:5px;left:5px;padding:1px 5px;border-radius:4px;background:#0a111be0;font-size:11px}.ds-takes button:focus-visible{outline:2px solid var(--accent,#ffbc65);outline-offset:2px}"
+    },
+    {
+      "name": "创作模式",
+      "kind": "nav",
+      "refersTo": "workspace-active",
+      "description": "页顶模式切换",
+      "html": "<div class=\"ds-workspace\" role=\"group\" aria-label=\"创作模式\"><button aria-pressed=\"true\">普通模式</button><button aria-pressed=\"false\">专业模式</button></div>",
+      "css": ".ds-workspace{display:inline-flex;gap:2px;border-radius:8px;padding:3px;background:#0b1015}.ds-workspace button{font:13px/1.35 \"Segoe UI\", system-ui, \"PingFang SC\", \"Microsoft YaHei\", sans-serif;color:var(--ink,#f2f5f9);background:var(--field,#212932);border:1px solid #3b4550;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:6px 11px;min-height:32px;cursor:pointer;border:0;gap:0;padding-inline:16px;background:transparent;color:var(--muted,#a6b2c1)}.ds-workspace button:hover{background:#26303a}.ds-workspace button[aria-pressed=true]{background:#36414f;color:var(--ink,#f2f5f9)}.ds-workspace button:focus-visible{outline:2px solid var(--accent,#ffbc65);outline-offset:2px}"
+    },
+    {
+      "name": "导演指令",
+      "kind": "input",
+      "refersTo": "composer",
+      "description": "处理范围与发送按钮位于输入区内",
+      "html": "<div class=\"ds-composer\"><textarea aria-label=\"给导演的要求\">镜头推近一点，试拍 5 秒</textarea><div><select aria-label=\"本次处理范围\"><option>当前镜头 03</option><option>所有待审核镜头</option><option>整集 · 6 镜</option></select><button>发送<svg width=\"17\" height=\"17\" aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 20V4m-7 7 7-7 7 7\"/></svg></button></div></div>",
+      "css": ".ds-composer{background:var(--field,#212932);border:1px solid #465362;border-radius:12px;padding:10px 12px;color:var(--ink,#f2f5f9)}.ds-composer:focus-within{border-color:var(--accent,#ffbc65)}.ds-composer textarea{width:100%;height:72px;resize:none;display:block;font:14px/1.65 \"Segoe UI\", system-ui, \"PingFang SC\", \"Microsoft YaHei\", sans-serif;padding:1px 2px;background:none;border:0;outline:none;color:inherit;caret-color:var(--accent,#ffbc65)}.ds-composer div{display:flex;align-items:center;justify-content:space-between;gap:8px}.ds-composer select{font:13px/1.35 \"Segoe UI\", system-ui, \"PingFang SC\", \"Microsoft YaHei\", sans-serif;color:var(--ink,#f2f5f9);background:var(--field,#212932);border:1px solid #3b4550;border-radius:7px;background:#181f27;max-width:67%;padding:6px 7px;min-height:35px;cursor:pointer}.ds-composer button{font:13px/1.35 \"Segoe UI\", system-ui, \"PingFang SC\", \"Microsoft YaHei\", sans-serif;color:var(--ink,#f2f5f9);background:var(--field,#212932);border:1px solid #3b4550;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:6px 11px;min-height:32px;cursor:pointer;background:var(--accent,#ffbc65);color:#21190e;border-color:transparent;font-weight:650;min-height:36px;padding-inline:14px}.ds-composer button:hover:not(:disabled){background:#ffd08c}.ds-composer button:disabled{color:#c0c9d4;background:#3a4654}.ds-composer button:focus-visible{outline:2px solid var(--accent,#ffbc65);outline-offset:2px}.ds-composer select:focus-visible{outline:2px solid var(--accent,#ffbc65);outline-offset:2px}"
+    },
+    {
+      "name": "用户消息",
+      "kind": "custom",
+      "refersTo": "message",
+      "description": "用户说的话靠右显示",
+      "html": "<div class=\"ds-user\"><p>把第 3 镜改成雨夜，先出一张图</p></div>",
+      "css": ".ds-user{display:flex;flex-direction:column;background:var(--panel,#181e25);color:var(--ink,#f2f5f9);padding:12px}.ds-user p{margin:0;background:#2c3846;border-radius:12px;align-self:flex-end;max-width:92%;padding:9px 14px;overflow-wrap:anywhere;font:14px/1.75 \"Segoe UI\", system-ui, \"PingFang SC\", \"Microsoft YaHei\", sans-serif}"
+    }
+  ],
+  "narrative": {
+    "northStar": "分镜剪辑台",
+    "overview": "画面占据最醒目的位置。石墨灰面板衬托《暮色信号》的海岬、夕阳和人物剪影。创作者可以在同一块监看区试一镜，拖动分界线看差异，再决定哪一版进入剪辑。\n\n镜头号贯穿分镜表、预览与时间线。即使顺序改变，创作者仍能按原编号找回同一镜，分清正在看哪版、剪辑用哪版、审核到哪一步。",
+    "keyCharacteristics": [
+      "画面完整显示，工具贴近操作对象。",
+      "琥珀色标出当前选择，青绿勾标出已采纳的剪辑版本。",
+      "桌面并排查看，手机普通模式先对话，专业模式先看画面和版本。"
+    ],
+    "rules": [
+      {
+        "name": "选版与审核",
+        "body": "版本标签区分「入剪」与「预览」。只有已经采纳并用于剪辑的版本显示青绿勾。",
+        "section": "colors"
+      }
+    ],
+    "dos": [
+      "Do 保持镜头号稳定，调整剪辑顺序时让字幕跟随画面。",
+      "Do 在确认试拍前写清外发对象、素材范围和预计花费。"
+    ],
+    "donts": [
+      "Don't 用当前预览框代替剪辑用版标记，或用青绿勾代替审核文字。",
+      "Don't 为了填满监看区裁掉原画边缘。"
+    ]
+  }
+}

@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>暮色信号 · Acme AI Studio 交互样稿</title>
+<link rel="stylesheet" href="studio.css">
+<link rel="stylesheet" href="director.css">
+<link rel="stylesheet" href="skills.css">
+</head>
+<body class="simple">
+<header>
+  <div class="brand"><svg width="29" height="28" viewBox="0 0 32 30" fill="currentColor" aria-hidden="true"><path d="M1 26 13 3h8L9 26zM14 26l5-10 12 10zM22 11l3-6 6 13z"/></svg>Acme Studio</div>
+  <span class="sep"></span>
+  <div class="project">暮色信号 <span class="wide"> / &nbsp; 第 1 集</span></div>
+  <span class="demo">演示</span>
+  <div id="workspace" role="group" aria-label="创作模式">
+    <button data-action="workspace" data-arg="simple" aria-pressed="true">普通<span>模式</span></button>
+    <button data-action="workspace" data-arg="pro" aria-pressed="false">专业<span>模式</span></button>
+  </div>
+  <div class="actions">
+    <button data-action="admin" class="flat wide" title="团队私有部署与模型配置"><i data-icon="server"></i>团队实例</button>
+    <button data-action="tasks" aria-label="任务中心" class="flat"><i data-icon="queue"></i><span class="wide">任务中心</span><b id="running" hidden></b></button>
+    <button data-action="export" class="solid"><i data-icon="out"></i>导出</button>
+  </div>
+</header>
+<div id="studio">
+  <section id="director" aria-label="导演对话">
+    <div class="panelhead">
+      <h1><i data-icon="chat"></i>导演对话</h1>
+      <button id="watchAgain" class="flat" data-action="openScene" hidden>看画面</button>
+      <button data-action="admin" class="flat" id="allowance"></button>
+    </div>
+    <div id="conversation" tabindex="0" aria-label="对话记录">
+      <div id="welcome">
+        <button id="sceneCard" data-action="openScene"></button>
+        <h2>这一镜，想怎么拍？</h2>
+        <p>说说你的想法，我来拆镜头、算费用。你确认后，我再一起做。</p>
+        <div id="examples">
+          <button data-action="example" data-arg="video"><i data-icon="video"></i>镜头推近一点，试拍 5 秒<i data-icon="right"></i></button>
+          <button data-action="example" data-arg="chain"><i data-icon="image"></i>给待审镜头先画分镜，再生成视频<i data-icon="right"></i></button>
+          <button data-action="skills" data-arg="full"><i data-icon="stack"></i>从角色三视图开始，统一画风再试拍<i data-icon="right"></i></button>
+          <button data-action="example" data-arg="brief"><i data-icon="text"></i>用一句话写六镜脚本<i data-icon="right"></i></button>
+        </div>
+      </div>
+      <div id="messages" role="log" aria-live="polite"></div>
+    </div>
+    <div id="compose">
+      <div id="shortcuts">
+        <button data-action="skills" id="skillEntry"><i data-icon="stack"></i>Skill</button>
+        <button data-action="quick" data-arg="video"><i data-icon="video"></i>生成视频</button>
+        <button data-action="quick" data-arg="image"><i data-icon="image"></i>画分镜图</button>
+        <button data-action="quick" data-arg="line"><i data-icon="text"></i>改旁白</button>
+      </div>
+      <div id="composer">
+        <textarea id="request" aria-label="给导演的要求" maxlength="600" placeholder="比如，把第 3 镜改成雨夜，先出一张图"></textarea>
+        <div class="row">
+          <select id="scope" aria-label="本次处理范围"></select>
+          <button class="solid" data-action="send" id="send" disabled>发送<i data-icon="send"></i></button>
+        </div>
+      </div>
+      <small>离线演示 · 使用预绘图和模板，不会扣费</small>
+    </div>
+  </section>
+  <nav aria-label="项目工具">
+    <button data-action="workspace" data-arg="simple"><i data-icon="chat"></i>对话</button>
+    <button data-action="script"><i data-icon="text"></i>剧本</button>
+    <button data-action="library"><i data-icon="box"></i>资产</button>
+    <button data-action="skills"><i data-icon="stack"></i>Skill</button>
+    <button data-action="board" class="current"><i data-icon="film"></i>分镜</button>
+    <button data-action="cut"><i data-icon="cut"></i>剪辑</button>
+    <button data-action="admin"><i data-icon="tune"></i>模型</button>
+  </nav>
+  <aside class="column shots">
+    <div class="panelhead"><h2>分镜表 <small>06</small></h2><button data-action="filter" class="flat" id="filter">全部</button></div>
+    <div id="list"></div>
+    <button data-action="batch" class="batch"><i data-icon="stack"></i>批量试拍</button>
+  </aside>
+  <main>
+    <div id="backBar"><button data-action="backChat" class="flat"><i data-icon="prev"></i>返回对话</button><button data-action="board" class="flat">全部镜头</button></div>
+    <div class="panelhead">
+      <h1 id="shotName"></h1>
+      <button id="compare" data-action="compare"><i data-icon="compare"></i>版本对比</button>
+    </div>
+    <div id="viewer">
+      <div id="frame">
+        <img id="still" src="frames/3-0.webp" alt="当前候选分镜">
+        <div id="wipe" hidden>
+          <img id="other" src="frames/3-1.webp" alt="对比版本分镜">
+          <div class="handle"></div><span id="leftV"></span><span id="rightV"></span>
+          <input id="slider" type="range" min="0" max="100" value="50" aria-label="对比分界线">
+        </div>
+        <div id="caption"></div>
+      </div>
+    </div>
+    <div id="transport">
+      <div>
+        <button class="icon" data-action="prev" title="上一镜" aria-label="上一镜"><i data-icon="prev"></i></button>
+        <button class="icon" id="play" data-action="play" title="播放分镜预演（空格）" aria-label="播放分镜预演"><i data-icon="play"></i></button>
+        <button class="icon" data-action="next" title="下一镜" aria-label="下一镜"><i data-icon="next"></i></button>
+        <span class="time"><b id="time"></b> / 00:30</span>
+      </div>
+      <div><span class="ratio">16:9 · 分镜预演</span>
+        <button class="icon" data-action="subs" title="显示或隐藏字幕" aria-label="字幕" id="subs"><i data-icon="subs"></i></button>
+        <button class="icon" data-action="expand" title="放大预览" aria-label="放大预览"><i data-icon="expand"></i></button>
+      </div>
+    </div>
+    <div id="takes"></div>
+  </main>
+  <aside class="column inspector">
+    <div class="panelhead"><h2>镜头生成</h2><button class="flat" data-action="admin" aria-label="团队模型配置"><i data-icon="tune"></i>模型配置</button></div>
+    <div id="params"></div>
+    <div class="pricebar">
+      <div id="quote"></div>
+      <button class="solid" id="create" data-action="create"></button>
+    </div>
+  </aside>
+  <div id="simpleTools"><button class="flat" data-action="script"><i data-icon="text"></i>剧本</button><button class="flat" data-action="library"><i data-icon="box"></i>资产</button><button class="flat" data-action="cut"><i data-icon="cut"></i>剪辑</button><button data-action="start"><i data-icon="play"></i>从头预演</button></div>
+  <section id="timeline" aria-label="剪辑时间线">
+    <div class="timelinehead">
+      <h2>时间线</h2><span id="chosen"></span>
+      <div class="actions"><button class="flat" data-action="start"><i data-icon="play"></i>从头预演</button><button data-action="cut"><i data-icon="cut"></i>调整顺序</button></div>
+    </div>
+    <div id="tracks"></div>
+  </section>
+</div>
+<dialog id="modal" aria-labelledby="dialogTitle">
+  <div class="panelhead"><h2 id="dialogTitle"></h2><button data-action="close" class="icon" aria-label="关闭"><i data-icon="close"></i></button></div>
+  <div id="content"></div>
+</dialog>
+<div id="toast" role="status" aria-live="polite" hidden></div>
+<script src="registry.js"></script>
+<script src="planner.js"></script>
+<script src="studio.js"></script>
+<script src="director.js"></script>
+<script src="skills.js"></script>
+</body>
+</html>

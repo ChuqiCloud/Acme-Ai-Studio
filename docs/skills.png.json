@@ -1,0 +1,7 @@
+{
+  "origin": "Browser screenshot of the local Acme AI Studio offline prototype.",
+  "source": "../prototype/index.html#skills",
+  "capture": "Playwright and Chromium, tools/screenshots.mjs",
+  "dimensions": "1440x900",
+  "generated_art": false
+}
