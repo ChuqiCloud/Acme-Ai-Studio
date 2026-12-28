@@ -1,5 +1,9 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { buildApp } from '../dist/app.js';
 import { createSqliteDatabase } from '../dist/db/sqlite.js';
+import { createLocalMediaStore } from '../dist/media/store.js';
 
 /** Bootstraps the first administrator through the public API and returns the session. */
 export async function bootstrap(app, overrides = {}) {
@@ -13,15 +17,26 @@ export function bearer(token) {
   return { authorization: 'Bearer ' + token };
 }
 
-/** Creates a SQLite app with one bootstrapped admin and a Bearer-authenticated inject helper. */
+/**
+ * Creates a SQLite app with one bootstrapped admin, a throwaway local media store and a
+ * Bearer-authenticated inject helper. Call cleanup() in finally to close the app/db and
+ * remove the temporary media directory.
+ */
 export async function setupAuthedApp() {
   const db = createSqliteDatabase(':memory:');
   await db.migrate();
-  const app = buildApp({ logger: false, database: db });
+  const mediaDir = await mkdtemp(join(tmpdir(), 'acme-media-api-'));
+  const mediaStore = createLocalMediaStore(mediaDir);
+  const app = buildApp({ logger: false, database: db, mediaStore });
   const admin = await bootstrap(app);
   const headers = bearer(admin.token);
   const inject = (opts) => app.inject({ ...opts, headers: { ...headers, ...(opts.headers ?? {}) } });
-  return { db, app, admin, token: admin.token, headers, inject };
+  const cleanup = async () => {
+    await app.close().catch(() => undefined);
+    await db.close().catch(() => undefined);
+    await rm(mediaDir, { recursive: true, force: true }).catch(() => undefined);
+  };
+  return { db, app, admin, token: admin.token, headers, inject, mediaStore, mediaDir, cleanup };
 }
 
 /** Creates a second user via the admin API and returns the created user record. */

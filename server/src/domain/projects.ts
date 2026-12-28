@@ -97,7 +97,8 @@ interface FileRow {
   name: string;
   media_kind: string;
   content_type: string;
-  content: Uint8Array | string;
+  content: Uint8Array | string | null;
+  storage_key: string | null;
   byte_size: number | string;
   checksum: string;
   created_by: string | null;
@@ -442,13 +443,21 @@ function parseMediaKind(value: unknown): ProjectFileRecord['mediaKind'] {
   throw new DomainError('VALIDATION_FAILED', 'mediaKind must be original or proxy');
 }
 
-/** Stores private project file bytes (immutable; there is no overwrite route). */
+/** Finds the storage key and metadata of a project file (no bytes read). */
+export async function getProjectFileStorage(db: DbExecutor, projectId: string, fileId: string): Promise<{ file: ProjectFileRecord; storageKey: string | null }> {
+  const rows = await db.query<FileRow>('SELECT * FROM project_file WHERE id = ? AND project_id = ?', [fileId, projectId]);
+  const row = rows.rows[0];
+  if (!row) throw new DomainError('NOT_FOUND', 'file not found', { fileId });
+  return { file: mapFile(row), storageKey: row.storage_key ?? null };
+}
+
+/** Stores private project file bytes (immutable; there is no overwrite route). Inline files are capped at 4 MiB; larger uploads go through the media store. */
 export async function createProjectFile(
   db: Database,
   actor: Actor,
   input: { projectId: string; name: string; mediaKind: 'original' | 'proxy'; contentType: string; content: Uint8Array; now?: Date },
 ): Promise<ProjectFileRecord> {
-  if (!nonEmpty(input.name) || input.name.length > 200) throw new DomainError('VALIDATION_FAILED', 'name is required (max 200 chars)');
+  if (!nonEmpty(input.name) || input.name.trim().length > 200) throw new DomainError('VALIDATION_FAILED', 'name is required (max 200 chars)');
   if (!nonEmpty(input.contentType)) throw new DomainError('VALIDATION_FAILED', 'contentType is required');
   const mediaKind = parseMediaKind(input.mediaKind);
   if (!(input.content instanceof Uint8Array)) throw new DomainError('VALIDATION_FAILED', 'content must be bytes (base64 in JSON)');
@@ -490,7 +499,10 @@ export async function getProjectFileContent(db: DbExecutor, projectId: string, f
   const rows = await db.query<FileRow>('SELECT * FROM project_file WHERE id = ? AND project_id = ?', [fileId, projectId]);
   const row = rows.rows[0];
   if (!row) throw new DomainError('NOT_FOUND', 'file not found', { fileId });
+  if (row.content === null || row.content === undefined) {
+    throw new DomainError('NOT_FOUND', 'file content is not stored inline; read it through the media library', { fileId });
+  }
   const raw = row.content;
-  const content = raw instanceof Uint8Array ? raw : Buffer.from(raw ?? '', 'utf8');
+  const content = raw instanceof Uint8Array ? raw : Buffer.from(raw, 'utf8');
   return { ...mapFile(row), content: new Uint8Array(content) };
 }

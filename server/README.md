@@ -16,7 +16,7 @@ npm run migrate      # apply pending migrations for whichever database is config
 npm test             # node:sqlite tests always run; PostgreSQL tests run when DATABASE_URL is set
 ```
 
-Environment: `HOST`, `PORT` (8787), `LOG_LEVEL`, `SQLITE_PATH`, `DATABASE_URL`.
+Environment: `HOST`, `PORT` (8787), `LOG_LEVEL`, `SQLITE_PATH`, `DATABASE_URL`, `MEDIA_STORAGE_DIR` (default `.studio/media`).
 
 ## P1 business tables
 
@@ -96,6 +96,23 @@ Routes: `GET/POST /v1/projects/{projectId}/episodes`, `GET /v1/projects/{project
 
 `test/content-domain.test.mjs` runs the same P1-03 contract on SQLite locally and PostgreSQL in CI; `test/content-api.test.mjs` covers the HTTP routes, permissions, isolation and 409 conflict payloads.
 
+## Private media library (P1-04)
+
+`0006_p1_media` keeps large binaries out of the database: original bytes, upload parts and derivatives live in a private object store, while the database stores metadata, sizes and sha256 checksums only (`storage_key`, `byte_size`, `checksum`). The default driver is the local directory `MEDIA_STORAGE_DIR` (default `.studio/media`); the small `MediaStore` interface in `src/media/store.ts` (put/get/getStream/delete/assemble) is the seam for an S3-compatible driver later.
+
+- **Immutable objects.** Every key is written once: a second `put` to the same key fails. Originals are stored under `projects/{projectId}/{originals|proxies}/{fileId}`, upload parts under `.../uploads/{uploadId}/parts/{partNo}`, derivatives under `.../derivatives/{mediaObjectId}/{derivativeId}`. New uploads always create new rows and new keys — an original is never overwritten.
+- **project_file.** `content` becomes nullable and `storage_key` is added, with `(content IS NULL) <> (storage_key IS NULL)`. Legacy inline rows (≤ 4 MiB, `POST /files`) are preserved and still served; stored rows are served by streaming from the object store through the same download route (reviewer never gets originals).
+- **Resumable chunked uploads.** `POST /v1/projects/{projectId}/uploads` declares `name`, an allowlisted `contentType`, `byteSize` (≤ 512 MiB; larger is `413 PAYLOAD_TOO_LARGE`), optional `chunkSize` (≤ 4 MiB, default `min(4 MiB, byteSize)`), `mediaKind` and optional whole-file sha256 `checksum`. The response carries the plan: `totalChunks`, `uploadedParts`, `missingParts`, `receivedBytes`.
+- **Parts.** `PUT .../uploads/{uploadId}/parts/{partNo}` takes `{ contentBase64, checksum? }`, verifies the exact expected part size (last part may be shorter), hashes the bytes and rejects a bad `checksum` with `422 CHECKSUM_MISMATCH`. Re-sending identical bytes is an idempotent `200` replay; different bytes for an existing part number is `409`; parts past `totalChunks` or of the wrong size are `400`. `GET .../uploads/{uploadId}` returns the resume state at any time.
+- **Completion.** `POST .../uploads/{uploadId}/complete` returns `409` with `details.code = UPLOAD_INCOMPLETE` and the missing parts while any part is absent. With all parts present it concatenates them in order outside the transaction, verifies the declared `byteSize` and whole-file `checksum` (mismatch is `422 CHECKSUM_MISMATCH` with `details.code = UPLOAD_CHECKSUM_MISMATCH`; the upload stays `in_progress` and stores nothing), then atomically writes the `project_file` (storage key) and `media_object`, marks the session `completed`, drops the part rows/objects and appends `file.created` and `media.created` events. Replaying completion returns the same ids with `replayed: true` (`200`).
+- **Abort.** `POST .../uploads/{uploadId}/abort` drops parts and part objects; repeating it is idempotent. Completed uploads cannot be aborted (`409`); aborted uploads accept no parts.
+- **Derivatives.** `POST /v1/projects/{projectId}/media-objects/{mediaObjectId}/derivatives` attaches one immutable `thumbnail` (image type, ≤ 8 MiB) or `playback_proxy` (video or audio type, ≤ 8 MiB) per media object with optional `width`/`height`; a second derivative of the same kind is `409`. `GET .../derivatives` lists them without storage keys; `GET .../derivatives/{derivativeId}/content` streams the bytes (thumbnail needs project `read`, playback proxy needs `file_download`; cross-project ids are `404`).
+- **Immutability.** `upload_part` and `media_derivative` rows reject UPDATE (and replacement INSERT for derivatives) via triggers on both drivers; `upload_session` has CHECK constraints tying `completed` to `file_id`, `media_object_id` and `completed_at`. On SQLite, migrations run with foreign keys off and validate with `PRAGMA foreign_key_check` before commit so table rebuilds cannot cascade-delete child rows.
+
+Routes: `GET/POST /v1/projects/{projectId}/uploads`, `GET /v1/projects/{projectId}/uploads/{uploadId}`, `PUT /v1/projects/{projectId}/uploads/{uploadId}/parts/{partNo}`, `POST /v1/projects/{projectId}/uploads/{uploadId}/complete`, `POST /v1/projects/{projectId}/uploads/{uploadId}/abort`, `GET/POST /v1/projects/{projectId}/media-objects/{mediaObjectId}/derivatives`, `GET /v1/projects/{projectId}/media-objects/{mediaObjectId}/derivatives/{derivativeId}/content`.
+
+`test/media-domain.test.mjs` runs the same P1-04 contract on SQLite locally and PostgreSQL in CI; `test/media-api.test.mjs` covers the HTTP flow, permissions, 400/403/404/409/413/422 responses, replay and downloads.
+
 ## Endpoints
 
 `GET /health/live`, `GET /health/ready` (`checks.database`: `ok` | `unavailable`; 503 when unavailable), `GET /openapi.json`.
@@ -109,4 +126,4 @@ discrepancy. Control endpoints: `POST /v1/admin/behavior`, `POST /v1/admin/jobs`
 `GET /v1/admin/usage/:id`, `POST /v1/admin/callbacks`, `POST /v1/admin/reset`. Run standalone with
 `npm run mock-vendor` (default `http://127.0.0.1:8799`).
 
-The mock vendor is a simulator only (no real provider calls). Identity, project roles, permission checks and session revocation (P1-02), project content model with script revisions, stable shots, assets and immutable media (P1-03), budget and ledger persistence (P1-07) and durable jobs/worker recovery/outbox (P1-08) are implemented on both drivers.
+The mock vendor is a simulator only (no real provider calls). Identity, project roles, permission checks and session revocation (P1-02), project content model with script revisions, stable shots, assets and immutable media (P1-03), the private media library with chunked uploads, resume, integrity checks and derivatives (P1-04), budget and ledger persistence (P1-07) and durable jobs/worker recovery/outbox (P1-08) are implemented on both drivers.

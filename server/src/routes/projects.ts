@@ -1,11 +1,13 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { Database } from '../db/database.js';
+import type { MediaStore } from '../media/store.js';
 import { requireActor } from '../auth.js';
 import { DomainError } from '../domain/errors.js';
 import {
   createProject,
   createProjectFile,
   getProjectFileContent,
+  getProjectFileStorage,
   listAccessibleProjects,
   listProjectEvents,
   listProjectFiles,
@@ -31,7 +33,7 @@ function parseLimit(raw: unknown): number {
 }
 
 /** P1-02 project membership, project events and private file downloads. */
-export function registerProjectRoutes(app: FastifyInstance, database: Database): void {
+export function registerProjectRoutes(app: FastifyInstance, database: Database, mediaStore?: MediaStore): void {
   // Only projects the actor is an explicit member of; instance administrators see no extra projects.
   app.get('/v1/projects', async (request) => {
     const actor = requireActor(request);
@@ -134,16 +136,26 @@ export function registerProjectRoutes(app: FastifyInstance, database: Database):
     const { projectId, fileId } = request.params as { projectId: string; fileId: string };
     // First check read access, then resolve the file inside the same project, then gate originals.
     await requireProjectPermission(database, actor, projectId, 'read');
-    const file = await getProjectFileContent(database, projectId, fileId);
+    const stored = await getProjectFileStorage(database, projectId, fileId);
+    const file = stored.file;
     await requireProjectPermission(
       database,
       actor,
       projectId,
       file.mediaKind === 'original' ? 'file_download_original' : 'file_download',
     );
-    reply.header('content-type', file.contentType);
-    reply.header('x-content-checksum', file.checksum);
+    if (stored.storageKey !== null && mediaStore) {
+      const stream = await mediaStore.getStream(stored.storageKey);
+      if (!stream) throw new DomainError('NOT_FOUND', 'file content is missing from the media store', { fileId });
+      reply.header('content-type', file.contentType);
+      reply.header('x-content-checksum', file.checksum);
+      reply.header('cache-control', 'private, no-store');
+      return reply.send(stream);
+    }
+    const fileWithContent = await getProjectFileContent(database, projectId, fileId);
+    reply.header('content-type', fileWithContent.contentType);
+    reply.header('x-content-checksum', fileWithContent.checksum);
     reply.header('cache-control', 'private, no-store');
-    return reply.send(Buffer.from(file.content));
+    return reply.send(Buffer.from(fileWithContent.content));
   });
 }

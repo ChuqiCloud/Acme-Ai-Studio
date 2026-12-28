@@ -7,9 +7,13 @@ export interface Config {
   port: number;
   logLevel: string;
   database: DatabaseConfig;
+  mediaStorageDir: string;
 }
 
 export const DEFAULT_SQLITE_PATH = '.studio/acme.sqlite';
+export const DEFAULT_MEDIA_STORAGE_DIR = '.studio/media';
+/** Upload parts arrive base64 in JSON; one 4 MiB part is ~5.6 MiB of base64 plus the envelope. */
+export const MEDIA_BODY_LIMIT_BYTES = 8 * 1024 * 1024;
 
 function int(value: string | undefined, fallback: number): number {
   if (!value) return fallback;
@@ -51,5 +55,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     port: int(env.PORT, 8787),
     logLevel: env.LOG_LEVEL ?? 'info',
     database,
+    mediaStorageDir: env.MEDIA_STORAGE_DIR && env.MEDIA_STORAGE_DIR.trim().length > 0 ? env.MEDIA_STORAGE_DIR.trim() : DEFAULT_MEDIA_STORAGE_DIR,
   };
 }

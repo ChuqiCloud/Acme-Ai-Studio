@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
 import type { Database } from './db/database.js';
+import type { MediaStore } from './media/store.js';
 import { ApiError, errorBody, statusFor } from './errors.js';
 import { DomainError } from './domain/errors.js';
 import { REDACT_PATHS, scrub, scrubText } from './logging.js';
 import { buildOpenApi } from './openapi.js';
-import { registerBudgetRoutes, registerContentRoutes, registerIdentityRoutes, registerJobRoutes, registerProjectRoutes } from './routes/index.js';
+import { registerBudgetRoutes, registerContentRoutes, registerIdentityRoutes, registerJobRoutes, registerMediaRoutes, registerProjectRoutes } from './routes/index.js';
 import { registerAuthHook } from './auth.js';
 
 export type DatabaseCheck = () => Promise<'ok' | 'unavailable'>;
@@ -17,6 +18,8 @@ export interface AppOptions {
   checkDatabase?: DatabaseCheck;
   /** When provided, domain routes (P1-07 budget/ledger) are registered and readiness pings it. */
   database?: Database;
+  /** Media object store used by the P1-04 upload and derivative routes; required with database. */
+  mediaStore?: MediaStore;
   logger?: boolean;
   /** Test hook: receives every already-scrubbed log line written by the logger. */
   logSink?: { write(line: string): void };
@@ -81,6 +84,10 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
       return;
     }
     const status = typeof (error as { statusCode?: number }).statusCode === 'number' ? (error as { statusCode: number }).statusCode : 500;
+    if (status === 413) {
+      reply.code(413).send(errorBody('PAYLOAD_TOO_LARGE', 'request body is too large', requestId));
+      return;
+    }
     if (status >= 400 && status < 500) {
       reply.code(400).send(errorBody('VALIDATION_FAILED', 'request is invalid', requestId));
       return;
@@ -117,8 +124,9 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     // P1-02: every /v1 route below requires an active session unless explicitly public.
     registerAuthHook(app, options.database);
     registerIdentityRoutes(app, options.database);
-    registerProjectRoutes(app, options.database);
+    registerProjectRoutes(app, options.database, options.mediaStore);
     registerContentRoutes(app, options.database);
+    if (options.mediaStore) registerMediaRoutes(app, options.database, options.mediaStore);
     registerBudgetRoutes(app, options.database);
     registerJobRoutes(app, options.database);
   }

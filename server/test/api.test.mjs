@@ -117,6 +117,13 @@ test('openapi document is 3.1 and lists probes plus the error schema', async () 
     assert.ok(doc.paths['/v1/projects/{projectId}/shots']);
     assert.ok(doc.paths['/v1/projects/{projectId}/shots/{shotId}']);
     assert.ok(doc.paths['/v1/projects/{projectId}/shots/{shotId}/revisions']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/uploads']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/uploads/{uploadId}']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/uploads/{uploadId}/parts/{partNo}']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/uploads/{uploadId}/complete']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/uploads/{uploadId}/abort']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/media-objects/{mediaObjectId}/derivatives']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/media-objects/{mediaObjectId}/derivatives/{derivativeId}/content']);
     assert.ok(doc.components.schemas.ErrorEnvelope);
     assert.ok(doc.components.schemas.User);
     assert.ok(doc.components.schemas.AuthResult);
@@ -140,6 +147,19 @@ test('openapi document is 3.1 and lists probes plus the error schema', async () 
     assert.ok(doc.components.schemas.ShotRevision);
     assert.ok(doc.components.schemas.ShotReference);
     assert.ok(doc.components.schemas.SourceSpan);
+    assert.ok(doc.components.schemas.UploadSession);
+    assert.ok(doc.components.schemas.UploadDetail);
+    assert.ok(doc.components.schemas.UploadList);
+    assert.ok(doc.components.schemas.PutUploadPartResult);
+    assert.ok(doc.components.schemas.CompleteUploadResult);
+    assert.ok(doc.components.schemas.AbortUploadResult);
+    assert.ok(doc.components.schemas.MediaDerivative);
+    assert.ok(doc.components.schemas.MediaDerivativeList);
+    assert.ok(doc.components.schemas.CreateUploadRequest);
+    assert.ok(doc.components.schemas.PutUploadPartRequest);
+    assert.ok(doc.components.schemas.CreateMediaDerivativeRequest);
+    assert.ok(doc.components.schemas.ErrorEnvelope.properties.error.properties.code.enum.includes('PAYLOAD_TOO_LARGE'));
+    assert.ok(doc.components.schemas.ErrorEnvelope.properties.error.properties.code.enum.includes('CHECKSUM_MISMATCH'));
   } finally {
     await app.close();
   }

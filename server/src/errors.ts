@@ -1,5 +1,7 @@
 export const ERROR_CODES = [
   'VALIDATION_FAILED',
+  'PAYLOAD_TOO_LARGE',
+  'CHECKSUM_MISMATCH',
   'UNAUTHORIZED',
   'FORBIDDEN',
   'NOT_FOUND',
@@ -19,6 +21,8 @@ export function statusFor(code: ErrorCode): number {
 
 const STATUS: Record<ErrorCode, number> = {
   VALIDATION_FAILED: 400,
+  PAYLOAD_TOO_LARGE: 413,
+  CHECKSUM_MISMATCH: 422,
   UNAUTHORIZED: 401,
   FORBIDDEN: 403,
   NOT_FOUND: 404,

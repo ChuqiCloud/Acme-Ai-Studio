@@ -5,7 +5,7 @@ import { setupAuthedApp, bearer, createUserViaApi, loginViaApi } from './helpers
 const PNG_BASE64 = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]).toString('base64');
 
 test('content API: episodes, scenes, scripts, shots with optimistic concurrency, assets and media objects', async () => {
-  const { db, app, inject } = await setupAuthedApp();
+  const { app, inject, cleanup } = await setupAuthedApp();
   try {
     const project = (await inject({ method: 'POST', url: '/v1/projects', payload: { name: '暮色信号', template: 'live_drama', budgetLimit: 100 } })).json();
     const alice = await createUserViaApi(inject, 'alice', { displayName: '编剧' });
@@ -202,13 +202,12 @@ test('content API: episodes, scenes, scripts, shots with optimistic concurrency,
       assert.ok(types.includes(expected), 'missing event ' + expected);
     }
   } finally {
-    await app.close();
-    await db.close();
+    await cleanup();
   }
 });
 
 test('content API: cross-project isolation hides ids and blocks non-members', async () => {
-  const { db, app, inject } = await setupAuthedApp();
+  const { app, inject, cleanup } = await setupAuthedApp();
   try {
     const p1 = (await inject({ method: 'POST', url: '/v1/projects', payload: { name: '项目一' } })).json();
     const p2 = (await inject({ method: 'POST', url: '/v1/projects', payload: { name: '项目二' } })).json();
@@ -257,7 +256,6 @@ test('content API: cross-project isolation hides ids and blocks non-members', as
     assert.equal(own.title, '第一镜');
     assert.equal(own.bindings.length, 1);
   } finally {
-    await app.close();
-    await db.close();
+    await cleanup();
   }
 });

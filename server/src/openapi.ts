@@ -806,6 +806,131 @@ export function buildOpenApi(version: string) {
           },
         },
       },
+      '/v1/projects/{projectId}/uploads': {
+        get: {
+          operationId: 'listUploads',
+          summary: 'List upload sessions of a project with their resume state.',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: { '200': { description: 'Upload list', content: json('UploadList') } },
+        },
+        post: {
+          operationId: 'createUpload',
+          summary: 'Start a resumable upload: declares name, contentType, byteSize, chunkSize and optional whole-file sha256.',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          requestBody: { required: true, content: json('CreateUploadRequest') },
+          responses: {
+            '201': { description: 'Upload session created', content: json('UploadSession') },
+            '400': { description: 'Validation failed (unsupported type, bad chunkSize)', content: json('ErrorEnvelope') },
+            '413': { description: 'Declared byteSize exceeds the maximum upload size', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/uploads/{uploadId}': {
+        get: {
+          operationId: 'getUpload',
+          summary: 'Resume state: uploadedParts, missingParts, receivedBytes and the resulting media object when completed.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'uploadId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          responses: {
+            '200': { description: 'Upload session and media', content: json('UploadDetail') },
+            '404': { description: 'Upload not found in this project', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/uploads/{uploadId}/parts/{partNo}': {
+        put: {
+          operationId: 'putUploadPart',
+          summary: 'Upload one fixed-size part (base64). Identical replays are idempotent; different bytes for the same part conflict.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'uploadId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'partNo', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } },
+          ],
+          requestBody: { required: true, content: json('PutUploadPartRequest') },
+          responses: {
+            '201': { description: 'Part stored', content: json('PutUploadPartResult') },
+            '200': { description: 'Identical part replayed', content: json('PutUploadPartResult') },
+            '400': { description: 'Wrong part size, or partNo outside the upload plan', content: json('ErrorEnvelope') },
+            '413': { description: 'Part body exceeds the request limit', content: json('ErrorEnvelope') },
+            '409': { description: 'Part already exists with different content, or upload is not in progress', content: json('ErrorEnvelope') },
+            '422': { description: 'Part checksum mismatch (CHECKSUM_MISMATCH)', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/uploads/{uploadId}/complete': {
+        post: {
+          operationId: 'completeUpload',
+          summary: 'Assemble parts in order into a new immutable media object, verify declared size and whole-file checksum, and store the project file plus media object metadata. Replay returns the same result.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'uploadId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          responses: {
+            '201': { description: 'Upload completed', content: json('CompleteUploadResult') },
+            '200': { description: 'Completion replayed', content: json('CompleteUploadResult') },
+            '409': { description: 'Upload is incomplete (UPLOAD_INCOMPLETE) or aborted', content: json('ErrorEnvelope') },
+            '422': { description: 'Whole-file checksum or size mismatch (CHECKSUM_MISMATCH); the upload stays in progress', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/uploads/{uploadId}/abort': {
+        post: {
+          operationId: 'abortUpload',
+          summary: 'Abort an in-progress upload and drop its parts.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'uploadId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          responses: {
+            '200': { description: 'Upload aborted', content: json('AbortUploadResult') },
+            '409': { description: 'Completed uploads cannot be aborted', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/media-objects/{mediaObjectId}/derivatives': {
+        get: {
+          operationId: 'listMediaDerivatives',
+          summary: 'List immutable derivatives (thumbnail, playback_proxy) of one media object.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'mediaObjectId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          responses: { '200': { description: 'Derivative list', content: json('MediaDerivativeList') } },
+        },
+        post: {
+          operationId: 'createMediaDerivative',
+          summary: 'Attach an immutable thumbnail or playback proxy to a media object; one per kind. The bytes go to the media object store.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'mediaObjectId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          requestBody: { required: true, content: json('CreateMediaDerivativeRequest') },
+          responses: {
+            '201': { description: 'Derivative created', content: json('MediaDerivative') },
+            '400': { description: 'Validation failed (kind/contentType mismatch, empty content)', content: json('ErrorEnvelope') },
+            '413': { description: 'Derivative exceeds the maximum derivative size', content: json('ErrorEnvelope') },
+            '409': { description: 'A derivative of this kind already exists', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/media-objects/{mediaObjectId}/derivatives/{derivativeId}/content': {
+        get: {
+          operationId: 'getMediaDerivativeContent',
+          summary: 'Download derivative bytes: thumbnails need read; playback proxies need file_download.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'mediaObjectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'derivativeId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          responses: {
+            '200': { description: 'Derivative bytes' },
+            '403': { description: 'Not allowed to download this derivative', content: json('ErrorEnvelope') },
+            '404': { description: 'Derivative not found in this project', content: json('ErrorEnvelope') },
+          },
+        },
+      },
     },
     components: {
       schemas: {
@@ -1685,6 +1810,92 @@ export function buildOpenApi(version: string) {
           type: 'object', additionalProperties: false, required: ['revisions'],
           properties: { revisions: { type: 'array', items: { $ref: '#/components/schemas/ShotRevision' } } },
         },
+        UploadStatus: { type: 'string', enum: ['in_progress', 'completed', 'aborted'] },
+        UploadSession: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id', 'projectId', 'name', 'mediaKind', 'contentType', 'byteSize', 'chunkSize', 'totalChunks', 'checksum', 'status', 'fileId', 'mediaObjectId', 'createdBy', 'createdAt', 'updatedAt', 'completedAt', 'uploadedParts', 'missingParts', 'receivedBytes'],
+          properties: {
+            id: { type: 'string' }, projectId: { type: 'string' }, name: { type: 'string' },
+            mediaKind: { type: 'string', enum: ['original', 'proxy'] }, contentType: { type: 'string' },
+            byteSize: { type: 'integer' }, chunkSize: { type: 'integer' }, totalChunks: { type: 'integer' },
+            checksum: { type: ['string', 'null'] }, status: { $ref: '#/components/schemas/UploadStatus' },
+            fileId: { type: ['string', 'null'] }, mediaObjectId: { type: ['string', 'null'] },
+            createdBy: { type: ['string', 'null'] }, createdAt: { type: 'string' }, updatedAt: { type: 'string' },
+            completedAt: { type: ['string', 'null'] },
+            uploadedParts: { type: 'array', items: { type: 'integer' } },
+            missingParts: { type: 'array', items: { type: 'integer' } },
+            receivedBytes: { type: 'integer' },
+          },
+        },
+        UploadList: {
+          type: 'object', additionalProperties: false, required: ['uploads'],
+          properties: { uploads: { type: 'array', items: { $ref: '#/components/schemas/UploadSession' } } },
+        },
+        UploadDetail: {
+          type: 'object', additionalProperties: false, required: ['upload', 'media'],
+          properties: {
+            upload: { $ref: '#/components/schemas/UploadSession' },
+            media: { anyOf: [{ $ref: '#/components/schemas/MediaObject' }, { type: 'null' }] },
+          },
+        },
+        CreateUploadRequest: {
+          type: 'object', additionalProperties: false, required: ['name', 'contentType', 'byteSize'],
+          properties: {
+            name: { type: 'string', maxLength: 200 }, contentType: { type: 'string' }, byteSize: { type: 'integer', minimum: 1 },
+            chunkSize: { type: 'integer', minimum: 1 }, mediaKind: { type: 'string', enum: ['original', 'proxy'] },
+            checksum: { type: 'string', pattern: '^[0-9a-fA-F]{64}$' },
+          },
+        },
+        PutUploadPartRequest: {
+          type: 'object', additionalProperties: false, required: ['contentBase64'],
+          properties: { contentBase64: { type: 'string' }, checksum: { type: 'string', pattern: '^[0-9a-fA-F]{64}$' } },
+        },
+        PutUploadPartResult: {
+          type: 'object', additionalProperties: false, required: ['upload', 'part', 'replayed'],
+          properties: {
+            upload: { $ref: '#/components/schemas/UploadSession' },
+            part: {
+              type: 'object', additionalProperties: false, required: ['uploadId', 'partNo', 'byteSize', 'checksum', 'createdAt'],
+              properties: { uploadId: { type: 'string' }, partNo: { type: 'integer' }, byteSize: { type: 'integer' }, checksum: { type: 'string' }, createdAt: { type: 'string' } },
+            },
+            replayed: { type: 'boolean' },
+          },
+        },
+        CompleteUploadResult: {
+          type: 'object', additionalProperties: false, required: ['upload', 'fileId', 'mediaObjectId', 'checksum', 'byteSize', 'replayed'],
+          properties: {
+            upload: { $ref: '#/components/schemas/UploadSession' }, fileId: { type: 'string' }, mediaObjectId: { type: 'string' },
+            checksum: { type: 'string' }, byteSize: { type: 'integer' }, replayed: { type: 'boolean' },
+          },
+        },
+        AbortUploadResult: {
+          type: 'object', additionalProperties: false, required: ['upload'],
+          properties: { upload: { $ref: '#/components/schemas/UploadSession' } },
+        },
+        MediaDerivative: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id', 'projectId', 'mediaObjectId', 'kind', 'contentType', 'byteSize', 'checksum', 'width', 'height', 'createdBy', 'createdAt'],
+          properties: {
+            id: { type: 'string' }, projectId: { type: 'string' }, mediaObjectId: { type: 'string' },
+            kind: { type: 'string', enum: ['thumbnail', 'playback_proxy'] }, contentType: { type: 'string' },
+            byteSize: { type: 'integer' }, checksum: { type: 'string' },
+            width: { type: ['integer', 'null'] }, height: { type: ['integer', 'null'] },
+            createdBy: { type: ['string', 'null'] }, createdAt: { type: 'string' },
+          },
+        },
+        MediaDerivativeList: {
+          type: 'object', additionalProperties: false, required: ['derivatives'],
+          properties: { derivatives: { type: 'array', items: { $ref: '#/components/schemas/MediaDerivative' } } },
+        },
+        CreateMediaDerivativeRequest: {
+          type: 'object', additionalProperties: false, required: ['kind', 'contentType', 'contentBase64'],
+          properties: {
+            kind: { type: 'string', enum: ['thumbnail', 'playback_proxy'] }, contentType: { type: 'string' },
+            contentBase64: { type: 'string' }, width: { type: ['integer', 'null'] }, height: { type: ['integer', 'null'] },
+          },
+        },
         ErrorEnvelope: {
           type: 'object',
           additionalProperties: false,
@@ -1697,7 +1908,7 @@ export function buildOpenApi(version: string) {
               properties: {
                 code: {
                   enum: [
-                    'VALIDATION_FAILED', 'UNAUTHORIZED', 'FORBIDDEN', 'NOT_FOUND', 'CONFLICT',
+                    'VALIDATION_FAILED', 'PAYLOAD_TOO_LARGE', 'CHECKSUM_MISMATCH', 'UNAUTHORIZED', 'FORBIDDEN', 'NOT_FOUND', 'CONFLICT',
                     'REQUOTE_REQUIRED', 'BUDGET_EXCEEDED', 'RATE_LIMITED', 'UPSTREAM_UNAVAILABLE', 'INTERNAL_ERROR',
                   ],
                 },

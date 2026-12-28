@@ -59,14 +59,23 @@ export function createSqliteDatabase(path: string): SqliteDatabase {
         report.skipped.push(file.version);
         continue;
       }
+      // SQLite table rebuilds (DROP TABLE + RENAME in the 0006 migration) must not fire
+      // ON DELETE CASCADE on child tables; foreign keys are validated explicitly before commit.
+      db.exec('PRAGMA foreign_keys = OFF');
       db.exec('BEGIN IMMEDIATE');
       try {
         db.exec(file.sql);
+        const violations = db.prepare('PRAGMA foreign_key_check').all() as Array<Record<string, unknown>>;
+        if (violations.length > 0) {
+          throw new Error('migration ' + file.version + ' left foreign key violations: ' + JSON.stringify(violations.slice(0, 5)));
+        }
         db.prepare('INSERT INTO schema_migrations (version, checksum) VALUES (?, ?)').run(file.version, file.checksum);
         db.exec('COMMIT');
       } catch (error) {
         db.exec('ROLLBACK');
         throw error;
+      } finally {
+        db.exec('PRAGMA foreign_keys = ON');
       }
       report.applied.push(file.version);
     }
