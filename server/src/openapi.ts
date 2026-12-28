@@ -7,7 +7,7 @@ export function buildOpenApi(version: string) {
     info: {
       title: 'Acme AI Studio API',
       version,
-      description: 'Private instance API: health/readiness, shared error contract, P1-02 identity/sessions/project roles, P1-04 private media, P1-05 channels/credentials/capabilities/rates, P1-06 egress policy and route classification, P1-07 budget/ledger, P1-08 durable jobs and outbox, P1-09 skill registry with manifest validation, per-project grants and version rollback, and P2-01 agent conversations with streaming events, idempotent turns, draft plans and gated paid planning.',
+      description: 'Private instance API: health/readiness, shared error contract, P1-02 identity/sessions/project roles, P1-04 private media, P1-05 channels/credentials/capabilities/rates, P1-06 egress policy and route classification, P1-07 budget/ledger, P1-08 durable jobs and outbox, P1-09 skill registry with manifest validation, per-project grants and version rollback, P2-01 agent conversations with streaming events, idempotent turns, draft plans and gated paid planning, and P2-02 structured plan schemas with locked source text, locked ad facts, preserved invalid drafts and repair hints.',
     },
     servers: [{ url: '/' }],
     paths: {
@@ -1521,6 +1521,70 @@ export function buildOpenApi(version: string) {
           ],
           responses: {
             '200': { description: 'Tool audit entries', content: json('ToolAuditList') },
+          },
+        },
+      },
+      '/v1/conversations/{conversationId}/draft-validation': {
+        post: {
+          operationId: 'validateConversationDraft',
+          summary: 'Validate a structured draft (script, shots, production plan, per-shot inputs, skill plan) against its schema, locked source text and locked facts. Invalid JSON or schema failures are preserved as draft attempts with repair hints and never supersede an existing draft.',
+          parameters: [{ name: 'conversationId', in: 'path', required: true, schema: { type: 'string' } }],
+          requestBody: { required: true, content: json('DraftValidationRequest') },
+          responses: {
+            '200': { description: 'Validation result with preserved attempt when rejected', content: json('DraftValidationResult') },
+          },
+        },
+      },
+      '/v1/conversations/{conversationId}/draft-attempts': {
+        get: {
+          operationId: 'listConversationDraftAttempts',
+          summary: 'Append-only log of draft attempts, including rejected drafts with their raw payload, issues and repair hints.',
+          parameters: [
+            { name: 'conversationId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'outcome', in: 'query', schema: { enum: ['accepted', 'invalid_json', 'schema_invalid', 'locked_content_modified'] } },
+            { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 500 } },
+          ],
+          responses: { '200': { description: 'Draft attempts', content: json('DraftAttemptList') } },
+        },
+      },
+      '/v1/projects/{projectId}/locked-spans': {
+        get: {
+          operationId: 'listLockedSpans',
+          summary: 'List locked source text spans (dialogue, ad copy, confirmed facts) derived from stored script paragraphs.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'revisionId', in: 'query', schema: { type: 'string' } },
+          ],
+          responses: { '200': { description: 'Locked spans', content: json('LockedSpanList') } },
+        },
+        post: {
+          operationId: 'createLockedSpan',
+          summary: 'Lock a half-open range of a stored script paragraph. The excerpt and hash are read from the stored paragraph; callers cannot lock invented text. Requires content_write.',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          requestBody: { required: true, content: json('CreateLockedSpanRequest') },
+          responses: {
+            '201': { description: 'Locked span', content: json('LockedSpan') },
+            '400': { description: 'Invalid range or excerpt mismatch', content: json('ErrorEnvelope') },
+            '403': { description: 'Reviewer or non-member', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/locked-facts': {
+        get: {
+          operationId: 'listLockedFacts',
+          summary: 'List locked facts (ad copy, brand claims, confirmed canon) that drafts may not rewrite.',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: { '200': { description: 'Locked facts', content: json('LockedFactList') } },
+        },
+        post: {
+          operationId: 'createLockedFact',
+          summary: 'Lock a confirmed fact. Locking the same label and value is idempotent; a different value is a new immutable version. Requires content_write.',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          requestBody: { required: true, content: json('CreateLockedFactRequest') },
+          responses: {
+            '201': { description: 'Locked fact', content: json('LockedFact') },
+            '400': { description: 'Invalid fact', content: json('ErrorEnvelope') },
+            '403': { description: 'Reviewer or non-member', content: json('ErrorEnvelope') },
           },
         },
       },
@@ -3226,6 +3290,107 @@ export function buildOpenApi(version: string) {
         ConversationPlanList: {
           type: 'object', additionalProperties: false, required: ['plans'],
           properties: { plans: { type: 'array', items: { $ref: '#/components/schemas/ConversationPlan' } } },
+        },
+        DraftIssue: {
+          type: 'object', additionalProperties: false,
+          required: ['path', 'keyword', 'message', 'field', 'hint'],
+          properties: {
+            path: { type: 'string' }, keyword: { type: 'string' }, message: { type: 'string' },
+            field: { type: 'string' }, hint: { type: 'string' },
+          },
+        },
+        LockedDifference: {
+          type: 'object', additionalProperties: false,
+          required: ['code', 'path', 'lockId', 'label', 'expected', 'actual', 'hint'],
+          properties: {
+            code: { enum: ['missing', 'modified', 'value_changed'] }, path: { type: 'string' },
+            lockId: { type: 'string' }, label: { type: 'string' }, expected: { type: 'string' },
+            actual: { type: ['string', 'null'] }, hint: { type: 'string' },
+          },
+        },
+        LockedSpan: {
+          type: 'object', additionalProperties: false,
+          required: ['id', 'projectId', 'revisionId', 'paragraphId', 'startOffset', 'endOffset', 'kind', 'excerpt', 'contentHash', 'note', 'createdBy', 'createdAt'],
+          properties: {
+            id: { type: 'string' }, projectId: { type: 'string' }, revisionId: { type: 'string' },
+            paragraphId: { type: 'string' }, startOffset: { type: 'integer' }, endOffset: { type: 'integer' },
+            kind: { enum: ['dialogue', 'ad_copy', 'fact'] }, excerpt: { type: 'string' },
+            contentHash: { type: 'string' }, note: { type: 'string' },
+            createdBy: { type: ['string', 'null'] }, createdAt: { type: 'string' },
+          },
+        },
+        LockedSpanList: {
+          type: 'object', additionalProperties: false, required: ['spans'],
+          properties: { spans: { type: 'array', items: { $ref: '#/components/schemas/LockedSpan' } } },
+        },
+        CreateLockedSpanRequest: {
+          type: 'object', additionalProperties: false,
+          required: ['revisionId', 'paragraphId', 'startOffset', 'endOffset', 'kind'],
+          properties: {
+            revisionId: { type: 'string' }, paragraphId: { type: 'string' },
+            startOffset: { type: 'integer', minimum: 0 }, endOffset: { type: 'integer', minimum: 1 },
+            kind: { enum: ['dialogue', 'ad_copy', 'fact'] },
+            excerpt: { type: 'string' }, note: { type: 'string' },
+          },
+        },
+        LockedFact: {
+          type: 'object', additionalProperties: false,
+          required: ['id', 'projectId', 'label', 'value', 'contentHash', 'source', 'createdBy', 'createdAt'],
+          properties: {
+            id: { type: 'string' }, projectId: { type: 'string' }, label: { type: 'string' },
+            value: { type: 'string' }, contentHash: { type: 'string' }, source: { type: 'string' },
+            createdBy: { type: ['string', 'null'] }, createdAt: { type: 'string' },
+          },
+        },
+        LockedFactList: {
+          type: 'object', additionalProperties: false, required: ['facts'],
+          properties: { facts: { type: 'array', items: { $ref: '#/components/schemas/LockedFact' } } },
+        },
+        CreateLockedFactRequest: {
+          type: 'object', additionalProperties: false, required: ['label', 'value'],
+          properties: { label: { type: 'string' }, value: { type: 'string' }, source: { type: 'string' } },
+        },
+        DraftValidationRequest: {
+          type: 'object', additionalProperties: false, required: ['kind'],
+          properties: {
+            kind: { enum: ['script_revision', 'shots', 'production_plan', 'skill_plan', 'shot_inputs'] },
+            raw: { type: 'string', description: 'Raw JSON text from a model; preserved verbatim when invalid or truncated' },
+            draft: { type: 'object' }, payload: {},
+          },
+        },
+        DraftAttempt: {
+          type: 'object', additionalProperties: false,
+          required: ['id', 'conversationId', 'turnId', 'projectId', 'actorUserId', 'toolName', 'kind', 'schemaVersion', 'outcome', 'rawDraft', 'issues', 'repairHints', 'planId', 'createdAt'],
+          properties: {
+            id: { type: 'string' }, conversationId: { type: ['string', 'null'] }, turnId: { type: ['string', 'null'] },
+            projectId: { type: ['string', 'null'] }, actorUserId: { type: ['string', 'null'] },
+            toolName: { type: 'string' },
+            kind: { enum: ['script_revision', 'shots', 'production_plan', 'skill_plan', 'shot_inputs'] },
+            schemaVersion: { type: 'string' },
+            outcome: { enum: ['accepted', 'invalid_json', 'schema_invalid', 'locked_content_modified'] },
+            rawDraft: { type: 'string' },
+            issues: { type: 'array', items: { $ref: '#/components/schemas/DraftIssue' } },
+            repairHints: { type: 'array', items: { type: 'string' } },
+            planId: { type: ['string', 'null'] }, createdAt: { type: 'string' },
+          },
+        },
+        DraftAttemptList: {
+          type: 'object', additionalProperties: false, required: ['attempts'],
+          properties: { attempts: { type: 'array', items: { $ref: '#/components/schemas/DraftAttempt' } } },
+        },
+        DraftValidationResult: {
+          type: 'object', additionalProperties: false,
+          required: ['valid', 'outcome', 'schemaVersion', 'issues', 'repairHints'],
+          properties: {
+            valid: { type: 'boolean' },
+            outcome: { enum: ['accepted', 'invalid_json', 'schema_invalid', 'locked_content_modified'] },
+            schemaVersion: { type: 'string' },
+            issues: { type: 'array', items: { $ref: '#/components/schemas/DraftIssue' } },
+            repairHints: { type: 'array', items: { type: 'string' } },
+            attempt: { $ref: '#/components/schemas/DraftAttempt' },
+            differences: { type: 'array', items: { $ref: '#/components/schemas/LockedDifference' } },
+            value: {},
+          },
         },
         ToolAudit: {
           type: 'object', additionalProperties: false,

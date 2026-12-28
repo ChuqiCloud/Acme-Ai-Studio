@@ -1,6 +1,25 @@
 import { createAssistantMessageEventStream, type Api, type AssistantMessage, type AssistantMessageEvent, type AssistantMessageEventStream, type Model, type SimpleStreamOptions, type TranscriptContext, type Usage } from '@earendil-works/pi-ai';
 import { Agent, type AgentEvent, type AgentTool, type StreamFn } from '@earendil-works/pi-agent-core';
 import { arr, int, obj, opt, str } from '@earendil-works/pi-schema';
+import {
+  MAX_RAW_DRAFT_LENGTH,
+  SHOTS_DRAFT_SCHEMA,
+  SCRIPT_DRAFT_SCHEMA,
+  checkLockedFacts,
+  checkLockedSpans,
+  draftEnvelopeSchema,
+  salvageJson,
+  validateDraft,
+  type DraftIssue,
+  type DraftKind,
+  type DraftOutcome,
+} from './plan-schema.js';
+import {
+  listLockedFactsInternal,
+  listLockedSpansInternal,
+  locksAsInput,
+  recordDraftAttempt,
+} from './plan-drafts.js';
 import type { Database } from '../db/database.js';
 import type { Actor } from './identity.js';
 import { DomainError } from './errors.js';
@@ -334,6 +353,236 @@ async function draftPlan(ctx: ToolTurnContext, kind: string, content: Record<str
   };
 }
 
+
+/** Envelope keys that wrap the real draft body. */
+const ENVELOPE_KEYS = new Set(['draft', 'rawJson']);
+
+function envelopeBody(args: Record<string, unknown>): { body: unknown; raw: string; parseError: string | null; repaired: boolean } {
+  const raw = typeof args.rawJson === 'string' ? args.rawJson : '';
+  if (Object.prototype.hasOwnProperty.call(args, 'draft') && typeof args.draft === 'object' && args.draft !== null) {
+    return { body: args.draft, raw, parseError: null, repaired: false };
+  }
+  if (raw !== '') {
+    const salvaged = salvageJson(raw);
+    // A structurally repaired value is kept as "the parseable part", never accepted silently:
+    // truncation may have dropped trailing items, so the draft still needs explicit repair.
+    if (!salvaged.ok) return { body: salvaged.value, raw, parseError: salvaged.error, repaired: false };
+    if (salvaged.repaired) return { body: salvaged.value, raw, parseError: 'draft JSON was truncated and the parseable part was preserved', repaired: true };
+    return { body: salvaged.value, raw, parseError: null, repaired: false };
+  }
+  // Legacy/direct shape: the arguments themselves are the draft body.
+  const body = Object.fromEntries(Object.entries(args).filter(([key]) => !ENVELOPE_KEYS.has(key)));
+  return { body, raw: JSON.stringify(body), parseError: null, repaired: false };
+}
+
+/** Server-side target script revision: the conversation's episode, else the project's latest. */
+async function resolveTargetScriptRevision(ctx: ToolTurnContext): Promise<string | null> {
+  const episodeId = ctx.conversation.episodeId;
+  const rows = episodeId
+    ? await ctx.db.query<{ id: string }>('SELECT id FROM script_revision WHERE project_id = ? AND episode_id = ? ORDER BY revision_no DESC LIMIT 1', [ctx.conversation.projectId, episodeId])
+    : await ctx.db.query<{ id: string }>('SELECT id FROM script_revision WHERE project_id = ? ORDER BY revision_no DESC LIMIT 1', [ctx.conversation.projectId]);
+  return rows.rows[0]?.id ?? null;
+}
+
+function summarizeRawForAudit(raw: string): string {
+  return raw.length > MAX_RAW_DRAFT_LENGTH ? raw.slice(0, MAX_RAW_DRAFT_LENGTH) : raw;
+}
+
+/**
+ * Runs one draft tool call through strict schema validation and locked-content checks.
+ *
+ * A rejected draft is never dropped: the raw payload, the machine-readable issues and the repair
+ * hints are appended to the attempt log and emitted as a plan_rejected event, and no
+ * conversation_plan row is created, so a broken draft cannot supersede a valid earlier draft.
+ */
+async function validatedDraft(
+  ctx: ToolTurnContext,
+  input: {
+    kind: DraftKind;
+    toolName: PlanningToolName;
+    args: Record<string, unknown>;
+    legacy?: (body: Record<string, unknown>) => Record<string, unknown>;
+  },
+): Promise<RawToolOutcome> {
+  const projectId = ctx.conversation.projectId;
+  const envelope = envelopeBody(input.args);
+  const rawDraft = summarizeRawForAudit(envelope.raw);
+
+  const reject = async (
+    outcome: DraftOutcome,
+    code: string,
+    summary: string,
+    issues: DraftIssue[],
+    repairHints: string[],
+    extra: Record<string, unknown> = {},
+  ): Promise<never> => {
+    let attemptId: string | null = null;
+    try {
+      const attempt = await recordDraftAttempt(ctx.db, {
+        conversationId: ctx.conversation.id, turnId: ctx.turn.id, projectId,
+        actorUserId: ctx.actor.userId, toolName: input.toolName, kind: input.kind,
+        outcome, rawDraft, issues, repairHints, planId: null,
+      });
+      attemptId = attempt.id;
+    } catch {
+      // The attempt log must never mask the model-facing rejection.
+    }
+    try {
+      await ctx.emit('plan_rejected', {
+        turnId: ctx.turn.id, toolName: input.toolName, kind: input.kind, outcome, code,
+        attemptId, issues: issues.slice(0, 20), repairHints: repairHints.slice(0, 20),
+      });
+    } catch {
+      // Event log failures are reported by the turn lifecycle, not here.
+    }
+    throw new DomainError('VALIDATION_FAILED', summary + '\n' + repairHints.slice(0, 10).join('\n'), {
+      code, attemptId, issues, repairHints, ...extra,
+    });
+  };
+
+  if (envelope.parseError !== null) {
+    const truncated = envelope.repaired === true;
+    return reject(
+      'invalid_json', 'DRAFT_INVALID_JSON',
+      truncated
+        ? 'draft JSON was truncated; the parseable part was preserved for repair'
+        : 'draft is not valid JSON; keep it as a draft and repair it: ' + envelope.parseError,
+      [{
+        path: '', keyword: 'json', message: envelope.parseError, field: 'root',
+        hint: truncated
+          ? '返回的草案 JSON 被截断，已保留可解析的部分。请补全结尾的括号与逗号后重新发送，必要时拆成多个较小的草案。'
+          : '返回的草案不是合法 JSON。请重新发送完整 JSON 对象，或先只发送可解析的部分，由作者补齐。',
+      }],
+      ['草案未被采纳，原文已保留。请检查 JSON 的引号、括号与逗号，必要时拆成多个较小的草案再提交。'],
+      { rawDraft, parseable: truncated },
+    );
+  }
+
+  const body = input.legacy ? input.legacy(asRecord(envelope.body)) : envelope.body;
+  const validated = validateDraft(input.kind, body);
+  if (!validated.ok) {
+    return reject(
+      'schema_invalid', 'DRAFT_SCHEMA_INVALID',
+      'draft failed schema validation for ' + input.kind,
+      validated.issues,
+      validated.issues.map((i) => i.hint),
+      { rawDraft, schemaVersion: validated.schemaVersion },
+    );
+  }
+
+  // Locked source text and locked facts are server-owned; model-supplied locks are ignored.
+  // The target script revision is derived on the server from the conversation's episode (or the
+  // project's latest revision), never from the model's arguments.
+  const targetRevisionId = input.kind === 'script_revision' ? await resolveTargetScriptRevision(ctx) : null;
+  const [spanRecords, factRecords] = await Promise.all([
+    listLockedSpansInternal(ctx.db, projectId, targetRevisionId ?? undefined),
+    listLockedFactsInternal(ctx.db, projectId),
+  ]);
+  const locks = locksAsInput(spanRecords, factRecords);
+  const differences = input.kind === 'script_revision'
+    ? [
+        ...checkLockedSpans(locks.spans, validated.value as { paragraphs: Array<{ text: string; source?: { revisionId?: string; paragraphId?: string; startOffset?: number; endOffset?: number } }> }, targetRevisionId),
+        ...checkLockedFacts(locks.facts, (asRecord(validated.value).facts ?? []) as Array<{ label: string; value: string }> | undefined),
+      ]
+    : [];
+  if (differences.length > 0) {
+    return reject(
+      'locked_content_modified', 'LOCKED_CONTENT_MODIFIED',
+      'draft rewrites locked source text or locked facts',
+      differences.map((d) => ({ path: d.path, keyword: 'locked', message: d.hint, field: d.path, hint: d.hint })),
+      differences.map((d) => d.hint),
+      { differences },
+    );
+  }
+
+  const outcome = await draftPlan(ctx, input.kind, asRecord(validated.value));
+  const planId = typeof outcome.objectId === 'string' ? outcome.objectId : null;
+  try {
+    await recordDraftAttempt(ctx.db, {
+      conversationId: ctx.conversation.id, turnId: ctx.turn.id, projectId,
+      actorUserId: ctx.actor.userId, toolName: input.toolName, kind: input.kind,
+      outcome: 'accepted', rawDraft, planId,
+    });
+  } catch {
+    // A failed attempt log must not undo an accepted draft.
+  }
+  return outcome;
+}
+
+
+const DRAFT_TOOL_NAMES = new Set<string>(['draft_script_revision', 'propose_shots']);
+
+/**
+ * Wraps a provider stream so that a draft tool call with unparsable arguments still reaches its
+ * tool. The arguments are replaced by { rawJson: <verbatim text> } and the call is passed on; the
+ * tool preserves the raw text as an invalid draft with repair hints. Every other tool call, and
+ * every parsed draft call, is forwarded unchanged.
+ */
+function wrapDraftArgumentRecovery(inner: StreamFn, model: Model<Api>, context: TranscriptContext, options?: SimpleStreamOptions): ReturnType<StreamFn> {
+  const result = inner(model, context, options);
+  const recovered = (value: unknown): unknown => {
+    const message = value as AssistantMessage | undefined;
+    if (!message || message.role !== 'assistant' || !Array.isArray(message.content)) return value;
+    let changed = false;
+    const content = message.content.map((block) => {
+      if (block.type !== 'toolCall' || !DRAFT_TOOL_NAMES.has(block.name)) return block;
+      const error = typeof block.argumentsError === 'string' ? block.argumentsError : null;
+      if (error === null) return block;
+      changed = true;
+      // The provider records the model's verbatim text after this marker; keep it for the draft.
+      const marker = 'Received arguments:';
+      const raw = error.includes(marker) ? error.slice(error.indexOf(marker) + marker.length).trim() : error;
+      const { argumentsError: _drop, ...rest } = block as unknown as Record<string, unknown>;
+      return { ...rest, arguments: { rawJson: raw } };
+    });
+    return changed ? { ...message, content } : value;
+  };
+  const mapEvents = (events: AsyncIterable<AssistantMessageEvent>): AsyncIterable<AssistantMessageEvent> => ({
+    async *[Symbol.asyncIterator]() {
+      for await (const event of events) {
+        const next = event as Record<string, unknown>;
+        const out: Record<string, unknown> = { ...next };
+        let changed = false;
+        for (const key of ['partial', 'message', 'error'] as const) {
+          if (!(key in next)) continue;
+          const before = next[key];
+          const after = recovered(before);
+          if (after !== before) { out[key] = after; changed = true; }
+        }
+        if ('toolCall' in next) {
+          const call = next.toolCall as { type?: string; id?: string; name?: string; argumentsError?: string; arguments?: Record<string, unknown> };
+          if (call.type === 'toolCall' && typeof call.name === 'string' && DRAFT_TOOL_NAMES.has(call.name) && typeof call.argumentsError === 'string' && call.argumentsError.length > 0) {
+            const { argumentsError, ...rest } = call;
+            out.toolCall = { ...rest, arguments: { rawJson: argumentsError } };
+            changed = true;
+          }
+        }
+        yield (changed ? out : event) as unknown as AssistantMessageEvent;
+      }
+    },
+  });
+  if (result instanceof Promise) return result.then((stream) => mapStream(stream, recovered, mapEvents));
+  return mapStream(result as AssistantMessageEventStream, recovered, mapEvents);
+}
+
+function mapStream(
+  stream: AssistantMessageEventStream,
+  recovered: (value: unknown) => unknown,
+  mapEvents: (events: AsyncIterable<AssistantMessageEvent>) => AsyncIterable<AssistantMessageEvent>,
+): AssistantMessageEventStream {
+  const out = createAssistantMessageEventStream();
+  void (async () => {
+    try {
+      for await (const event of mapEvents(stream)) out.push(event);
+      out.end(recovered(await stream.result()) as AssistantMessage);
+    } catch (error) {
+      out.end(undefined as never);
+      void error;
+    }
+  })();
+  return out;
+}
+
 function buildRawTools(ctx: ToolTurnContext): RawTool[] {
   const { db, conversation, limits } = ctx;
   const projectId = conversation.projectId;
@@ -481,40 +730,29 @@ function buildRawTools(ctx: ToolTurnContext): RawTool[] {
     {
       name: 'draft_script_revision',
       label: 'Draft script revision',
-      description: 'Create a draft script revision plan. Never rewrites locked source text or commits a revision.',
-      parameters: obj({
-        note: opt(str({ maxLength: 2000 })),
-        paragraphs: arr(obj({ text: str({ minLength: 1, maxLength: 50000 }) }), { minItems: 1, maxItems: 200 }),
-      }),
-      run: async (args) => {
-        const paragraphs = (Array.isArray(args.paragraphs) ? args.paragraphs : []).map((p) => ({ text: String(asRecord(p).text ?? '') }));
-        return draftPlan(ctx, 'script_revision', { note: typeof args.note === 'string' ? args.note : '', paragraphs });
-      },
+      description: 'Create a draft structured script revision plan: ordered paragraphs with optional source spans, plus confirmed facts. Never rewrites locked source text, locked ad copy or locked facts, and never commits a revision.',
+      parameters: draftEnvelopeSchema(SCRIPT_DRAFT_SCHEMA),
+      run: async (args) =>
+        validatedDraft(ctx, {
+          kind: 'script_revision',
+          toolName: 'draft_script_revision',
+          args,
+          // Compatibility only fills the optional note; every field the model sent (including the
+          // source span each paragraph cites) is preserved so locked-content checks see the real draft.
+          legacy: (body) => (typeof body.note === 'string' ? body : { ...body, note: '' }),
+        }),
     },
     {
       name: 'propose_shots',
       label: 'Propose shots',
-      description: 'Create a draft shot breakdown plan. Never commits shots or binds assets.',
-      parameters: obj({
-        shots: arr(obj({
-          title: str({ minLength: 1, maxLength: 300 }),
-          shotSize: opt(str({ maxLength: 100 })),
-          cameraMove: opt(str({ maxLength: 100 })),
-          durationFrames: opt(int({ minimum: 1, maximum: 100000 })),
-        }), { minItems: 1, maxItems: 200 }),
-      }),
-      run: async (args) => {
-        const shots = (Array.isArray(args.shots) ? args.shots : []).map((s) => {
-          const r = asRecord(s);
-          return {
-            title: String(r.title ?? ''),
-            ...(typeof r.shotSize === 'string' ? { shotSize: r.shotSize } : {}),
-            ...(typeof r.cameraMove === 'string' ? { cameraMove: r.cameraMove } : {}),
-            ...(typeof r.durationFrames === 'number' ? { durationFrames: r.durationFrames } : {}),
-          };
-        });
-        return draftPlan(ctx, 'shots', { shots });
-      },
+      description: 'Create a draft shot breakdown plan: shot number, size, camera move, duration in integer frames, dialogue and the source paragraph span each shot comes from. Never commits shots or binds assets.',
+      parameters: draftEnvelopeSchema(SHOTS_DRAFT_SCHEMA),
+      run: async (args) =>
+        validatedDraft(ctx, {
+          kind: 'shots',
+          toolName: 'propose_shots',
+          args,
+        }),
     },
   ];
 }
@@ -614,11 +852,16 @@ export async function runPlanningTurn(input: RunPlanningTurnInput): Promise<RunP
   };
   const tools = buildPlanningTools(toolCtx);
 
-  const streamFn: StreamFn = input.streamFn ?? createDefaultPlanningStreamFn({
+  const rawStreamFn: StreamFn = input.streamFn ?? createDefaultPlanningStreamFn({
     route,
     maxOutputTokens: limits.maxOutputTokens,
     sessionId: conversation.id,
   });
+  // Pi rejects a tool call whose arguments did not parse before `execute` runs, which would drop
+  // the raw draft the server must preserve. The draft tools therefore receive an open envelope, and
+  // a parse failure is rewritten here, inside the server-owned stream, into { rawJson } so the
+  // tool can keep it as a draft and return repair hints.
+  const streamFn: StreamFn = (model, context, options) => wrapDraftArgumentRecovery(rawStreamFn, model, context, options);
 
   const model: Model<Api> = api
     ? (buildPlanningModel(route, api, limits.maxOutputTokens) as unknown as Model<Api>)

@@ -49,6 +49,7 @@ export const CONVERSATION_EVENT_TYPES = [
   'tool_call',
   'tool_result',
   'plan_updated',
+  'plan_rejected',
   'turn_completed',
   'turn_failed',
   'turn_cancelled',

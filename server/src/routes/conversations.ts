@@ -31,6 +31,28 @@ import {
   type PlanningLimits,
 } from '../domain/conversations.js';
 import { runPlanningTurn } from '../domain/agent.js';
+import {
+  DRAFT_OUTCOMES,
+  PLAN_SCHEMA_VERSION,
+  checkLockedFacts,
+  checkLockedSpans,
+  salvageJson,
+  validateDraft,
+  type DraftKind,
+  type DraftOutcome,
+  type LockedSpanKind,
+} from '../domain/plan-schema.js';
+import {
+  createLockedFact,
+  createLockedSpan,
+  listDraftAttempts,
+  listLockedFacts,
+  listLockedSpans,
+  listLockedFactsInternal,
+  listLockedSpansInternal,
+  locksAsInput,
+  recordDraftAttempt,
+} from '../domain/plan-drafts.js';
 
 /**
  * P2-01 conversation routes.
@@ -365,4 +387,121 @@ export function registerConversationRoutes(app: FastifyInstance, database: Datab
     const limit = optionalInt(query.limit, 'limit') ?? 50;
     return { audit: await listPlanningConfigAudit(database, limit) };
   });
+
+  // ---- P2-02 draft validation, preserved drafts and locked content ----
+  app.post('/v1/conversations/:conversationId/draft-validation', async (request) => {
+    const actor = requireActor(request);
+    const { conversationId } = request.params as { conversationId: string };
+    const { conversation } = await requireConversationAccess(database, actor, conversationId, 'read');
+    const body = bodyObject(request.body);
+    const kind = requireString(body.kind, 'kind') as DraftKind;
+    const raw = typeof body.raw === 'string' ? body.raw : (typeof body.rawJson === 'string' ? body.rawJson : undefined);
+    const run = async () => {
+      const salvaged = raw !== undefined ? salvageJson(raw) : null;
+      const envelope = body.draft !== undefined ? body.draft : salvaged !== null ? salvaged.value : body.payload;
+      if (body.draft === undefined && raw !== undefined && (salvaged === null || !salvaged.ok || salvaged.repaired)) {
+        const repaired = salvaged !== null && salvaged.ok && salvaged.repaired;
+        const message = repaired ? 'draft JSON was truncated; the parseable part was preserved' : (salvaged?.error ?? 'draft is not valid JSON');
+        const attempt = await recordDraftAttempt(database, {
+          conversationId, projectId: conversation.projectId, actorUserId: actor.userId,
+          toolName: 'draft_validate', kind, outcome: 'invalid_json', rawDraft: raw,
+          issues: [{ path: '', keyword: 'json', message, field: 'root', hint: repaired ? '草案 JSON 被截断，已保留可解析的部分；请补全后重新提交。' : '草案不是合法 JSON；原文已保留，可在修复后重新提交。' }],
+          repairHints: [repaired ? '补全结尾的括号与逗号，或拆成多个较小的草案。' : '检查 JSON 的引号、括号与逗号；或先提交可解析的部分。'],
+        });
+        return { valid: false, outcome: 'invalid_json', schemaVersion: PLAN_SCHEMA_VERSION, attempt, issues: attempt.issues, repairHints: attempt.repairHints };
+      }
+      const validated = validateDraft(kind, envelope);
+      if (!validated.ok) {
+        const attempt = await recordDraftAttempt(database, {
+          conversationId, projectId: conversation.projectId, actorUserId: actor.userId,
+          toolName: 'draft_validate', kind, outcome: 'schema_invalid', rawDraft: raw ?? JSON.stringify(envelope ?? null),
+          issues: validated.issues, repairHints: validated.issues.map((i) => i.hint),
+        });
+        return { valid: false, outcome: 'schema_invalid', schemaVersion: validated.schemaVersion, attempt, issues: attempt.issues, repairHints: attempt.repairHints };
+      }
+      if (kind === 'script_revision') {
+        const targetRevisionId = conversation.episodeId
+          ? (await database.query<{ id: string }>('SELECT id FROM script_revision WHERE project_id = ? AND episode_id = ? ORDER BY revision_no DESC LIMIT 1', [conversation.projectId, conversation.episodeId])).rows[0]?.id ?? null
+          : (await database.query<{ id: string }>('SELECT id FROM script_revision WHERE project_id = ? ORDER BY revision_no DESC LIMIT 1', [conversation.projectId])).rows[0]?.id ?? null;
+        const [spanRecords, factRecords] = await Promise.all([
+          listLockedSpansInternal(database, conversation.projectId, targetRevisionId ?? undefined),
+          listLockedFactsInternal(database, conversation.projectId),
+        ]);
+        const locks = locksAsInput(spanRecords, factRecords);
+        const differences = [
+          ...checkLockedSpans(locks.spans, validated.value as { paragraphs: Array<{ text: string; source?: { revisionId?: string; paragraphId?: string; startOffset?: number; endOffset?: number } }> }, targetRevisionId),
+          ...checkLockedFacts(locks.facts, (bodyObject(validated.value).facts ?? []) as Array<{ label: string; value: string }> | undefined),
+        ];
+        if (differences.length > 0) {
+          const attempt = await recordDraftAttempt(database, {
+            conversationId, projectId: conversation.projectId, actorUserId: actor.userId,
+            toolName: 'draft_validate', kind, outcome: 'locked_content_modified', rawDraft: raw ?? JSON.stringify(envelope ?? null),
+            issues: differences.map((d) => ({ path: d.path, keyword: 'locked', message: d.hint, field: d.path, hint: d.hint })),
+            repairHints: differences.map((d) => d.hint),
+          });
+          return { valid: false, outcome: 'locked_content_modified', schemaVersion: validated.schemaVersion, attempt, differences, issues: attempt.issues, repairHints: attempt.repairHints };
+        }
+      }
+      return { valid: true, outcome: 'accepted', schemaVersion: validated.schemaVersion, value: validated.value, issues: [], repairHints: [] };
+    };
+    const result = await run();
+    return result;
+  });
+
+  app.get('/v1/conversations/:conversationId/draft-attempts', async (request) => {
+    const actor = requireActor(request);
+    const { conversationId } = request.params as { conversationId: string };
+    await requireConversationAccess(database, actor, conversationId, 'read');
+    const query = request.query as Record<string, unknown>;
+    const limit = optionalInt(query.limit, 'limit') ?? 100;
+    const outcome = typeof query.outcome === 'string' && DRAFT_OUTCOMES.includes(query.outcome as DraftOutcome) ? (query.outcome as DraftOutcome) : undefined;
+    return { attempts: await listDraftAttempts(database, { conversationId, limit, ...(outcome === undefined ? {} : { outcome }) }) };
+  });
+
+  app.get('/v1/projects/:projectId/locked-spans', async (request) => {
+    const actor = requireActor(request);
+    const { projectId } = request.params as { projectId: string };
+    const query = request.query as Record<string, unknown>;
+    const revisionId = typeof query.revisionId === 'string' && query.revisionId.length > 0 ? query.revisionId : undefined;
+    return { spans: await listLockedSpans(database, actor, projectId, revisionId) };
+  });
+
+  app.post('/v1/projects/:projectId/locked-spans', async (request, reply) => {
+    const actor = requireActor(request);
+    const { projectId } = request.params as { projectId: string };
+    const body = bodyObject(request.body);
+    const span = await createLockedSpan(database, actor, {
+      projectId,
+      revisionId: requireString(body.revisionId, 'revisionId'),
+      paragraphId: requireString(body.paragraphId, 'paragraphId'),
+      startOffset: typeof body.startOffset === 'number' ? body.startOffset : Number.NaN,
+      endOffset: typeof body.endOffset === 'number' ? body.endOffset : Number.NaN,
+      kind: requireString(body.kind, 'kind') as LockedSpanKind,
+      ...(typeof body.excerpt === 'string' ? { excerpt: body.excerpt } : {}),
+      ...(typeof body.note === 'string' ? { note: body.note } : {}),
+    });
+    reply.code(201);
+    return span;
+  });
+
+  app.get('/v1/projects/:projectId/locked-facts', async (request) => {
+    const actor = requireActor(request);
+    const { projectId } = request.params as { projectId: string };
+    return { facts: await listLockedFacts(database, actor, projectId) };
+  });
+
+  app.post('/v1/projects/:projectId/locked-facts', async (request, reply) => {
+    const actor = requireActor(request);
+    const { projectId } = request.params as { projectId: string };
+    const body = bodyObject(request.body);
+    const fact = await createLockedFact(database, actor, {
+      projectId,
+      label: requireString(body.label, 'label'),
+      value: requireString(body.value, 'value'),
+      ...(typeof body.source === 'string' ? { source: body.source } : {}),
+    });
+    reply.code(201);
+    return fact;
+  });
 }
+
