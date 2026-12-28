@@ -1,0 +1,94 @@
+import { randomUUID } from 'node:crypto';
+import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
+import { ApiError, errorBody } from './errors.js';
+import { REDACT_PATHS } from './logging.js';
+import { buildOpenApi } from './openapi.js';
+
+export type DatabaseCheck = () => Promise<'ok' | 'unavailable'>;
+
+export interface AppOptions {
+  version?: string;
+  logLevel?: string;
+  /** When omitted, /health/ready reports database: 'not_configured' and the API still starts. */
+  checkDatabase?: DatabaseCheck;
+  logger?: boolean;
+}
+
+const REQUEST_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
+
+export function buildApp(options: AppOptions = {}): FastifyInstance {
+  const version = options.version ?? '0.1.0';
+  const loggerOptions = {
+    level: options.logLevel ?? 'info',
+    redact: { paths: REDACT_PATHS, censor: '[redacted]' },
+  };
+  const serverOptions: FastifyServerOptions = {
+    logger: options.logger === false ? false : loggerOptions,
+    genReqId(req) {
+      const header = req.headers['x-request-id'];
+      if (typeof header === 'string' && REQUEST_ID_PATTERN.test(header)) return header;
+      return randomUUID();
+    },
+    logController: new Fastify.LogController({ requestIdLogLabel: 'requestId', disableRequestLogging: true }),
+  };
+  const app = Fastify(serverOptions);
+
+  app.addHook('onRequest', async (request) => {
+    (request as unknown as { startedAt: number }).startedAt = Date.now();
+    (request as unknown as { routePattern: string }).routePattern = '';
+  });
+  app.addHook('onResponse', async (request, reply) => {
+    const startedAt = (request as unknown as { startedAt: number }).startedAt ?? Date.now();
+    const routePattern = request.routeOptions.url ?? '';
+    request.log.info(
+      {
+        method: request.method,
+        route: routePattern || '(unmatched)',
+        url: request.url.split('?')[0],
+        statusCode: reply.statusCode,
+        durationMs: Date.now() - startedAt,
+      },
+      'request completed',
+    );
+  });
+
+  app.setErrorHandler((error, request, reply) => {
+    const requestId = String(request.id);
+    if (error instanceof ApiError) {
+      reply.code(error.statusCode).send(errorBody(error.code, error.message, requestId, error.details));
+      return;
+    }
+    const status = typeof (error as { statusCode?: number }).statusCode === 'number' ? (error as { statusCode: number }).statusCode : 500;
+    if (status >= 400 && status < 500) {
+      reply.code(400).send(errorBody('VALIDATION_FAILED', 'request is invalid', requestId));
+      return;
+    }
+    request.log.error({ err: { name: (error as Error).name, code: (error as { code?: string }).code } }, 'unhandled error');
+    reply.code(500).send(errorBody('INTERNAL_ERROR', 'internal error', requestId));
+  });
+
+  app.setNotFoundHandler((request, reply) => {
+    reply.code(404).send(errorBody('NOT_FOUND', 'route not found', String(request.id)));
+  });
+
+  app.get('/health/live', async (request) => ({ status: 'ok' as const, requestId: String(request.id) }));
+
+  app.get('/health/ready', async (request, reply) => {
+    const requestId = String(request.id);
+    let database: 'ok' | 'not_configured' | 'unavailable' = 'not_configured';
+    if (options.checkDatabase) {
+      try {
+        database = await options.checkDatabase();
+      } catch {
+        database = 'unavailable';
+      }
+    }
+    const ready = database === 'ok' || database === 'not_configured';
+    reply.code(ready ? 200 : 503);
+    return { status: ready ? ('ready' as const) : ('not_ready' as const), checks: { database }, requestId };
+  });
+
+  app.get('/openapi.json', async () => buildOpenApi(version));
+
+  return app;
+}

@@ -4,3 +4,5 @@ node_modules/
 .studio/
 __pycache__/
 .impeccable/review/
+server/node_modules/
+server/dist/

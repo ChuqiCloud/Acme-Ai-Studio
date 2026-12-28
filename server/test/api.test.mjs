@@ -1,0 +1,105 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { buildApp } from '../dist/app.js';
+import { scrub, scrubText } from '../dist/logging.js';
+
+test('liveness answers 200 and echoes a well-formed request id only', async () => {
+  const app = buildApp({ logger: false });
+  try {
+    const res = await app.inject({ method: 'GET', url: '/health/live', headers: { 'x-request-id': 'trace-abc.1' } });
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(res.json(), { status: 'ok', requestId: 'trace-abc.1' });
+
+    const bad = await app.inject({ method: 'GET', url: '/health/live', headers: { 'x-request-id': 'bad id with spaces' } });
+    assert.equal(bad.statusCode, 200);
+    assert.notEqual(bad.json().requestId, 'bad id with spaces');
+    assert.match(bad.json().requestId, /^[0-9a-f-]{36}$/);
+  } finally {
+    await app.close();
+  }
+});
+
+test('readiness reports not_configured, ok and unavailable explicitly', async () => {
+  const bare = buildApp({ logger: false });
+  try {
+    const res = await bare.inject({ method: 'GET', url: '/health/ready' });
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.json().status, 'ready');
+    assert.equal(res.json().checks.database, 'not_configured');
+  } finally {
+    await bare.close();
+  }
+
+  const okApp = buildApp({ logger: false, checkDatabase: async () => 'ok' });
+  try {
+    const res = await okApp.inject({ method: 'GET', url: '/health/ready' });
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.json().checks.database, 'ok');
+  } finally {
+    await okApp.close();
+  }
+
+  const downApp = buildApp({ logger: false, checkDatabase: async () => 'unavailable' });
+  try {
+    const res = await downApp.inject({ method: 'GET', url: '/health/ready' });
+    assert.equal(res.statusCode, 503);
+    assert.equal(res.json().status, 'not_ready');
+    assert.equal(res.json().checks.database, 'unavailable');
+  } finally {
+    await downApp.close();
+  }
+});
+
+test('unknown routes and malformed JSON use the shared error envelope', async () => {
+  const app = buildApp({ logger: false });
+  try {
+    const missing = await app.inject({ method: 'GET', url: '/v1/nope', headers: { 'x-request-id': 'req-404' } });
+    assert.equal(missing.statusCode, 404);
+    const body = missing.json();
+    assert.equal(body.error.code, 'NOT_FOUND');
+    assert.equal(body.error.requestId, 'req-404');
+    assert.equal(body.error.message, 'route not found');
+
+    const malformed = await app.inject({
+      method: 'POST', url: '/health/live', headers: { 'content-type': 'application/json' }, payload: '{bad',
+    });
+    assert.equal(malformed.statusCode, 400);
+    assert.equal(malformed.json().error.code, 'VALIDATION_FAILED');
+    assert.ok(malformed.json().error.requestId);
+  } finally {
+    await app.close();
+  }
+});
+
+test('openapi document is 3.1 and lists probes plus the error schema', async () => {
+  const app = buildApp({ logger: false });
+  try {
+    const res = await app.inject({ method: 'GET', url: '/openapi.json' });
+    assert.equal(res.statusCode, 200);
+    const doc = res.json();
+    assert.equal(doc.openapi, '3.1.0');
+    assert.ok(doc.paths['/health/live']);
+    assert.ok(doc.paths['/health/ready']);
+    assert.ok(doc.components.schemas.ErrorEnvelope);
+  } finally {
+    await app.close();
+  }
+});
+
+test('log scrubbing removes bearer tokens, api keys, signed URLs and prompt fields', () => {
+  assert.equal(scrubText('Authorization: Bearer abc.def-123'), 'Authorization: Bearer [redacted]');
+  assert.equal(scrubText('key sk-abcdefghijklmnopqrstuvwxyz'), 'key [redacted-key]');
+  assert.equal(scrubText('https://cdn.example.com/a.mp4?X-Amz-Signature=deadbeef&x=1'), '[redacted-url]');
+  assert.equal(scrubText('https://cdn.example.com/a.mp4?token=abc'), '[redacted-url]');
+
+  const cleaned = scrub({
+    headers: { authorization: 'Bearer secret', 'x-api-key': 'k' },
+    prompt: '完整提示词正文',
+    nested: { token: 't', signedUrl: 'https://x.test/f?sig=1', ok: 'plain' },
+  });
+  assert.deepEqual(cleaned, {
+    headers: { authorization: '[redacted]', 'x-api-key': '[redacted]' },
+    prompt: '[redacted]',
+    nested: { token: '[redacted]', signedUrl: '[redacted]', ok: 'plain' },
+  });
+});
