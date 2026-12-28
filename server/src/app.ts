@@ -8,7 +8,7 @@ import { ApiError, errorBody, statusFor } from './errors.js';
 import { DomainError } from './domain/errors.js';
 import { REDACT_PATHS, scrub, scrubText } from './logging.js';
 import { buildOpenApi } from './openapi.js';
-import { registerBudgetRoutes, registerChannelRoutes, registerContentRoutes, registerIdentityRoutes, registerJobRoutes, registerMediaRoutes, registerProjectRoutes } from './routes/index.js';
+import { registerBudgetRoutes, registerChannelRoutes, registerContentRoutes, registerEgressRoutes, registerIdentityRoutes, registerJobRoutes, registerMediaRoutes, registerProjectRoutes } from './routes/index.js';
 import { registerAuthHook } from './auth.js';
 
 export type DatabaseCheck = () => Promise<'ok' | 'unavailable'>;
@@ -135,6 +135,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     registerJobRoutes(app, options.database);
     const secretBox = options.secretBox ?? (process.env.ACME_SECRET_KEY ? createSecretBoxFromEnv() : createSecretBoxFromEnv({ key: randomBytes(32) }));
     registerChannelRoutes(app, options.database, secretBox);
+    registerEgressRoutes(app, options.database);
   }
 
   return app;

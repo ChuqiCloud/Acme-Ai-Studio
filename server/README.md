@@ -127,6 +127,20 @@ Routes: `GET/POST /v1/admin/channels`, `GET/PATCH /v1/admin/channels/{channelId}
 
 `test/channels-domain.test.mjs` runs the same P1-05 contract on SQLite locally and PostgreSQL in CI (encryption round-trip, masking, rotation/disable audit, immutable rate history, capability states and trial gating); `test/channels-api.test.mjs` covers the HTTP routes, admin-only access, masked responses, log scrubbing and the secret box.
 
+## Project egress policy and route classification (P1-06)
+
+`0008_p1_egress` adds the project egress policy and explicit route classification on both drivers.
+
+- **Project policy.** `project` carries `egress_policy` (`external_allowed` default, or `internal_only`) and `policy_version` (starts at 1, increments on every effective change). `project_policy_revision` is an append-only history: each change appends `(projectId, policyVersion, egressPolicy, actorUserId, note, createdAt)`. Creating a project writes a baseline revision (`note: initial`); the migration backfills one for existing projects (`note: migration baseline`). Setting the same policy is a no-op (`changed: false`, no version bump, no extra revision).
+- **Who may change it.** Any project member may read the policy. The project owner or an instance `admin` may tighten `external_allowed -> internal_only`; loosening `internal_only -> external_allowed` requires an instance administrator (`403 FORBIDDEN`, `details.code: EGRESS_POLICY_ESCALATION_REQUIRES_ADMIN`). Every effective change appends a `policy.egress_changed` project event with payload `{ from, to, policyVersion }`.
+- **Route classification.** `route_classification` maps a concrete route key `route_id` (e.g. `modelId:modelVersion:operation`) plus `channel_id` and `region` to `zone` (`internal` or `external`). The zone is copied from the registered `provider_channel.zone` (`source: channel_zone`) and the row is immutable by trigger (UPDATE/DELETE/TRUNCATE rejected; duplicate `(route_id, channel_id, region)` is `409 ROUTE_ALREADY_CLASSIFIED`). Only instance administrators may list or classify routes. A channel referenced by a classification has its `zone` and `region` frozen (`409 CONFLICT`, `details.code: CHANNEL_CLASSIFIED`).
+- **Channel address rules.** A channel whose fixed `baseUrl` uses `internal://` must be `internal`; an `http(s)://` address must be `external` (`400 VALIDATION_FAILED`, `details.code: ZONE_URL_MISMATCH`). An omitted `zone` is inferred from the address.
+- **Enforcement.** `quote_item.route_classification_id` is required by a schema trigger and must agree with the quote item `zone`. Quote creation resolves every item's route against the current classifications: unclassified `403 ROUTE_UNCLASSIFIED`, ambiguous `400 ROUTE_AMBIGUOUS` (pass `channelId`/`region` to disambiguate), zone mismatch `400 ROUTE_ZONE_MISMATCH`, and an external route on an `internal_only` project `403 EGRESS_BLOCKED`. Each quote stores the `policy_version` it was issued under. Confirmation re-reads the project policy and rejects a quote whose `policyVersion` is stale (`409 CONFLICT`, `details.code: POLICY_CHANGED`, quote stays `open`, nothing is reserved) and re-checks every item against the current policy. `resolveRouteCapability` applies the same rules when resolving a capability route for a project, and `listAllowedRoutes` only returns active channels whose classification zone still matches the channel.
+
+Routes: `GET/PUT /v1/projects/{projectId}/policy`, `GET /v1/projects/{projectId}/routes`, `GET/POST /v1/admin/route-classifications` (filters `zone`, `channelId`).
+
+`test/egress-domain.test.mjs` runs the same P1-06 contract on SQLite locally and PostgreSQL in CI; `test/egress-api.test.mjs` covers the HTTP flow, policy permissions, escalation guard, quote/confirm blocking and channel zone freeze.
+
 ## Endpoints
 
 `GET /health/live`, `GET /health/ready` (`checks.database`: `ok` | `unavailable`; 503 when unavailable), `GET /openapi.json`.
@@ -140,4 +154,4 @@ discrepancy. Control endpoints: `POST /v1/admin/behavior`, `POST /v1/admin/jobs`
 `GET /v1/admin/usage/:id`, `POST /v1/admin/callbacks`, `POST /v1/admin/reset`. Run standalone with
 `npm run mock-vendor` (default `http://127.0.0.1:8799`).
 
-The mock vendor is a simulator only (no real provider calls). Identity, project roles, permission checks and session revocation (P1-02), project content model with script revisions, stable shots, assets and immutable media (P1-03), the private media library with chunked uploads, resume, integrity checks and derivatives (P1-04), channels with encrypted credentials, route capabilities and versioned rate cards (P1-05), budget and ledger persistence (P1-07) and durable jobs/worker recovery/outbox (P1-08) are implemented on both drivers.
+The mock vendor is a simulator only (no real provider calls). Identity, project roles, permission checks and session revocation (P1-02), project content model with script revisions, stable shots, assets and immutable media (P1-03), the private media library with chunked uploads, resume, integrity checks and derivatives (P1-04), channels with encrypted credentials, route capabilities and versioned rate cards (P1-05), project egress policy and route classification (P1-06), budget and ledger persistence (P1-07) and durable jobs/worker recovery/outbox (P1-08) are implemented on both drivers.

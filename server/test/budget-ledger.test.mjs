@@ -30,6 +30,13 @@ async function runBudgetContract(db, label) {
   const past = '2020-01-01T00:00:00.000Z';
   await db.query("INSERT INTO project (id, name, template, budget_limit) VALUES ('pb1', '预算项目', 'live_drama', 100)");
   await db.query("INSERT INTO project (id, name, budget_limit) VALUES ('pb2', '另一个项目', 50)");
+  // P1-06: route classifications backing the quote items used below.
+  await db.query("INSERT INTO provider_channel (id, name, protocol, base_url, region, zone, concurrency_limit, rate_limit_per_minute) VALUES ('ch-int', '内网渠道', 'internal_http', 'internal://mock', 'cn', 'internal', 2, 30)");
+  await db.query("INSERT INTO provider_channel (id, name, protocol, base_url, region, zone, concurrency_limit, rate_limit_per_minute) VALUES ('ch-ext', '外网渠道', 'xai_video', 'https://api.x.ai/v1', 'us', 'external', 2, 30)");
+  await db.query("INSERT INTO route_classification (id, route_id, channel_id, region, zone) VALUES ('rc-img', 'img', 'ch-int', 'cn', 'internal')");
+  await db.query("INSERT INTO route_classification (id, route_id, channel_id, region, zone) VALUES ('rc-vid', 'vid', 'ch-ext', 'us', 'external')");
+  await db.query("INSERT INTO route_classification (id, route_id, channel_id, region, zone) VALUES ('rc-local', 'local', 'ch-int', 'cn', 'internal')");
+  await db.query("INSERT INTO route_classification (id, route_id, channel_id, region, zone) VALUES ('rc-generic-int', 'r', 'ch-int', 'cn', 'internal')");
   await db.query("INSERT INTO shot (id, project_id, shot_no, title) VALUES ('sb1', 'pb1', 1, '第一镜')");
   await db.query("INSERT INTO shot (id, project_id, shot_no, title) VALUES ('sb2', 'pb1', 2, '第二镜')");
   await db.query("INSERT INTO shot (id, project_id, shot_no, title) VALUES ('sb3', 'pb2', 1, '别人的镜')");
@@ -94,7 +101,7 @@ async function runBudgetContract(db, label) {
   assert.equal((await getBudgetSummary(db, 'pb1')).committed, 46);
 
   // Insufficient budget is BUDGET_EXCEEDED and leaves no reservation or ledger row.
-  const tooBig = await createQuote(db, { projectId: 'pb1', digest: 'digest-big', rateVersion: 'rates-v1', expiresAt: future, items: [{ skillId: 's', operation: 'o', route: 'r', zone: 'external', quantity: 1, unitAmount: 55 }] });
+  const tooBig = await createQuote(db, { projectId: 'pb1', digest: 'digest-big', rateVersion: 'rates-v1', expiresAt: future, items: [{ skillId: 's', operation: 'o', route: 'vid', zone: 'external', quantity: 1, unitAmount: 55 }] });
   await assert.rejects(() => confirmQuote(db, { projectId: 'pb1', quoteId: tooBig.id, idempotencyKey: 'big-key', now }), (e) => e instanceof DomainError && e.code === 'BUDGET_EXCEEDED' && e.details.available === 54);
   assert.equal((await getQuoteRecord(db, tooBig.id)).status, 'open');
   assert.equal((await getBudgetSummary(db, 'pb1')).committed, 46);

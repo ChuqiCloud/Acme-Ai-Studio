@@ -5,6 +5,7 @@ import { requireInstanceAdmin } from './identity.js';
 import type { SecretBox } from '../secrets.js';
 import { maskSecret } from '../secrets.js';
 import { DomainError } from './errors.js';
+import { getProjectPolicy } from './egress.js';
 
 /**
  * P1-05 model catalog administration: channels, encrypted credentials, regions, route
@@ -214,6 +215,17 @@ function parseZone(raw: unknown): EgressZone {
   if (raw === 'internal' || raw === 'external') return raw;
   if (raw === undefined || raw === null) return 'external';
   throw new DomainError('VALIDATION_FAILED', 'zone must be internal or external');
+}
+
+/** A route's zone is server-side truth: internal:// must be internal, http(s):// must be external. */
+function assertZoneMatchesBaseUrl(zone: EgressZone, baseUrl: string): void {
+  const isInternalUrl = /^internal:\/\//i.test(baseUrl);
+  if (zone === 'internal' && !isInternalUrl) {
+    throw new DomainError('VALIDATION_FAILED', 'internal zone channels must use an internal:// baseUrl', { code: 'ZONE_URL_MISMATCH' });
+  }
+  if (zone === 'external' && isInternalUrl) {
+    throw new DomainError('VALIDATION_FAILED', 'internal:// baseUrl requires zone internal', { code: 'ZONE_URL_MISMATCH' });
+  }
 }
 
 function parsePositiveInt(raw: unknown, field: string): number {
@@ -512,7 +524,9 @@ export async function createChannel(
   if (!nonEmpty(input.region) || input.region.trim().length > 64) throw new DomainError('VALIDATION_FAILED', 'region is required (max 64 chars)');
   const protocol = parseProtocol(input.protocol);
   const baseUrl = normalizeBaseUrl(input.baseUrl);
-  const zone = parseZone(input.zone);
+  // An omitted zone is inferred from the fixed address: internal:// is internal, http(s):// is external.
+  const zone = input.zone === undefined ? (/^internal:\/\//i.test(baseUrl) ? 'internal' : 'external') : parseZone(input.zone);
+  assertZoneMatchesBaseUrl(zone, baseUrl);
   const concurrencyLimit = parsePositiveInt(input.concurrencyLimit, 'concurrencyLimit');
   const rateLimitPerMinute = parsePositiveInt(input.rateLimitPerMinute, 'rateLimitPerMinute');
   const availableAccounts = Array.isArray(input.availableAccounts)
@@ -565,7 +579,7 @@ export async function updateChannel(
       protocol: input.protocol === undefined ? current.protocol : parseProtocol(input.protocol),
       baseUrl: input.baseUrl === undefined ? current.base_url : normalizeBaseUrl(input.baseUrl),
       region: input.region === undefined ? current.region : input.region.trim(),
-      zone: input.zone === undefined ? current.zone : parseZone(input.zone),
+      zone: input.zone === undefined ? (current.zone as EgressZone) : parseZone(input.zone),
       concurrencyLimit: input.concurrencyLimit === undefined ? toNumber(current.concurrency_limit) : parsePositiveInt(input.concurrencyLimit, 'concurrencyLimit'),
       rateLimitPerMinute: input.rateLimitPerMinute === undefined ? toNumber(current.rate_limit_per_minute) : parsePositiveInt(input.rateLimitPerMinute, 'rateLimitPerMinute'),
       availableAccounts: input.availableAccounts === undefined ? parseStringArray(current.available_accounts) : input.availableAccounts,
@@ -577,6 +591,15 @@ export async function updateChannel(
     if (next.status !== 'active' && next.status !== 'disabled') throw new DomainError('VALIDATION_FAILED', 'status must be active or disabled');
     if (typeof next.dataPolicy !== 'object' || next.dataPolicy === null || Array.isArray(next.dataPolicy)) {
       throw new DomainError('VALIDATION_FAILED', 'dataPolicy must be a JSON object');
+    }
+    assertZoneMatchesBaseUrl(next.zone, next.baseUrl);
+    if (next.zone !== current.zone || next.region !== current.region) {
+      const classified = await tx.query<{ id: string }>('SELECT id FROM route_classification WHERE channel_id = ? LIMIT 1', [channelId]);
+      if (classified.rows.length > 0) {
+        throw new DomainError('CONFLICT', 'channel zone or region is frozen because routes are classified from it', {
+          code: 'CHANNEL_CLASSIFIED', channelId,
+        });
+      }
     }
     if (next.name !== current.name) {
       const dup = await tx.query<{ id: string }>('SELECT id FROM provider_channel WHERE name = ? AND id <> ?', [next.name, channelId]);
@@ -975,6 +998,8 @@ export interface RouteCapabilityResolution {
   capability: CapabilityRecord;
   channel: ChannelRecord;
   rateVersion: RateVersionRecord | null;
+  /** Server-side classification of the resolved route (channel + region). */
+  routeClassification: { id: string; routeId: string; channelId: string; region: string; zone: EgressZone } | null;
 }
 
 /**
@@ -995,16 +1020,49 @@ export async function resolveRouteCapability(db: DbExecutor, lookup: RouteCapabi
     throw new DomainError('FORBIDDEN', 'channel is disabled', { code: 'CHANNEL_DISABLED', channelId: channel.id });
   }
   const rateVersion = channel.rateTableVersion === null ? null : await getRateVersion(db, channel.id, channel.rateTableVersion);
+  // P1-06: resolve the concrete route classification for (route = modelId:modelVersion:operation,
+  // channel, region). An unclassified route is never usable. When a project is supplied, its
+  // egress policy is enforced here too, so an internal_only project can never resolve an
+  // external route even if the capability itself is enabled or in trial for the project.
+  const routeId = routeKeyFor(lookup.modelId, lookup.modelVersion, lookup.operation);
+  const classified = await db.query<{ id: string; route_id: string; channel_id: string; region: string; zone: string }>(
+    'SELECT id, route_id, channel_id, region, zone FROM route_classification WHERE route_id = ? AND channel_id = ? AND region = ?',
+    [routeId, channel.id, capability.region],
+  );
+  const cls = classified.rows[0];
+  const routeClassification = cls
+    ? { id: cls.id, routeId: cls.route_id, channelId: cls.channel_id, region: cls.region, zone: cls.zone as EgressZone }
+    : null;
+  if (!cls) {
+    throw new DomainError('FORBIDDEN', 'route is not classified', { code: 'ROUTE_UNCLASSIFIED', routeId, channelId: channel.id, region: capability.region });
+  }
+  if (cls.zone !== channel.zone) {
+    throw new DomainError('CONFLICT', 'route classification disagrees with its channel zone', { code: 'ROUTE_ZONE_MISMATCH', routeId, channelId: channel.id });
+  }
+  if (lookup.projectId !== undefined) {
+    const policy = await getProjectPolicy(db, lookup.projectId);
+    if (policy.egressPolicy === 'internal_only' && cls.zone !== 'internal') {
+      throw new DomainError('FORBIDDEN', 'project is internal_only; external routes are blocked', {
+        code: 'EGRESS_BLOCKED', projectId: lookup.projectId, egressPolicy: policy.egressPolicy, policyVersion: policy.policyVersion,
+        routeId, channelId: channel.id, zone: cls.zone,
+      });
+    }
+  }
   if (capability.status === 'enabled') {
-    return { capability, channel, rateVersion };
+    return { capability, channel, rateVersion, routeClassification };
   }
   if (capability.status === 'trial') {
     if (lookup.projectId === undefined || !capability.trialProjectIds.includes(lookup.projectId)) {
       throw new DomainError('FORBIDDEN', 'route is in trial and not open to this project', { code: 'ROUTE_TRIAL_RESTRICTED', capabilityId: capability.id });
     }
-    return { capability, channel, rateVersion };
+    return { capability, channel, rateVersion, routeClassification };
   }
   throw new DomainError('FORBIDDEN', 'route capability is not enabled', { code: 'ROUTE_NOT_ENABLED', status: capability.status });
+}
+
+/** Canonical concrete route id built from a capability key (modelId, modelVersion, operation). */
+export function routeKeyFor(modelId: string, modelVersion: string, operation: string): string {
+  return modelId + ':' + modelVersion + ':' + operation;
 }
 
 /** Stable fingerprint for a key row (never derived from the secret itself). */

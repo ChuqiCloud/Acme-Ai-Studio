@@ -135,6 +135,18 @@ test('openapi document is 3.1 and lists probes plus the error schema', async () 
     assert.ok(doc.paths['/v1/admin/channels/{channelId}/capabilities']);
     assert.ok(doc.paths['/v1/admin/capabilities/{capabilityId}']);
     assert.ok(doc.paths['/v1/admin/capabilities/{capabilityId}/status']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/policy']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/routes']);
+    assert.ok(doc.paths['/v1/admin/route-classifications']);
+    assert.ok(doc.components.schemas.ProjectPolicy);
+    assert.ok(doc.components.schemas.ProjectPolicyDetail);
+    assert.ok(doc.components.schemas.SetProjectPolicyRequest);
+    assert.ok(doc.components.schemas.SetProjectPolicyResult);
+    assert.ok(doc.components.schemas.RouteClassification);
+    assert.ok(doc.components.schemas.RouteClassificationList);
+    assert.ok(doc.components.schemas.ClassifyRouteRequest);
+    assert.ok(doc.components.schemas.AllowedRoute);
+    assert.ok(doc.components.schemas.AllowedRouteList);
     assert.ok(doc.components.schemas.ErrorEnvelope);
     assert.ok(doc.components.schemas.User);
     assert.ok(doc.components.schemas.AuthResult);
@@ -172,6 +184,9 @@ test('openapi document is 3.1 and lists probes plus the error schema', async () 
     for (const name of ['Channel', 'ChannelList', 'CreateChannelRequest', 'UpdateChannelRequest', 'ChannelKey', 'ChannelKeyResult', 'ChannelKeyList', 'SetChannelKeyRequest', 'RotateChannelKeyRequest', 'DisableChannelKeyRequest', 'KeyAuditEvent', 'KeyAuditList', 'RateItem', 'RateVersion', 'RateVersionList', 'PublishRateRequest', 'PublishRateResult', 'Capability', 'CapabilityList', 'CreateCapabilityRequest', 'UpdateCapabilityRequest', 'CapabilityStatusRequest']) {
       assert.ok(doc.components.schemas[name], 'missing schema ' + name);
     }
+    assert.ok(doc.components.schemas.ProjectSummary.properties.egressPolicy);
+    assert.ok(doc.components.schemas.Quote.properties.policyVersion);
+    assert.ok(doc.components.schemas.QuoteItemRecord.properties.routeClassificationId);
     assert.ok(doc.components.schemas.ErrorEnvelope.properties.error.properties.code.enum.includes('PAYLOAD_TOO_LARGE'));
     assert.ok(doc.components.schemas.ErrorEnvelope.properties.error.properties.code.enum.includes('CHECKSUM_MISMATCH'));
   } finally {

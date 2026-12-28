@@ -25,12 +25,12 @@ async function runContract(label, ctx) {
   };
 
   const first = await ctx.migrate();
-  assert.deepEqual(first, ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity', '0005_p1_content', '0006_p1_media', '0007_p1_channels'], label + ': first migration run');
+  assert.deepEqual(first, ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity', '0005_p1_content', '0006_p1_media', '0007_p1_channels', '0008_p1_egress'], label + ': first migration run');
   const second = await ctx.migrate();
   assert.deepEqual(second, [], label + ': migrations are idempotent');
 
   const names = await ctx.tables();
-  for (const table of ['project', 'shot', 'quote', 'quote_item', 'budget_reservation', 'ledger_entry', 'app_user', 'auth_session', 'project_member', 'project_event', 'project_file', 'episode', 'scene', 'script_revision', 'script_paragraph', 'shot_revision', 'shot_source_span', 'shot_binding', 'asset', 'asset_revision', 'asset_revision_media', 'media_object', 'upload_session', 'upload_part', 'media_derivative', 'provider_channel', 'channel_key', 'channel_key_audit', 'rate_version', 'rate_version_item', 'route_capability', 'route_capability_trial_project', 'schema_migrations']) {
+  for (const table of ['project', 'shot', 'quote', 'quote_item', 'budget_reservation', 'ledger_entry', 'app_user', 'auth_session', 'project_member', 'project_event', 'project_file', 'episode', 'scene', 'script_revision', 'script_paragraph', 'shot_revision', 'shot_source_span', 'shot_binding', 'asset', 'asset_revision', 'asset_revision_media', 'media_object', 'upload_session', 'upload_part', 'media_derivative', 'provider_channel', 'channel_key', 'channel_key_audit', 'rate_version', 'rate_version_item', 'route_capability', 'route_capability_trial_project', 'schema_migrations', 'project_policy_revision', 'route_classification']) {
     assert.ok(names.includes(table), label + ': missing table ' + table + ' in ' + names.join(','));
   }
 
@@ -40,10 +40,14 @@ async function runContract(label, ctx) {
   await exec("INSERT INTO shot (id, project_id, shot_no, title, shot_size, camera_move, duration_frames) VALUES ('s1', 'p1', 1, '雾中海岬', '远景', '缓慢横移', 125)");
   await exec("INSERT INTO shot (id, project_id, shot_no, title) VALUES ('s2', 'p1', 2, '穿过松林')");
   await exec("INSERT INTO shot (id, project_id, shot_no, title) VALUES ('s3', 'p2', 1, '别的项目第一镜')");
+  await exec("INSERT INTO provider_channel (id, name, protocol, base_url, region, zone, concurrency_limit, rate_limit_per_minute) VALUES ('ch-int', '内网渠道', 'internal_http', 'internal://vllm.local:8000', 'cn', 'internal', 2, 30)");
+  await exec("INSERT INTO provider_channel (id, name, protocol, base_url, region, zone, concurrency_limit, rate_limit_per_minute) VALUES ('ch-ext', '外网渠道', 'xai_video', 'https://api.x.ai/v1', 'us', 'external', 2, 30)");
+  await exec("INSERT INTO route_classification (id, route_id, channel_id, region, zone) VALUES ('rc-img', 'img-route', 'ch-int', 'cn', 'internal')");
+  await exec("INSERT INTO route_classification (id, route_id, channel_id, region, zone) VALUES ('rc-vid', 'vid-route', 'ch-ext', 'us', 'external')");
   await exec("INSERT INTO quote (id, project_id, status, total_amount, reserve_ceiling, digest, rate_version, expires_at) VALUES ('q1', 'p1', 'open', 46, 50, 'digest-q1', 'rates-v1', '2099-01-01T00:00:00.000Z')");
   await exec("INSERT INTO quote (id, project_id, total_amount, reserve_ceiling, digest, rate_version, expires_at) VALUES ('q2', 'p2', 20, 20, 'digest-q2', 'rates-v1', '2099-01-01T00:00:00.000Z')");
-  await exec("INSERT INTO quote_item (id, quote_id, shot_id, skill_id, operation, route, zone, quantity, unit_amount, amount) VALUES ('qi1', 'q1', 's1', 'character', 'image.reference', 'img-route', 'internal', 8, 2, 16)");
-  await exec("INSERT INTO quote_item (id, quote_id, shot_id, skill_id, operation, route, zone, quantity, unit_amount, amount) VALUES ('qi2', 'q1', 's2', 'motion', 'video.firstFrame', 'vid-route', 'external', 10, 3, 30)");
+  await exec("INSERT INTO quote_item (id, quote_id, shot_id, skill_id, operation, route, zone, route_classification_id, quantity, unit_amount, amount) VALUES ('qi1', 'q1', 's1', 'character', 'image.reference', 'img-route', 'internal', 'rc-img', 8, 2, 16)");
+  await exec("INSERT INTO quote_item (id, quote_id, shot_id, skill_id, operation, route, zone, route_classification_id, quantity, unit_amount, amount) VALUES ('qi2', 'q1', 's2', 'motion', 'video.firstFrame', 'vid-route', 'external', 'rc-vid', 10, 3, 30)");
 
   // Defaults apply; values round-trip.
   const project = await exec("SELECT name, template, aspect, status, budget_limit FROM project WHERE id = 'p1'");
@@ -73,9 +77,12 @@ async function runContract(label, ctx) {
   await expectReject("INSERT INTO quote (id, project_id, total_amount, reserve_ceiling, reserved_amount, digest, rate_version, expires_at) VALUES ('bad6b', 'p1', 10, 10, 11, 'd', 'r', '2099-01-01T00:00:00.000Z')", [], /check/i);
   await expectReject("INSERT INTO quote (id, project_id, currency, total_amount, reserve_ceiling, digest, rate_version, expires_at) VALUES ('bad6c', 'p1', 'CN', 10, 10, 'd', 'r', '2099-01-01T00:00:00.000Z')", [], /check/i);
   await expectReject("INSERT INTO quote (id, project_id, status, total_amount, reserve_ceiling, digest, rate_version, expires_at) VALUES ('bad6d', 'p1', 'void', 10, 10, 'd', 'r', '2099-01-01T00:00:00.000Z')", [], /check/i);
-  await expectReject("INSERT INTO quote_item (id, quote_id, skill_id, operation, route, zone, quantity, unit_amount, amount) VALUES ('bad7', 'q1', 'x', 'op', 'r', 'external', 2, 3, 5)", [], /check/i);
-  await expectReject("INSERT INTO quote_item (id, quote_id, skill_id, operation, route, zone, quantity, unit_amount, amount) VALUES ('bad8', 'q1', 'x', 'op', 'r', 'moon', 1, 1, 1)", [], /check/i);
-  await expectReject("INSERT INTO quote_item (id, quote_id, skill_id, operation, route, zone, quantity, unit_amount, amount) VALUES ('bad8b', 'q1', 'x', 'op', 'r', 'internal', 0, 1, 0)", [], /check/i);
+  await expectReject("INSERT INTO quote_item (id, quote_id, skill_id, operation, route, zone, route_classification_id, quantity, unit_amount, amount) VALUES ('bad7', 'q1', 'x', 'op', 'r', 'external', 'rc-vid', 2, 3, 5)", [], /check/i);
+  await expectReject("INSERT INTO quote_item (id, quote_id, skill_id, operation, route, zone, route_classification_id, quantity, unit_amount, amount) VALUES ('bad8', 'q1', 'x', 'op', 'r', 'moon', 'rc-img', 1, 1, 1)", [], /check/i);
+  await expectReject("INSERT INTO quote_item (id, quote_id, skill_id, operation, route, zone, route_classification_id, quantity, unit_amount, amount) VALUES ('bad8b', 'q1', 'x', 'op', 'r', 'internal', 'rc-img', 0, 1, 0)", [], /check/i);
+  // P1-06: a quote item must reference a classification whose zone matches the item's claimed zone.
+  await expectReject("INSERT INTO quote_item (id, quote_id, skill_id, operation, route, zone, quantity, unit_amount, amount) VALUES ('bad8c', 'q1', 'x', 'op', 'r', 'internal', 1, 1, 1)", [], /route/i);
+  await expectReject("INSERT INTO quote_item (id, quote_id, skill_id, operation, route, zone, route_classification_id, quantity, unit_amount, amount) VALUES ('bad8d', 'q1', 'x', 'op', 'r', 'internal', 'rc-vid', 1, 1, 1)", [], /route/i);
   await expectReject("INSERT INTO budget_reservation (id, project_id, quote_id, idempotency_key, amount) VALUES ('bad9', 'p1', 'q1', 'k-bad', 0)", [], /check/i);
   await expectReject("INSERT INTO budget_reservation (id, project_id, quote_id, idempotency_key, amount, status, settled_amount) VALUES ('bad10', 'p1', 'q1', 'k-bad2', 5, 'held', 3)", [], /check/i);
   await expectReject("INSERT INTO budget_reservation (id, project_id, quote_id, idempotency_key, amount, status) VALUES ('bad10b', 'p1', 'q1', 'k-bad3', 5, 'settled')", [], /check/i);
@@ -92,8 +99,8 @@ async function runContract(label, ctx) {
 
   // FOREIGN KEY constraints, including cross-project consistency.
   await expectReject("INSERT INTO shot (id, project_id, shot_no, title) VALUES ('s-bad', 'missing-project', 1, '孤立镜头')", [], /foreign key/i);
-  await expectReject("INSERT INTO quote_item (id, quote_id, skill_id, operation, route, zone, quantity, unit_amount, amount) VALUES ('qi-bad', 'missing-quote', 'x', 'op', 'r', 'internal', 1, 1, 1)", [], /foreign key/i);
-  await expectReject("INSERT INTO quote_item (id, quote_id, shot_id, skill_id, operation, route, zone, quantity, unit_amount, amount) VALUES ('qi-bad2', 'q1', 'missing-shot', 'x', 'op', 'r', 'internal', 1, 1, 1)", [], /foreign key/i);
+  await expectReject("INSERT INTO quote_item (id, quote_id, skill_id, operation, route, zone, route_classification_id, quantity, unit_amount, amount) VALUES ('qi-bad', 'missing-quote', 'x', 'op', 'r', 'internal', 'rc-img', 1, 1, 1)", [], /foreign key/i);
+  await expectReject("INSERT INTO quote_item (id, quote_id, shot_id, skill_id, operation, route, zone, route_classification_id, quantity, unit_amount, amount) VALUES ('qi-bad2', 'q1', 'missing-shot', 'x', 'op', 'r', 'internal', 'rc-img', 1, 1, 1)", [], /foreign key/i);
   await expectReject("INSERT INTO budget_reservation (id, project_id, quote_id, idempotency_key, amount) VALUES ('r-cross', 'p1', 'q2', 'cross-project', 5)", [], /foreign key/i);
   await expectReject("INSERT INTO ledger_entry (id, project_id, quote_id, entry_type, amount) VALUES ('l-cross-q', 'p1', 'q2', 'reserve', 5)", [], /foreign key/i);
   await expectReject("INSERT INTO ledger_entry (id, project_id, reservation_id, entry_type, amount) VALUES ('l-missing-r', 'p1', 'missing-res', 'reserve', 5)", [], /foreign key/i);

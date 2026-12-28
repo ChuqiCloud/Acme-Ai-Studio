@@ -7,7 +7,7 @@ export function buildOpenApi(version: string) {
     info: {
       title: 'Acme AI Studio API',
       version,
-      description: 'Private instance API: health/readiness, shared error contract, P1-02 identity/sessions/project roles, P1-04 private media, P1-05 channels/credentials/capabilities/rates, P1-07 budget/ledger, and P1-08 durable jobs and outbox.',
+      description: 'Private instance API: health/readiness, shared error contract, P1-02 identity/sessions/project roles, P1-04 private media, P1-05 channels/credentials/capabilities/rates, P1-06 egress policy and route classification, P1-07 budget/ledger, and P1-08 durable jobs and outbox.',
     },
     servers: [{ url: '/' }],
     paths: {
@@ -1115,6 +1115,69 @@ export function buildOpenApi(version: string) {
           },
         },
       },
+      '/v1/projects/{projectId}/policy': {
+        get: {
+          operationId: 'getProjectPolicy',
+          summary: 'Read the project egress policy (external_allowed or internal_only) and its append-only revision history.',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'Policy with revisions', content: json('ProjectPolicyDetail') },
+            '403': { description: 'Not a project member', content: json('ErrorEnvelope') },
+            '404': { description: 'Project not found', content: json('ErrorEnvelope') },
+          },
+        },
+        put: {
+          operationId: 'setProjectPolicy',
+          summary: 'Change the project egress policy. Tightening to internal_only is allowed for an owner; loosening back to external_allowed requires an instance administrator. Repeating the current policy is a no-op.',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          requestBody: { required: true, content: json('SetProjectPolicyRequest') },
+          responses: {
+            '200': { description: 'Policy updated or unchanged', content: json('SetProjectPolicyResult') },
+            '400': { description: 'Validation failed', content: json('ErrorEnvelope') },
+            '403': { description: 'Only an owner or administrator may change the policy; loosening requires an administrator', content: json('ErrorEnvelope') },
+            '404': { description: 'Project not found', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/routes': {
+        get: {
+          operationId: 'listAllowedRoutes',
+          summary: 'Classified routes on active channels that the project may currently use under its egress policy.',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'Allowed routes and current policy', content: json('AllowedRouteList') },
+            '403': { description: 'Not a project member', content: json('ErrorEnvelope') },
+            '404': { description: 'Project not found', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/admin/route-classifications': {
+        get: {
+          operationId: 'listRouteClassifications',
+          summary: 'List concrete route classifications; optionally filter by zone or channelId. Instance administrators only.',
+          parameters: [
+            { name: 'zone', in: 'query', schema: { enum: ['internal', 'external'] } },
+            { name: 'channelId', in: 'query', schema: { type: 'string' } },
+          ],
+          responses: {
+            '200': { description: 'Route classifications', content: json('RouteClassificationList') },
+            '400': { description: 'Invalid zone filter', content: json('ErrorEnvelope') },
+            '403': { description: 'Instance administrator required', content: json('ErrorEnvelope') },
+          },
+        },
+        post: {
+          operationId: 'classifyRoute',
+          summary: 'Classify one concrete route (routeId + channelId + region). The zone is derived only from the registered channel and is immutable.',
+          requestBody: { required: true, content: json('ClassifyRouteRequest') },
+          responses: {
+            '201': { description: 'Route classified', content: json('RouteClassification') },
+            '400': { description: 'Validation failed', content: json('ErrorEnvelope') },
+            '403': { description: 'Instance administrator required', content: json('ErrorEnvelope') },
+            '404': { description: 'Channel not found', content: json('ErrorEnvelope') },
+            '409': { description: 'Route is already classified', content: json('ErrorEnvelope') },
+          },
+        },
+      },
     },
     components: {
       schemas: {
@@ -1412,6 +1475,8 @@ export function buildOpenApi(version: string) {
             skillId: { type: 'string' },
             operation: { type: 'string' },
             route: { type: 'string' },
+            channelId: { type: 'string' },
+            region: { type: 'string' },
             zone: { enum: ['internal', 'external'] },
             quantity: { type: 'integer', minimum: 1 },
             unitAmount: { type: 'integer', minimum: 0 },
@@ -1432,7 +1497,7 @@ export function buildOpenApi(version: string) {
         QuoteItemRecord: {
           type: 'object',
           additionalProperties: false,
-          required: ['id', 'quoteId', 'shotId', 'skillId', 'operation', 'route', 'zone', 'quantity', 'unitAmount', 'amount'],
+          required: ['id', 'quoteId', 'shotId', 'skillId', 'operation', 'route', 'zone', 'routeClassificationId', 'quantity', 'unitAmount', 'amount'],
           properties: {
             id: { type: 'string' },
             quoteId: { type: 'string' },
@@ -1441,6 +1506,7 @@ export function buildOpenApi(version: string) {
             operation: { type: 'string' },
             route: { type: 'string' },
             zone: { enum: ['internal', 'external'] },
+            routeClassificationId: { type: ['string', 'null'] },
             quantity: { type: 'integer' },
             unitAmount: { type: 'integer' },
             amount: { type: 'integer' },
@@ -1449,7 +1515,7 @@ export function buildOpenApi(version: string) {
         Quote: {
           type: 'object',
           additionalProperties: false,
-          required: ['id', 'projectId', 'status', 'currency', 'totalAmount', 'reserveCeiling', 'reservedAmount', 'digest', 'rateVersion', 'expiresAt', 'items'],
+          required: ['id', 'projectId', 'status', 'currency', 'totalAmount', 'reserveCeiling', 'reservedAmount', 'digest', 'rateVersion', 'policyVersion', 'expiresAt', 'items'],
           properties: {
             id: { type: 'string' },
             projectId: { type: 'string' },
@@ -1460,6 +1526,7 @@ export function buildOpenApi(version: string) {
             reservedAmount: { type: 'integer' },
             digest: { type: 'string' },
             rateVersion: { type: 'string' },
+            policyVersion: { type: 'integer', minimum: 1 },
             expiresAt: { type: 'string' },
             items: { type: 'array', items: { $ref: '#/components/schemas/QuoteItemRecord' } },
           },
@@ -1848,7 +1915,7 @@ export function buildOpenApi(version: string) {
         ProjectSummary: {
           type: 'object',
           additionalProperties: false,
-          required: ['id', 'name', 'template', 'aspect', 'status', 'budgetLimit', 'role', 'createdAt', 'updatedAt'],
+          required: ['id', 'name', 'template', 'aspect', 'status', 'budgetLimit', 'egressPolicy', 'policyVersion', 'role', 'createdAt', 'updatedAt'],
           properties: {
             id: { type: 'string' },
             name: { type: 'string' },
@@ -1856,6 +1923,8 @@ export function buildOpenApi(version: string) {
             aspect: { type: 'string' },
             status: { type: 'string', enum: ['active', 'archived'] },
             budgetLimit: { type: 'integer' },
+            egressPolicy: { enum: ['external_allowed', 'internal_only'] },
+            policyVersion: { type: 'integer', minimum: 1 },
             role: { $ref: '#/components/schemas/ProjectRole' },
             createdAt: { type: 'string' },
             updatedAt: { type: 'string' },
@@ -1877,6 +1946,121 @@ export function buildOpenApi(version: string) {
             template: { type: 'string', enum: ['comic_drama', 'live_drama', 'brand_film'] },
             aspect: { type: 'string' },
             budgetLimit: { type: 'integer', minimum: 0 },
+            egressPolicy: { enum: ['external_allowed', 'internal_only'] },
+          },
+        },
+        ProjectPolicyRevision: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id', 'projectId', 'policyVersion', 'egressPolicy', 'actorUserId', 'note', 'createdAt'],
+          properties: {
+            id: { type: 'string' },
+            projectId: { type: 'string' },
+            policyVersion: { type: 'integer', minimum: 1 },
+            egressPolicy: { enum: ['external_allowed', 'internal_only'] },
+            actorUserId: { type: ['string', 'null'] },
+            note: { type: 'string' },
+            createdAt: { type: 'string' },
+          },
+        },
+        ProjectPolicy: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['projectId', 'egressPolicy', 'policyVersion', 'updatedAt'],
+          properties: {
+            projectId: { type: 'string' },
+            egressPolicy: { enum: ['external_allowed', 'internal_only'] },
+            policyVersion: { type: 'integer', minimum: 1 },
+            updatedAt: { type: 'string' },
+          },
+        },
+        ProjectPolicyDetail: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['projectId', 'egressPolicy', 'policyVersion', 'updatedAt', 'revisions'],
+          properties: {
+            projectId: { type: 'string' },
+            egressPolicy: { enum: ['external_allowed', 'internal_only'] },
+            policyVersion: { type: 'integer', minimum: 1 },
+            updatedAt: { type: 'string' },
+            revisions: { type: 'array', items: { $ref: '#/components/schemas/ProjectPolicyRevision' } },
+          },
+        },
+        SetProjectPolicyRequest: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['egressPolicy'],
+          properties: {
+            egressPolicy: { enum: ['external_allowed', 'internal_only'] },
+            note: { type: 'string', maxLength: 500 },
+          },
+        },
+        SetProjectPolicyResult: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['changed', 'policy', 'revision'],
+          properties: {
+            changed: { type: 'boolean' },
+            policy: { $ref: '#/components/schemas/ProjectPolicy' },
+            revision: { anyOf: [{ $ref: '#/components/schemas/ProjectPolicyRevision' }, { type: 'null' }] },
+          },
+        },
+        RouteClassification: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id', 'routeId', 'channelId', 'region', 'zone', 'source', 'classifiedBy', 'createdAt'],
+          properties: {
+            id: { type: 'string' },
+            routeId: { type: 'string' },
+            channelId: { type: 'string' },
+            region: { type: 'string' },
+            zone: { enum: ['internal', 'external'] },
+            source: { const: 'channel_zone' },
+            classifiedBy: { type: ['string', 'null'] },
+            createdAt: { type: 'string' },
+          },
+        },
+        RouteClassificationList: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['classifications'],
+          properties: { classifications: { type: 'array', items: { $ref: '#/components/schemas/RouteClassification' } } },
+        },
+        ClassifyRouteRequest: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['routeId', 'channelId', 'region'],
+          properties: {
+            routeId: { type: 'string', maxLength: 300 },
+            channelId: { type: 'string' },
+            region: { type: 'string', maxLength: 64 },
+          },
+        },
+        AllowedRoute: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id', 'routeId', 'channelId', 'region', 'zone', 'source', 'classifiedBy', 'createdAt', 'channelName', 'protocol', 'channelStatus'],
+          properties: {
+            id: { type: 'string' },
+            routeId: { type: 'string' },
+            channelId: { type: 'string' },
+            region: { type: 'string' },
+            zone: { enum: ['internal', 'external'] },
+            source: { const: 'channel_zone' },
+            classifiedBy: { type: ['string', 'null'] },
+            createdAt: { type: 'string' },
+            channelName: { type: 'string' },
+            protocol: { type: 'string' },
+            channelStatus: { type: 'string' },
+          },
+        },
+        AllowedRouteList: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['policy', 'routes'],
+          properties: {
+            policy: { $ref: '#/components/schemas/ProjectPolicy' },
+            routes: { type: 'array', items: { $ref: '#/components/schemas/AllowedRoute' } },
           },
         },
         ProjectMember: {

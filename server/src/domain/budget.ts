@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Database, DbExecutor } from '../db/database.js';
 import { DomainError } from './errors.js';
+import { getProjectPolicy } from './egress.js';
 
 /**
  * P1-07 budget ledger.
@@ -27,6 +28,9 @@ export interface QuoteItemInput {
   skillId: string;
   operation: string;
   route: string;
+  /** Optional disambiguators when several classifications share one route id. */
+  channelId?: string;
+  region?: string;
   zone: 'internal' | 'external';
   quantity: number;
   unitAmount: number;
@@ -50,6 +54,7 @@ export interface QuoteItemRecord {
   operation: string;
   route: string;
   zone: 'internal' | 'external';
+  routeClassificationId: string | null;
   quantity: number;
   unitAmount: number;
   amount: number;
@@ -65,6 +70,7 @@ export interface QuoteRecord {
   reservedAmount: number;
   digest: string;
   rateVersion: string;
+  policyVersion: number;
   expiresAt: string;
   items: QuoteItemRecord[];
 }
@@ -139,6 +145,7 @@ interface QuoteRow {
   reserved_amount: number | string;
   digest: string;
   rate_version: string;
+  policy_version: number | string;
   expires_at: string | Date;
 }
 
@@ -150,6 +157,7 @@ interface QuoteItemRow {
   operation: string;
   route: string;
   zone: string;
+  route_classification_id: string | null;
   quantity: number | string;
   unit_amount: number | string;
   amount: number | string;
@@ -192,6 +200,7 @@ function mapQuote(row: QuoteRow, items: QuoteItemRow[]): QuoteRecord {
     reservedAmount: toNumber(row.reserved_amount),
     digest: row.digest,
     rateVersion: row.rate_version,
+    policyVersion: toNumber(row.policy_version),
     expiresAt: isoString(row.expires_at),
     items: items.map((item) => ({
       id: item.id,
@@ -201,6 +210,7 @@ function mapQuote(row: QuoteRow, items: QuoteItemRow[]): QuoteRecord {
       operation: item.operation,
       route: item.route,
       zone: item.zone as QuoteItemRecord['zone'],
+      routeClassificationId: item.route_classification_id ?? null,
       quantity: toNumber(item.quantity),
       unitAmount: toNumber(item.unit_amount),
       amount: toNumber(item.amount),
@@ -285,6 +295,7 @@ export async function createQuote(db: Database, input: CreateQuoteInput): Promis
   const expiresAt = new Date(input.expiresAt).toISOString();
   return db.transaction(async (tx) => {
     await requireProject(tx, input.projectId);
+    const policy = await getProjectPolicy(tx, input.projectId);
     for (const item of items) {
       if (item.shotId) {
         const shot = await tx.query<{ project_id: string }>('SELECT project_id FROM shot WHERE id = ?', [item.shotId]);
@@ -294,14 +305,47 @@ export async function createQuote(db: Database, input: CreateQuoteInput): Promis
         }
       }
     }
-    await tx.query(
-      'INSERT INTO quote (id, project_id, total_amount, reserve_ceiling, digest, rate_version, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      [quoteId, input.projectId, totalAmount, reserveCeiling, input.digest, input.rateVersion, expiresAt],
-    );
+    // P1-06: every quote item must name a classified route. Claimed zone and channel/region must
+    // match the server-side classification, and internal-only projects may not quote external
+    // or unclassified routes.
+    const resolved: Array<{ item: QuoteItemInput; classificationId: string }> = [];
     for (const item of items) {
+      const clauses = ['route_id = ?'];
+      const params: unknown[] = [item.route];
+      if (item.channelId !== undefined) { clauses.push('channel_id = ?'); params.push(item.channelId); }
+      if (item.region !== undefined) { clauses.push('region = ?'); params.push(item.region); }
+      const found = await tx.query<{ id: string; zone: string; channel_id: string; region: string }>(
+        'SELECT id, zone, channel_id, region FROM route_classification WHERE ' + clauses.join(' AND '),
+        params,
+      );
+      if (found.rows.length === 0) {
+        throw new DomainError('FORBIDDEN', 'route is not classified', { code: 'ROUTE_UNCLASSIFIED', routeId: item.route, projectId: input.projectId });
+      }
+      if (found.rows.length > 1) {
+        throw new DomainError('VALIDATION_FAILED', 'route id is ambiguous across channels or regions; specify channelId and region', { code: 'ROUTE_AMBIGUOUS', routeId: item.route });
+      }
+      const classification = found.rows[0]!;
+      if (classification.zone !== item.zone) {
+        throw new DomainError('VALIDATION_FAILED', 'quote item zone does not match the route classification', {
+          code: 'ROUTE_ZONE_MISMATCH', routeId: item.route, claimedZone: item.zone, classifiedZone: classification.zone,
+        });
+      }
+      if (policy.egressPolicy === 'internal_only' && classification.zone !== 'internal') {
+        throw new DomainError('FORBIDDEN', 'project is internal_only; external routes are blocked', {
+          code: 'EGRESS_BLOCKED', projectId: input.projectId, egressPolicy: policy.egressPolicy, policyVersion: policy.policyVersion,
+          routeId: item.route, channelId: classification.channel_id, zone: classification.zone,
+        });
+      }
+      resolved.push({ item, classificationId: classification.id });
+    }
+    await tx.query(
+      'INSERT INTO quote (id, project_id, total_amount, reserve_ceiling, digest, rate_version, policy_version, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      [quoteId, input.projectId, totalAmount, reserveCeiling, input.digest, input.rateVersion, policy.policyVersion, expiresAt],
+    );
+    for (const { item, classificationId } of resolved) {
       await tx.query(
-        'INSERT INTO quote_item (id, quote_id, shot_id, skill_id, operation, route, zone, quantity, unit_amount, amount) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        [randomUUID(), quoteId, item.shotId ?? null, item.skillId, item.operation, item.route, item.zone, item.quantity, item.unitAmount, item.quantity * item.unitAmount],
+        'INSERT INTO quote_item (id, quote_id, shot_id, skill_id, operation, route, zone, route_classification_id, quantity, unit_amount, amount) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [randomUUID(), quoteId, item.shotId ?? null, item.skillId, item.operation, item.route, item.zone, classificationId, item.quantity, item.unitAmount, item.quantity * item.unitAmount],
       );
     }
     return getQuote(tx, quoteId);
@@ -355,6 +399,34 @@ export async function confirmQuote(
     }
     if (Date.parse(quote.expiresAt) <= now.getTime()) {
       throw new DomainError('CONFLICT', 'quote has expired', { expiresAt: quote.expiresAt });
+    }
+    // P1-06: re-read the project policy and every item's classification at confirmation time. If
+    // the project became internal_only after the quote was built, or a route is no longer allowed,
+    // the whole quote is blocked and must be re-quoted.
+    const policy = await getProjectPolicy(tx, input.projectId);
+    if (quote.policyVersion !== policy.policyVersion) {
+      throw new DomainError('CONFLICT', 'project policy changed since the quote was created', {
+        code: 'POLICY_CHANGED', quotePolicyVersion: quote.policyVersion, currentPolicyVersion: policy.policyVersion, egressPolicy: policy.egressPolicy,
+      });
+    }
+    for (const item of quote.items) {
+      if (item.routeClassificationId === null) {
+        throw new DomainError('FORBIDDEN', 'quote items must reference a classified route', { code: 'ROUTE_UNCLASSIFIED', routeId: item.route });
+      }
+      const cls = await tx.query<{ id: string; zone: string; channel_id: string; region: string }>('SELECT id, zone, channel_id, region FROM route_classification WHERE id = ?', [item.routeClassificationId]);
+      const classification = cls.rows[0];
+      if (!classification) {
+        throw new DomainError('CONFLICT', 'route classification no longer exists', { code: 'ROUTE_UNCLASSIFIED', routeId: item.route });
+      }
+      if (classification.zone !== item.zone) {
+        throw new DomainError('CONFLICT', 'route classification changed since the quote was created', { code: 'ROUTE_ZONE_MISMATCH', routeId: item.route });
+      }
+      if (policy.egressPolicy === 'internal_only' && classification.zone !== 'internal') {
+        throw new DomainError('FORBIDDEN', 'project is internal_only; external routes are blocked', {
+          code: 'EGRESS_BLOCKED', projectId: input.projectId, egressPolicy: policy.egressPolicy, policyVersion: policy.policyVersion,
+          routeId: item.route, channelId: classification.channel_id, zone: classification.zone,
+        });
+      }
     }
     const budgetLimit = toNumber(project.rows[0]?.budget_limit ?? 0);
     const committed = await committedBudget(tx, input.projectId);

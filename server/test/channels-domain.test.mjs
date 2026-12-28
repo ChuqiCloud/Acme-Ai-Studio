@@ -27,8 +27,10 @@ import {
   setCapabilityStatus,
   setChannelKey,
   updateCapability,
+  routeKeyFor,
   updateChannel,
 } from '../dist/domain/channels.js';
+import { classifyRoute } from '../dist/domain/egress.js';
 
 const box = createSecretBox(Buffer.alloc(32, 9));
 
@@ -211,9 +213,17 @@ async function runChannelsContract(db, label, dialect) {
   const enabled = await setCapabilityStatus(db, admin, pending.id, { status: 'enabled', lastVerifiedAt: verifiedAt });
   assert.equal(enabled.status, 'enabled');
   assert.equal(enabled.lastVerifiedAt, verifiedAt);
+  // P1-06: an unclassified route is never usable; classifying derives its zone from the channel.
+  await assert.rejects(() => resolveRouteCapability(db, { channelId: channel.id, modelId: 'grok-imagine-video', modelVersion: '1.0', operation: 'video.generate', region: 'us' }), (e) => e instanceof DomainError && e.code === 'FORBIDDEN' && e.details.code === 'ROUTE_UNCLASSIFIED');
+  const clsGenerate = await classifyRoute(db, admin, { routeId: routeKeyFor('grok-imagine-video', '1.0', 'video.generate'), channelId: channel.id, region: 'us' });
+  assert.equal(clsGenerate.zone, 'external');
+  const clsExtend = await classifyRoute(db, admin, { routeId: routeKeyFor('grok-imagine-video', '1.0', 'video.extend'), channelId: channel.id, region: 'us' });
+  assert.equal(clsExtend.zone, 'external');
   const resolvedEnabled = await resolveRouteCapability(db, { channelId: channel.id, modelId: 'grok-imagine-video', modelVersion: '1.0', operation: 'video.generate', region: 'us' });
   assert.equal(resolvedEnabled.capability.id, pending.id);
   assert.equal(resolvedEnabled.rateVersion.version, 'v2');
+  assert.equal(resolvedEnabled.routeClassification.id, clsGenerate.id);
+  assert.equal(resolvedEnabled.routeClassification.zone, 'external');
   // Trial opens only to listed projects.
   await assert.rejects(() => resolveRouteCapability(db, { channelId: channel.id, modelId: 'grok-imagine-video', modelVersion: '1.0', operation: 'video.extend', region: 'us' }), isDomain('FORBIDDEN'));
   await assert.rejects(() => resolveRouteCapability(db, { channelId: channel.id, modelId: 'grok-imagine-video', modelVersion: '1.0', operation: 'video.extend', region: 'us', projectId: 'cp2' }), (e) => e instanceof DomainError && e.code === 'FORBIDDEN' && e.details.code === 'ROUTE_TRIAL_RESTRICTED');

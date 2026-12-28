@@ -13,6 +13,12 @@ async function setup() {
   const app = buildApp({ logger: false, database: db });
   const admin = await bootstrap(app);
   await db.query("INSERT INTO project_member (project_id, user_id, role) VALUES ('p-api', ?, 'owner')", [admin.user.id]);
+  // P1-06: every quote item must reference a classified route whose zone matches the item.
+  await db.query("INSERT INTO provider_channel (id, name, protocol, base_url, region, zone, concurrency_limit, rate_limit_per_minute) VALUES ('ch-int', '内网渠道', 'internal_http', 'internal://mock', 'cn', 'internal', 2, 30)");
+  await db.query("INSERT INTO provider_channel (id, name, protocol, base_url, region, zone, concurrency_limit, rate_limit_per_minute) VALUES ('ch-ext', '外网渠道', 'xai_video', 'https://api.x.ai/v1', 'us', 'external', 2, 30)");
+  await db.query("INSERT INTO route_classification (id, route_id, channel_id, region, zone, classified_by) VALUES ('rc-img', 'img', 'ch-int', 'cn', 'internal', ?)", [admin.user.id]);
+  await db.query("INSERT INTO route_classification (id, route_id, channel_id, region, zone, classified_by) VALUES ('rc-vid', 'vid', 'ch-ext', 'us', 'external', ?)", [admin.user.id]);
+  await db.query("INSERT INTO route_classification (id, route_id, channel_id, region, zone, classified_by) VALUES ('rc-local', 'local', 'ch-int', 'cn', 'internal', ?)", [admin.user.id]);
   const inject = (opts) => app.inject({ ...opts, headers: { authorization: 'Bearer ' + admin.token, ...(opts.headers ?? {}) } });
   return { db, app, inject };
 }

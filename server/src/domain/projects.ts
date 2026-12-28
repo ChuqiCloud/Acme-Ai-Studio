@@ -216,12 +216,13 @@ export async function requireProjectPermission(
 export async function listAccessibleProjects(
   db: DbExecutor,
   actor: Actor,
-): Promise<Array<{ id: string; name: string; template: string; aspect: string; status: string; budgetLimit: number; role: ProjectRole; createdAt: string; updatedAt: string }>> {
+): Promise<Array<{ id: string; name: string; template: string; aspect: string; status: string; budgetLimit: number; egressPolicy: string; policyVersion: number; role: ProjectRole; createdAt: string; updatedAt: string }>> {
   const rows = await db.query<{
     id: string; name: string; template: string; aspect: string; status: string; budget_limit: number | string;
+    egress_policy: string; policy_version: number | string;
     role: string; created_at: string | Date; updated_at: string | Date;
   }>(
-    'SELECT p.id, p.name, p.template, p.aspect, p.status, p.budget_limit, m.role, p.created_at, p.updated_at ' +
+    'SELECT p.id, p.name, p.template, p.aspect, p.status, p.budget_limit, p.egress_policy, p.policy_version, m.role, p.created_at, p.updated_at ' +
       'FROM project p JOIN project_member m ON m.project_id = p.id WHERE m.user_id = ? ORDER BY p.created_at DESC, p.id DESC',
     [actor.userId],
   );
@@ -232,6 +233,8 @@ export async function listAccessibleProjects(
     aspect: row.aspect,
     status: row.status,
     budgetLimit: toNumber(row.budget_limit),
+    egressPolicy: row.egress_policy,
+    policyVersion: toNumber(row.policy_version),
     role: row.role as ProjectRole,
     createdAt: iso(row.created_at),
     updatedAt: iso(row.updated_at),
@@ -242,8 +245,8 @@ export async function listAccessibleProjects(
 export async function createProject(
   db: Database,
   actor: Actor,
-  input: { id?: string; name: string; template?: string; aspect?: string; budgetLimit?: number; now?: Date },
-): Promise<{ id: string; name: string; template: string; aspect: string; status: string; budgetLimit: number; role: ProjectRole; createdAt: string; updatedAt: string }> {
+  input: { id?: string; name: string; template?: string; aspect?: string; budgetLimit?: number; egressPolicy?: string; now?: Date },
+): Promise<{ id: string; name: string; template: string; aspect: string; status: string; budgetLimit: number; egressPolicy: string; policyVersion: number; role: ProjectRole; createdAt: string; updatedAt: string }> {
   if (!nonEmpty(input.name)) throw new DomainError('VALIDATION_FAILED', 'name is required');
   const template = input.template ?? 'brand_film';
   if (template !== 'comic_drama' && template !== 'live_drama' && template !== 'brand_film') {
@@ -254,14 +257,19 @@ export async function createProject(
   if (!Number.isSafeInteger(budgetLimit) || budgetLimit < 0) {
     throw new DomainError('VALIDATION_FAILED', 'budgetLimit must be a non-negative integer');
   }
+  const egressPolicy = input.egressPolicy ?? 'external_allowed';
+  if (egressPolicy !== 'external_allowed' && egressPolicy !== 'internal_only') {
+    throw new DomainError('VALIDATION_FAILED', 'egressPolicy must be external_allowed or internal_only');
+  }
+  const policyVersion = 1;
   const nowIso = (input.now ?? new Date()).toISOString();
   const projectId = input.id ?? randomUUID();
   return db.transaction(async (tx) => {
     const exists = await tx.query<{ id: string }>('SELECT id FROM project WHERE id = ?', [projectId]);
     if (exists.rows[0]) throw new DomainError('CONFLICT', 'project id already exists', { projectId });
     await tx.query(
-      'INSERT INTO project (id, name, template, aspect, budget_limit, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      [projectId, input.name.trim(), template, aspect, budgetLimit, nowIso, nowIso],
+      'INSERT INTO project (id, name, template, aspect, budget_limit, egress_policy, policy_version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [projectId, input.name.trim(), template, aspect, budgetLimit, egressPolicy, policyVersion, nowIso, nowIso],
     );
     await tx.query("INSERT INTO project_member (project_id, user_id, role, created_at, updated_at) VALUES (?, ?, 'owner', ?, ?)", [
       projectId,
@@ -269,8 +277,12 @@ export async function createProject(
       nowIso,
       nowIso,
     ]);
-    await appendProjectEvent(tx, { projectId, type: 'project.created', actorUserId: actor.userId, payload: { name: input.name.trim(), template }, now: new Date(nowIso) });
-    return { id: projectId, name: input.name.trim(), template, aspect, status: 'active', budgetLimit, role: 'owner' as const, createdAt: nowIso, updatedAt: nowIso };
+    await tx.query(
+      'INSERT INTO project_policy_revision (project_id, policy_version, egress_policy, actor_user_id, note, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      [projectId, policyVersion, egressPolicy, actor.userId, 'initial', nowIso],
+    );
+    await appendProjectEvent(tx, { projectId, type: 'project.created', actorUserId: actor.userId, payload: { name: input.name.trim(), template, egressPolicy }, now: new Date(nowIso) });
+    return { id: projectId, name: input.name.trim(), template, aspect, status: 'active', budgetLimit, egressPolicy, policyVersion, role: 'owner' as const, createdAt: nowIso, updatedAt: nowIso };
   });
 }
 
@@ -290,6 +302,11 @@ export async function createProjectRecord(
   if (input.ownerUserId) {
     await db.query("INSERT INTO project_member (project_id, user_id, role) VALUES (?, ?, 'owner')", [input.id, input.ownerUserId]);
   }
+  const nowIso = (input.now ?? new Date()).toISOString();
+  await db.query(
+    'INSERT INTO project_policy_revision (project_id, policy_version, egress_policy, actor_user_id, note, created_at) VALUES (?, 1, ?, ?, ?, ?)',
+    [input.id, 'external_allowed', input.ownerUserId ?? null, 'initial', nowIso],
+  );
 }
 
 export async function listProjectMembers(db: DbExecutor, projectId: string): Promise<ProjectMemberRecord[]> {

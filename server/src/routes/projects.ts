@@ -50,6 +50,7 @@ export function registerProjectRoutes(app: FastifyInstance, database: Database, 
       ...(body.template === undefined ? {} : { template: body.template as string }),
       ...(body.aspect === undefined ? {} : { aspect: body.aspect as string }),
       ...(body.budgetLimit === undefined ? {} : { budgetLimit: body.budgetLimit as number }),
+      ...(body.egressPolicy === undefined ? {} : { egressPolicy: body.egressPolicy as string }),
     });
     reply.code(201);
     return project;

@@ -169,6 +169,9 @@ test('admin API: user administration, last-admin guard, session revocation and d
 test('isolation API: reads, writes, events, jobs, quotes and downloads are separated per project and role', async () => {
   const { db, app, admin, adminHeaders, injectAdmin, alice, bob, carol } = await adminWithUsers();
   try {
+    // P1-06: quotes need a classified route; this is an internal route on an internal channel.
+    await db.query("INSERT INTO provider_channel (id, name, protocol, base_url, region, zone, concurrency_limit, rate_limit_per_minute) VALUES ('ch-int', '内网渠道', 'internal_http', 'internal://mock', 'cn', 'internal', 2, 30)");
+    await db.query("INSERT INTO route_classification (id, route_id, channel_id, region, zone, classified_by) VALUES ('rc-r', 'r', 'ch-int', 'cn', 'internal', ?)", [admin.user.id]);
     const p1 = (await injectAdmin({ method: 'POST', url: '/v1/projects', payload: { name: '项目一', budgetLimit: 100 } })).json();
     const p2 = (await injectAdmin({ method: 'POST', url: '/v1/projects', payload: { name: '项目二', budgetLimit: 50 } })).json();
     // admin owns p1; bob owns p2; alice editor on p1; carol reviewer on p1.
