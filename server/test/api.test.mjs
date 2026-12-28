@@ -198,6 +198,23 @@ test('openapi document is 3.1 and lists probes plus the error schema', async () 
     for (const name of ['Channel', 'ChannelList', 'CreateChannelRequest', 'UpdateChannelRequest', 'ChannelKey', 'ChannelKeyResult', 'ChannelKeyList', 'SetChannelKeyRequest', 'RotateChannelKeyRequest', 'DisableChannelKeyRequest', 'KeyAuditEvent', 'KeyAuditList', 'RateItem', 'RateVersion', 'RateVersionList', 'PublishRateRequest', 'PublishRateResult', 'Capability', 'CapabilityList', 'CreateCapabilityRequest', 'UpdateCapabilityRequest', 'CapabilityStatusRequest']) {
       assert.ok(doc.components.schemas[name], 'missing schema ' + name);
     }
+    assert.ok(doc.paths['/v1/projects/{projectId}/conversations']);
+    assert.ok(doc.paths['/v1/conversations/{conversationId}']);
+    assert.ok(doc.paths['/v1/conversations/{conversationId}/archive']);
+    assert.ok(doc.paths['/v1/conversations/{conversationId}/planning']);
+    assert.ok(doc.paths['/v1/conversations/{conversationId}/messages']);
+    assert.ok(doc.paths['/v1/conversations/{conversationId}/turns']);
+    assert.ok(doc.paths['/v1/conversations/{conversationId}/turns/{turnId}']);
+    assert.ok(doc.paths['/v1/conversations/{conversationId}/turns/{turnId}/cancel']);
+    assert.ok(doc.paths['/v1/conversations/{conversationId}/events']);
+    assert.ok(doc.paths['/v1/conversations/{conversationId}/plans']);
+    assert.ok(doc.paths['/v1/conversations/{conversationId}/plans/{planId}/accept']);
+    assert.ok(doc.paths['/v1/conversations/{conversationId}/tool-audit']);
+    assert.ok(doc.paths['/v1/admin/agent/planning-config']);
+    assert.ok(doc.paths['/v1/admin/agent/planning-config/audit']);
+    for (const name of ['Conversation', 'ConversationList', 'ConversationCreateRequest', 'ConversationTurn', 'ConversationTurnList', 'TurnSubmission', 'TurnSubmissionResponse', 'ConversationMessage', 'ConversationMessageList', 'ConversationEvent', 'ConversationEventPage', 'ConversationPlan', 'ConversationPlanList', 'ToolAudit', 'ToolAuditList', 'PlanningPreflight', 'PlanningConfigEnvelope', 'PlanningConfig', 'PlanningConfigUpdate', 'PlanningConfigAuditList']) {
+      assert.ok(doc.components.schemas[name], 'missing schema ' + name);
+    }
     assert.ok(doc.components.schemas.ProjectSummary.properties.egressPolicy);
     assert.ok(doc.components.schemas.Quote.properties.policyVersion);
     assert.ok(doc.components.schemas.QuoteItemRecord.properties.routeClassificationId);

@@ -8,8 +8,9 @@ import { ApiError, errorBody, statusFor } from './errors.js';
 import { DomainError } from './domain/errors.js';
 import { REDACT_PATHS, scrub, scrubText } from './logging.js';
 import { buildOpenApi } from './openapi.js';
-import { registerBudgetRoutes, registerChannelRoutes, registerContentRoutes, registerEgressRoutes, registerIdentityRoutes, registerJobRoutes, registerMediaRoutes, registerProjectRoutes, registerSkillRoutes } from './routes/index.js';
+import { registerBudgetRoutes, registerChannelRoutes, registerContentRoutes, registerConversationRoutes, registerEgressRoutes, registerIdentityRoutes, registerJobRoutes, registerMediaRoutes, registerProjectRoutes, registerSkillRoutes } from './routes/index.js';
 import { registerAuthHook } from './auth.js';
+import type { StreamFn } from '@earendil-works/pi-agent-core';
 
 export type DatabaseCheck = () => Promise<'ok' | 'unavailable'>;
 
@@ -25,6 +26,8 @@ export interface AppOptions {
   /** P1-05 credential cipher; defaults to ACME_SECRET_KEY or .studio/master.key when omitted. */
   secretBox?: SecretBox;
   logger?: boolean;
+  /** Test hook: replaces the Pi provider stream for planning turns (no network). */
+  planningStreamFn?: StreamFn;
   /** Test hook: receives every already-scrubbed log line written by the logger. */
   logSink?: { write(line: string): void };
 }
@@ -137,6 +140,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     registerChannelRoutes(app, options.database, secretBox);
     registerEgressRoutes(app, options.database);
     registerSkillRoutes(app, options.database);
+    registerConversationRoutes(app, options.database, secretBox, { ...(options.planningStreamFn === undefined ? {} : { planningStreamFn: options.planningStreamFn }) });
   }
 
   return app;

@@ -1,0 +1,368 @@
+import type { FastifyInstance } from 'fastify';
+import type { Database } from '../db/database.js';
+import type { SecretBox } from '../secrets.js';
+import { requireActor } from '../auth.js';
+import { DomainError } from '../domain/errors.js';
+import { requireInstanceAdmin } from '../domain/identity.js';
+import {
+  acceptPlan,
+  appendEvent,
+  archiveConversation,
+  createConversation,
+  createTurn,
+  failTurn,
+  getConversation,
+  getPlan,
+  getPlanningConfig,
+  getTurn,
+  listConversations,
+  listMessages,
+  listPlans,
+  listPlanningConfigAudit,
+  listToolAudit,
+  listTurns,
+  markTurnCancelled,
+  planningBudgetAllows,
+  readEvents,
+  requireConversationAccess,
+  resolveConfiguredPlanningSubscription,
+  resolvePlanningRouteCredential,
+  updatePlanningConfig,
+  type PlanningLimits,
+} from '../domain/conversations.js';
+import { runPlanningTurn } from '../domain/agent.js';
+
+/**
+ * P2-01 conversation routes.
+ *
+ * Project members (read):
+ *   GET  /v1/projects/{projectId}/conversations, GET /v1/conversations/{conversationId},
+ *   GET  /v1/conversations/{conversationId}/messages, /events, /plans, /tool-audit, /planning,
+ *   GET  /v1/conversations/{conversationId}/turns/{turnId}.
+ * Project members (content_write, i.e. owner/editor):
+ *   POST /v1/projects/{projectId}/conversations, POST /v1/conversations/{conversationId}/archive,
+ *   POST /v1/conversations/{conversationId}/messages (idempotent by clientMessageId),
+ *   POST /v1/conversations/{conversationId}/turns/{turnId}/cancel,
+ *   POST /v1/conversations/{conversationId}/plans/{planId}/accept.
+ * Instance administrators:
+ *   GET/PUT /v1/admin/agent/planning-config, GET /v1/admin/agent/planning-config/audit.
+ */
+
+/** Abort handles for turns currently running in this process, keyed by turn id. */
+const activeTurnAborts = new Map<string, () => void>();
+/**
+ * Turns cancelled before their abort handle was registered. The adapter checks this set when it
+ * registers, so a cancel that races the background start still stops the provider stream instead
+ * of leaving the turn running until its timeout.
+ */
+const cancelledTurns = new Set<string>();
+
+function bodyObject(value: unknown): Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new DomainError('VALIDATION_FAILED', 'request body must be a JSON object');
+  }
+  return value as Record<string, unknown>;
+}
+
+function requireString(value: unknown, field: string): string {
+  if (typeof value !== 'string') throw new DomainError('VALIDATION_FAILED', field + ' is required');
+  return value;
+}
+
+function optionalInt(value: unknown, field: string): number | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  const parsed = typeof value === 'number' ? value : Number(value);
+  if (!Number.isSafeInteger(parsed)) throw new DomainError('VALIDATION_FAILED', field + ' must be an integer');
+  return parsed;
+}
+
+function parseConfigBody(body: Record<string, unknown>): {
+  input: Parameters<typeof updatePlanningConfig>[2];
+} {
+  const input: Parameters<typeof updatePlanningConfig>[2] = {};
+  const stringFields = ['channelId', 'modelId', 'modelVersion', 'region', 'operation', 'note'] as const;
+  for (const field of stringFields) {
+    if (body[field] === undefined) continue;
+    const value = body[field];
+    if (value !== null && typeof value !== 'string') throw new DomainError('VALIDATION_FAILED', field + ' must be a string or null');
+    (input as Record<string, unknown>)[field] = value;
+  }
+  const intFields: Array<keyof PlanningLimits> = ['conversationCostLimitMinor', 'turnCostLimitMinor', 'maxContextChars', 'maxToolCallsPerTurn', 'maxOutputTokens', 'turnTimeoutMs'];
+  for (const field of intFields) {
+    if (body[field] === undefined) continue;
+    const value = body[field];
+    if (typeof value !== 'number' || !Number.isSafeInteger(value)) throw new DomainError('VALIDATION_FAILED', field + ' must be an integer');
+    (input as Record<string, unknown>)[field] = value;
+  }
+  return { input };
+}
+
+export interface ConversationRouteOptions {
+  /** Test hook: replaces the Pi provider stream for planning turns. */
+  planningStreamFn?: import('@earendil-works/pi-agent-core').StreamFn;
+}
+
+export function registerConversationRoutes(app: FastifyInstance, database: Database, box: SecretBox, options: ConversationRouteOptions = {}): void {
+  // ---- project-scoped conversation list/create ----
+  app.get('/v1/projects/:projectId/conversations', async (request) => {
+    const actor = requireActor(request);
+    const { projectId } = request.params as { projectId: string };
+    return { conversations: await listConversations(database, actor, projectId) };
+  });
+
+  app.post('/v1/projects/:projectId/conversations', async (request, reply) => {
+    const actor = requireActor(request);
+    const { projectId } = request.params as { projectId: string };
+    const body = request.body === undefined || request.body === null ? {} : bodyObject(request.body);
+    const conversation = await createConversation(database, actor, {
+      projectId,
+      ...(body.episodeId === undefined ? {} : { episodeId: body.episodeId === null ? null : requireString(body.episodeId, 'episodeId') }),
+      ...(body.title === undefined ? {} : { title: requireString(body.title, 'title') }),
+    });
+    reply.code(201);
+    return conversation;
+  });
+
+  // ---- single conversation ----
+  app.get('/v1/conversations/:conversationId', async (request) => {
+    const actor = requireActor(request);
+    const { conversationId } = request.params as { conversationId: string };
+    const { conversation } = await requireConversationAccess(database, actor, conversationId, 'read');
+    return conversation;
+  });
+
+  app.post('/v1/conversations/:conversationId/archive', async (request) => {
+    const actor = requireActor(request);
+    const { conversationId } = request.params as { conversationId: string };
+    return archiveConversation(database, actor, conversationId);
+  });
+
+  // ---- planning subscription preflight (display) ----
+  app.get('/v1/conversations/:conversationId/planning', async (request) => {
+    const actor = requireActor(request);
+    const { conversationId } = request.params as { conversationId: string };
+    const { conversation } = await requireConversationAccess(database, actor, conversationId, 'read');
+    const subscription = await resolveConfiguredPlanningSubscription(database, conversation.projectId);
+    const budget = planningBudgetAllows(conversation, subscription.limits);
+    return { subscription, conversationBudget: budget, conversationPlanningCostMinor: conversation.planningCostMinor };
+  });
+
+  // ---- messages (idempotent by clientMessageId) ----
+  app.post('/v1/conversations/:conversationId/messages', async (request, reply) => {
+    const actor = requireActor(request);
+    const { conversationId } = request.params as { conversationId: string };
+    const body = bodyObject(request.body);
+    const clientMessageId = requireString(body.clientMessageId, 'clientMessageId');
+    const text = typeof body.text === 'string' ? body.text : (typeof body.content === 'string' ? body.content : null);
+    if (text === null) throw new DomainError('VALIDATION_FAILED', 'text is required');
+
+    // Access is re-checked before anything is read or created.
+    const { conversation } = await requireConversationAccess(database, actor, conversationId, 'content_write');
+    const created = await createTurn(database, actor, {
+      conversationId,
+      clientMessageId,
+      text,
+      ...(typeof body.contextVersion === 'number' ? { contextVersion: body.contextVersion } : {}),
+    });
+    if (created.replayed) {
+      // Replays never start inference or touch the event log.
+      return { replayed: true, turn: created.turn, conversation: created.conversation };
+    }
+    const turn = created.turn;
+
+    const failBlocked = async (reason: string, message: string): Promise<never> => {
+      const failed = await failTurn(database, turn.id, { errorCode: reason, errorMessage: message });
+      await appendEvent(database, { conversationId, turnId: turn.id, type: 'planning_blocked', payload: { turnId: turn.id, reason, message } });
+      throw new DomainError('CONFLICT', message, { code: reason, turnId: failed.id, conversationId });
+    };
+
+    const subscription = await resolveConfiguredPlanningSubscription(database, conversation.projectId);
+    if (!subscription.configured || subscription.disabledReason === 'PLANNING_ROUTE_NOT_CONFIGURED') {
+      return failBlocked('PLANNING_ROUTE_NOT_CONFIGURED', 'paid planning is not configured');
+    }
+    if (!subscription.route || !subscription.rate) {
+      return failBlocked(subscription.disabledReason ?? 'PLANNING_BUDGET_NOT_CONFIGURED', 'paid planning is disabled: ' + (subscription.disabledReason ?? 'PLANNING_BUDGET_NOT_CONFIGURED'));
+    }
+    if (!subscription.paidAllowed) {
+      return failBlocked(subscription.disabledReason ?? 'PLANNING_BUDGET_NOT_CONFIGURED', 'paid planning is disabled: ' + (subscription.disabledReason ?? 'PLANNING_BUDGET_NOT_CONFIGURED'));
+    }
+    const budget = planningBudgetAllows(conversation, subscription.limits);
+    if (!budget.allowed) {
+      return failBlocked(budget.reason ?? 'PLANNING_CONVERSATION_LIMIT_REACHED', 'paid planning blocked by conversation budget');
+    }
+    if (subscription.limits.turnCostLimitMinor <= 0) {
+      return failBlocked('PLANNING_BUDGET_NOT_CONFIGURED', 'paid planning per-turn allowance is not configured');
+    }
+
+    let route;
+    try {
+      route = await resolvePlanningRouteCredential(database, subscription.route, box, conversation.projectId);
+    } catch (error) {
+      if (error instanceof DomainError) {
+        const detailCode = typeof error.details === 'object' && error.details !== null && 'code' in error.details && typeof (error.details as { code?: unknown }).code === 'string'
+          ? (error.details as { code: string }).code
+          : error.code;
+        // Egress / route rejections from the execution path are appended as a blocked event too.
+        if (detailCode === 'EGRESS_BLOCKED' || detailCode === 'NO_ACTIVE_KEY' || detailCode === 'PLANNING_RATE_NOT_FOUND') {
+          const failed = await failTurn(database, turn.id, { errorCode: detailCode, errorMessage: error.message });
+          await appendEvent(database, { conversationId, turnId: turn.id, type: 'planning_blocked', payload: { turnId: turn.id, reason: detailCode, message: error.message } });
+          throw new DomainError(error.code, error.message, { ...(typeof error.details === 'object' && error.details !== null ? error.details : {}), code: detailCode, turnId: failed.id, conversationId });
+        }
+      }
+      throw error;
+    }
+
+    // Respond immediately; the turn runs in the background and streams events to the log.
+    reply.code(202);
+    const responseTurn = { ...turn, status: 'running' as const };
+    void (async () => {
+      // A cancel that arrived before the adapter started is honoured at registration time.
+      cancelledTurns.delete(turn.id);
+      try {
+        const result = await runPlanningTurn({
+          db: database,
+          actor,
+          conversation: created.conversation,
+          turn,
+          subscription,
+          route,
+          limits: subscription.limits,
+          ...(options.planningStreamFn === undefined ? {} : { streamFn: options.planningStreamFn }),
+          registerAbort: (abort) => {
+            activeTurnAborts.set(turn.id, abort);
+            // The turn may have been cancelled between submission and this registration.
+            if (cancelledTurns.has(turn.id)) abort();
+          },
+          unregisterAbort: () => {
+            activeTurnAborts.delete(turn.id);
+            cancelledTurns.delete(turn.id);
+          },
+        });
+        void result;
+      } catch (error) {
+        // The turn must never stay running if the adapter threw before its own handlers ran.
+        try {
+          const latest = await getTurn(database, turn.id);
+          if (latest.status === 'queued' || latest.status === 'running') {
+            const failed = await failTurn(database, turn.id, {
+              errorCode: 'PLANNING_INTERNAL_ERROR',
+              errorMessage: (error instanceof Error ? error.message : 'planning turn failed').slice(0, 500),
+            });
+            await appendEvent(database, { conversationId, turnId: turn.id, type: 'turn_failed', payload: { turnId: turn.id, errorCode: failed.errorCode ?? 'PLANNING_INTERNAL_ERROR' } });
+          }
+        } catch {
+          // Nothing more can be recorded.
+        }
+        activeTurnAborts.delete(turn.id);
+      }
+    })();
+    return { replayed: false, turn: responseTurn, conversation: created.conversation };
+  });
+
+  // ---- turns ----
+  app.get('/v1/conversations/:conversationId/turns', async (request) => {
+    const actor = requireActor(request);
+    const { conversationId } = request.params as { conversationId: string };
+    await requireConversationAccess(database, actor, conversationId, 'read');
+    return { turns: await listTurns(database, conversationId) };
+  });
+
+  app.get('/v1/conversations/:conversationId/turns/:turnId', async (request) => {
+    const actor = requireActor(request);
+    const { conversationId, turnId } = request.params as { conversationId: string; turnId: string };
+    await requireConversationAccess(database, actor, conversationId, 'read');
+    const turn = await getTurn(database, turnId);
+    if (turn.conversationId !== conversationId) throw new DomainError('NOT_FOUND', 'turn not found', { turnId });
+    return turn;
+  });
+
+  app.post('/v1/conversations/:conversationId/turns/:turnId/cancel', async (request) => {
+    const actor = requireActor(request);
+    const { conversationId, turnId } = request.params as { conversationId: string; turnId: string };
+    await requireConversationAccess(database, actor, conversationId, 'content_write');
+    const turn = await getTurn(database, turnId);
+    if (turn.conversationId !== conversationId) throw new DomainError('NOT_FOUND', 'turn not found', { turnId });
+    if (turn.status === 'completed' || turn.status === 'failed' || turn.status === 'cancelled') return turn;
+    // The transfer to cancelled happens here, once, so the response is deterministic; the running
+    // adapter then aborts its provider stream and does not write a second cancellation.
+    cancelledTurns.add(turnId);
+    const cancelled = await markTurnCancelled(database, turnId, { errorCode: 'TURN_CANCELLED', errorMessage: 'cancelled by user' });
+    await appendEvent(database, { conversationId, turnId, type: 'turn_cancelled', payload: { turnId } });
+    activeTurnAborts.get(turnId)?.();
+    return cancelled;
+  });
+
+  // ---- cursor-based event log ----
+  app.get('/v1/conversations/:conversationId/events', async (request) => {
+    const actor = requireActor(request);
+    const { conversationId } = request.params as { conversationId: string };
+    await requireConversationAccess(database, actor, conversationId, 'read');
+    const query = request.query as Record<string, unknown>;
+    const limit = optionalInt(query.limit, 'limit');
+    const afterSeq = optionalInt(query.afterSeq, 'afterSeq');
+    const after = typeof query.after === 'string' && query.after.length > 0 ? query.after : undefined;
+    return readEvents(database, conversationId, {
+      ...(after === undefined ? {} : { after }),
+      ...(afterSeq === undefined ? {} : { afterSeq }),
+      ...(limit === undefined ? {} : { limit }),
+      ...(typeof query.turnId === 'string' && query.turnId.length > 0 ? { turnId: query.turnId } : {}),
+    });
+  });
+
+  // ---- messages & plans ----
+  app.get('/v1/conversations/:conversationId/messages', async (request) => {
+    const actor = requireActor(request);
+    const { conversationId } = request.params as { conversationId: string };
+    await requireConversationAccess(database, actor, conversationId, 'read');
+    const query = request.query as Record<string, unknown>;
+    const limit = optionalInt(query.limit, 'limit') ?? 100;
+    return { messages: await listMessages(database, conversationId, limit) };
+  });
+
+  app.get('/v1/conversations/:conversationId/plans', async (request) => {
+    const actor = requireActor(request);
+    const { conversationId } = request.params as { conversationId: string };
+    await requireConversationAccess(database, actor, conversationId, 'read');
+    return { plans: await listPlans(database, conversationId) };
+  });
+
+  app.post('/v1/conversations/:conversationId/plans/:planId/accept', async (request) => {
+    const actor = requireActor(request);
+    const { conversationId, planId } = request.params as { conversationId: string; planId: string };
+    await requireConversationAccess(database, actor, conversationId, 'content_write');
+    const plan = await getPlan(database, planId);
+    if (plan.conversationId !== conversationId) throw new DomainError('NOT_FOUND', 'plan not found', { planId });
+    return acceptPlan(database, actor, planId);
+  });
+
+  // ---- tool audit ----
+  app.get('/v1/conversations/:conversationId/tool-audit', async (request) => {
+    const actor = requireActor(request);
+    const { conversationId } = request.params as { conversationId: string };
+    await requireConversationAccess(database, actor, conversationId, 'read');
+    const query = request.query as Record<string, unknown>;
+    const limit = optionalInt(query.limit, 'limit') ?? 100;
+    return { audit: await listToolAudit(database, { conversationId, limit }) };
+  });
+
+  // ---- instance planning configuration (admin only) ----
+  app.get('/v1/admin/agent/planning-config', async (request) => {
+    requireInstanceAdmin(requireActor(request));
+    return { config: await getPlanningConfig(database) };
+  });
+
+  app.put('/v1/admin/agent/planning-config', async (request) => {
+    const actor = requireActor(request);
+    requireInstanceAdmin(actor);
+    const body = bodyObject(request.body);
+    const { input } = parseConfigBody(body);
+    return updatePlanningConfig(database, actor, input);
+  });
+
+  app.get('/v1/admin/agent/planning-config/audit', async (request) => {
+    requireInstanceAdmin(requireActor(request));
+    const query = request.query as Record<string, unknown>;
+    const limit = optionalInt(query.limit, 'limit') ?? 50;
+    return { audit: await listPlanningConfigAudit(database, limit) };
+  });
+}

@@ -7,7 +7,7 @@ export function buildOpenApi(version: string) {
     info: {
       title: 'Acme AI Studio API',
       version,
-      description: 'Private instance API: health/readiness, shared error contract, P1-02 identity/sessions/project roles, P1-04 private media, P1-05 channels/credentials/capabilities/rates, P1-06 egress policy and route classification, P1-07 budget/ledger, P1-08 durable jobs and outbox, and P1-09 skill registry with manifest validation, per-project grants and version rollback.',
+      description: 'Private instance API: health/readiness, shared error contract, P1-02 identity/sessions/project roles, P1-04 private media, P1-05 channels/credentials/capabilities/rates, P1-06 egress policy and route classification, P1-07 budget/ledger, P1-08 durable jobs and outbox, P1-09 skill registry with manifest validation, per-project grants and version rollback, and P2-01 agent conversations with streaming events, idempotent turns, draft plans and gated paid planning.',
     },
     servers: [{ url: '/' }],
     paths: {
@@ -1352,6 +1352,204 @@ export function buildOpenApi(version: string) {
             '200': { description: 'Effective skill release', content: json('SkillRelease') },
             '403': { description: 'Not a project member or package/version unavailable', content: json('ErrorEnvelope') },
             '404': { description: 'Project or package not found', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/conversations': {
+        get: {
+          operationId: 'listConversations',
+          summary: 'List conversations for a project, newest activity last. Project members only.',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'Conversation list', content: json('ConversationList') },
+            '403': { description: 'Not a project member', content: json('ErrorEnvelope') },
+          },
+        },
+        post: {
+          operationId: 'createConversation',
+          summary: 'Create a conversation under a project with an unguessable server-side identifier.',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          requestBody: { required: false, content: json('ConversationCreateRequest') },
+          responses: {
+            '201': { description: 'Conversation created', content: json('Conversation') },
+            '403': { description: 'Content write permission required', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/conversations/{conversationId}': {
+        get: {
+          operationId: 'getConversation',
+          summary: 'Read one conversation. Access is re-evaluated against the project ACL on every request.',
+          parameters: [{ name: 'conversationId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'Conversation', content: json('Conversation') },
+            '403': { description: 'Not a project member', content: json('ErrorEnvelope') },
+            '404': { description: 'Conversation not found', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/conversations/{conversationId}/archive': {
+        post: {
+          operationId: 'archiveConversation',
+          summary: 'Archive a conversation; archived conversations keep their history and reject new turns.',
+          parameters: [{ name: 'conversationId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'Archived conversation', content: json('Conversation') },
+            '403': { description: 'Content write permission required', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/conversations/{conversationId}/planning': {
+        get: {
+          operationId: 'getConversationPlanning',
+          summary: 'Planning preflight for a conversation: configured route, active token rate, per-turn and conversation remaining allowance. Paid planning is disabled when no route, rate or allowance is configured.',
+          parameters: [{ name: 'conversationId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'Planning preflight', content: json('PlanningPreflight') },
+            '403': { description: 'Not a project member', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/conversations/{conversationId}/messages': {
+        post: {
+          operationId: 'submitConversationMessage',
+          summary: 'Submit a user message as a idempotent turn keyed by clientMessageId. Returns 202 and runs planning in the background, or 200 with replayed=true when the same clientMessageId was already accepted (no duplicate inference). Blocked planning records a failed turn and a planning_blocked event and returns 409 with details.code.',
+          parameters: [{ name: 'conversationId', in: 'path', required: true, schema: { type: 'string' } }],
+          requestBody: { required: true, content: json('TurnSubmission') },
+          responses: {
+            '200': { description: 'Idempotent replay of an existing turn', content: json('TurnSubmissionResponse') },
+            '202': { description: 'Turn accepted; events stream through the conversation event log', content: json('TurnSubmissionResponse') },
+            '409': { description: 'Paid planning blocked or not configured', content: json('ErrorEnvelope') },
+          },
+        },
+        get: {
+          operationId: 'listConversationMessages',
+          summary: 'Read persisted conversation messages in sequence order.',
+          parameters: [
+            { name: 'conversationId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 500 } },
+          ],
+          responses: {
+            '200': { description: 'Message page', content: json('ConversationMessageList') },
+          },
+        },
+      },
+      '/v1/conversations/{conversationId}/turns': {
+        get: {
+          operationId: 'listConversationTurns',
+          summary: 'List turns of a conversation with status, usage and planning cost.',
+          parameters: [{ name: 'conversationId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'Turn list', content: json('ConversationTurnList') },
+          },
+        },
+      },
+      '/v1/conversations/{conversationId}/turns/{turnId}': {
+        get: {
+          operationId: 'getConversationTurn',
+          summary: 'Read a single turn.',
+          parameters: [
+            { name: 'conversationId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'turnId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          responses: {
+            '200': { description: 'Turn', content: json('ConversationTurn') },
+            '404': { description: 'Turn not found in this conversation', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/conversations/{conversationId}/turns/{turnId}/cancel': {
+        post: {
+          operationId: 'cancelConversationTurn',
+          summary: 'Cancel a queued or running turn. The in-process adapter aborts its model stream; a terminal turn is returned unchanged.',
+          parameters: [
+            { name: 'conversationId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'turnId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          responses: {
+            '200': { description: 'Cancelled turn', content: json('ConversationTurn') },
+          },
+        },
+      },
+      '/v1/conversations/{conversationId}/events': {
+        get: {
+          operationId: 'readConversationEvents',
+          summary: 'Cursor-based event log for resumable streaming. Pass the last seen event id as after (or a sequence as afterSeq); reconnects never re-run inference or resubmit turns.',
+          parameters: [
+            { name: 'conversationId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'after', in: 'query', schema: { type: 'string' } },
+            { name: 'afterSeq', in: 'query', schema: { type: 'integer', minimum: 0 } },
+            { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 500 } },
+            { name: 'turnId', in: 'query', schema: { type: 'string' } },
+          ],
+          responses: {
+            '200': { description: 'Event page with nextCursor', content: json('ConversationEventPage') },
+          },
+        },
+      },
+      '/v1/conversations/{conversationId}/plans': {
+        get: {
+          operationId: 'listConversationPlans',
+          summary: 'List draft, accepted and superseded planning drafts produced by tools.',
+          parameters: [{ name: 'conversationId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'Plan list', content: json('ConversationPlanList') },
+          },
+        },
+      },
+      '/v1/conversations/{conversationId}/plans/{planId}/accept': {
+        post: {
+          operationId: 'acceptConversationPlan',
+          summary: 'Accept the current draft plan. Drafts are immutable; accepting superseded drafts is rejected.',
+          parameters: [
+            { name: 'conversationId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'planId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          responses: {
+            '200': { description: 'Accepted plan', content: json('ConversationPlan') },
+            '409': { description: 'Plan was superseded', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/conversations/{conversationId}/tool-audit': {
+        get: {
+          operationId: 'listConversationToolAudit',
+          summary: 'Read-only tool invocation audit: actor, tool, object id/version, route and result code. Prompt bodies and signed URLs are not recorded.',
+          parameters: [
+            { name: 'conversationId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 500 } },
+          ],
+          responses: {
+            '200': { description: 'Tool audit entries', content: json('ToolAuditList') },
+          },
+        },
+      },
+      '/v1/admin/agent/planning-config': {
+        get: {
+          operationId: 'getPlanningConfig',
+          summary: 'Instance administrator: read the paid planning route, limits and operation.',
+          responses: {
+            '200': { description: 'Planning config', content: json('PlanningConfigEnvelope') },
+            '403': { description: 'Instance administrator only', content: json('ErrorEnvelope') },
+          },
+        },
+        put: {
+          operationId: 'updatePlanningConfig',
+          summary: 'Instance administrator: update the paid planning route and limits. Changes are appended to the immutable planning config audit log.',
+          requestBody: { required: true, content: json('PlanningConfigUpdate') },
+          responses: {
+            '200': { description: 'Updated planning config', content: json('PlanningConfigEnvelope') },
+            '403': { description: 'Instance administrator only', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/admin/agent/planning-config/audit': {
+        get: {
+          operationId: 'listPlanningConfigAudit',
+          summary: 'Instance administrator: append-only audit of planning config changes.',
+          parameters: [{ name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 500 } }],
+          responses: {
+            '200': { description: 'Planning config audit entries', content: json('PlanningConfigAuditList') },
           },
         },
       },
@@ -2914,6 +3112,192 @@ export function buildOpenApi(version: string) {
             skills: { type: 'array', items: { $ref: '#/components/schemas/VisibleSkill' } },
             pins: { type: 'array', items: { $ref: '#/components/schemas/SkillPin' } },
           },
+        },
+        Conversation: {
+          type: 'object', additionalProperties: false,
+          required: ['id', 'projectId', 'episodeId', 'title', 'createdBy', 'status', 'contextVersion', 'lastPlanId', 'nextEventSeq', 'planningCostMinor', 'planningTokensIn', 'planningTokensOut', 'createdAt', 'updatedAt'],
+          properties: {
+            id: { type: 'string' }, projectId: { type: 'string' }, episodeId: { type: ['string', 'null'] },
+            title: { type: 'string' }, createdBy: { type: ['string', 'null'] },
+            status: { enum: ['active', 'archived'] }, contextVersion: { type: 'integer' },
+            lastPlanId: { type: ['string', 'null'] }, nextEventSeq: { type: 'integer' },
+            planningCostMinor: { type: 'integer', description: 'Conversation-scoped planning cost in minor currency units; separate from project ledger entries.' },
+            planningTokensIn: { type: 'integer' }, planningTokensOut: { type: 'integer' },
+            createdAt: { type: 'string' }, updatedAt: { type: 'string' },
+          },
+        },
+        ConversationList: {
+          type: 'object', additionalProperties: false, required: ['conversations'],
+          properties: { conversations: { type: 'array', items: { $ref: '#/components/schemas/Conversation' } } },
+        },
+        ConversationCreateRequest: {
+          type: 'object', additionalProperties: false,
+          properties: {
+            episodeId: { type: ['string', 'null'] },
+            title: { type: 'string' },
+          },
+        },
+        ConversationTurn: {
+          type: 'object', additionalProperties: false,
+          required: ['id', 'conversationId', 'projectId', 'actorUserId', 'clientMessageId', 'text', 'contextVersion', 'previousPlanId', 'status', 'modelId', 'modelVersion', 'channelId', 'routeId', 'region', 'zone', 'skillId', 'operation', 'rateVersion', 'tokensIn', 'tokensOut', 'tokensCacheRead', 'tokensCacheWrite', 'planningCostMinor', 'currency', 'errorCode', 'errorMessage', 'startedAt', 'finishedAt', 'createdAt'],
+          properties: {
+            id: { type: 'string' }, conversationId: { type: 'string' }, projectId: { type: 'string' },
+            actorUserId: { type: ['string', 'null'] }, clientMessageId: { type: 'string' }, text: { type: 'string' },
+            contextVersion: { type: 'integer' }, previousPlanId: { type: ['string', 'null'] },
+            status: { enum: ['queued', 'running', 'completed', 'failed', 'cancelled'] },
+            modelId: { type: ['string', 'null'] }, modelVersion: { type: ['string', 'null'] },
+            channelId: { type: ['string', 'null'] }, routeId: { type: ['string', 'null'] },
+            region: { type: ['string', 'null'] }, zone: { enum: ['internal', 'external', null] },
+            skillId: { type: 'string' }, operation: { type: 'string' }, rateVersion: { type: ['string', 'null'] },
+            tokensIn: { type: 'integer' }, tokensOut: { type: 'integer' },
+            tokensCacheRead: { type: 'integer' }, tokensCacheWrite: { type: 'integer' },
+            planningCostMinor: { type: 'integer' }, currency: { type: 'string' },
+            errorCode: { type: ['string', 'null'] }, errorMessage: { type: ['string', 'null'] },
+            startedAt: { type: ['string', 'null'] }, finishedAt: { type: ['string', 'null'] },
+            createdAt: { type: 'string' },
+          },
+        },
+        ConversationTurnList: {
+          type: 'object', additionalProperties: false, required: ['turns'],
+          properties: { turns: { type: 'array', items: { $ref: '#/components/schemas/ConversationTurn' } } },
+        },
+        TurnSubmission: {
+          type: 'object', additionalProperties: false, required: ['clientMessageId', 'text'],
+          properties: {
+            clientMessageId: { type: 'string', description: 'Idempotency key; a repeat returns the original turn with replayed=true and starts no new inference.' },
+            text: { type: 'string' },
+            contextVersion: { type: 'integer' },
+          },
+        },
+        TurnSubmissionResponse: {
+          type: 'object', additionalProperties: false, required: ['replayed', 'turn', 'conversation'],
+          properties: {
+            replayed: { type: 'boolean' },
+            turn: { $ref: '#/components/schemas/ConversationTurn' },
+            conversation: { $ref: '#/components/schemas/Conversation' },
+          },
+        },
+        ConversationMessage: {
+          type: 'object', additionalProperties: false,
+          required: ['id', 'conversationId', 'turnId', 'seq', 'role', 'content', 'contentJson', 'stopReason', 'tokensInput', 'tokensOutput', 'createdAt'],
+          properties: {
+            id: { type: 'string' }, conversationId: { type: 'string' }, turnId: { type: ['string', 'null'] },
+            seq: { type: 'integer' }, role: { enum: ['system', 'user', 'assistant', 'tool'] },
+            content: { type: 'string' }, contentJson: { type: 'object' },
+            stopReason: { type: ['string', 'null'] },
+            tokensInput: { type: ['integer', 'null'] }, tokensOutput: { type: ['integer', 'null'] },
+            createdAt: { type: 'string' },
+          },
+        },
+        ConversationMessageList: {
+          type: 'object', additionalProperties: false, required: ['messages'],
+          properties: { messages: { type: 'array', items: { $ref: '#/components/schemas/ConversationMessage' } } },
+        },
+        ConversationEvent: {
+          type: 'object', additionalProperties: false,
+          required: ['id', 'conversationId', 'turnId', 'seq', 'type', 'payload', 'createdAt'],
+          properties: {
+            id: { type: 'string' }, conversationId: { type: 'string' }, turnId: { type: ['string', 'null'] },
+            seq: { type: 'integer' }, type: { type: 'string' }, payload: { type: 'object' },
+            createdAt: { type: 'string' },
+          },
+        },
+        ConversationEventPage: {
+          type: 'object', additionalProperties: false,
+          required: ['events', 'nextCursor', 'latestSeq', 'hasMore'],
+          properties: {
+            events: { type: 'array', items: { $ref: '#/components/schemas/ConversationEvent' } },
+            nextCursor: { type: ['string', 'null'] },
+            latestSeq: { type: 'integer' },
+            hasMore: { type: 'boolean' },
+          },
+        },
+        ConversationPlan: {
+          type: 'object', additionalProperties: false,
+          required: ['id', 'conversationId', 'projectId', 'turnId', 'version', 'status', 'scope', 'content', 'digest', 'createdBy', 'createdAt'],
+          properties: {
+            id: { type: 'string' }, conversationId: { type: 'string' }, projectId: { type: 'string' },
+            turnId: { type: ['string', 'null'] }, version: { type: 'integer' },
+            status: { enum: ['draft', 'accepted', 'superseded'] },
+            scope: { type: 'object' }, content: { type: 'object' }, digest: { type: 'string' },
+            createdBy: { type: ['string', 'null'] }, createdAt: { type: 'string' },
+          },
+        },
+        ConversationPlanList: {
+          type: 'object', additionalProperties: false, required: ['plans'],
+          properties: { plans: { type: 'array', items: { $ref: '#/components/schemas/ConversationPlan' } } },
+        },
+        ToolAudit: {
+          type: 'object', additionalProperties: false,
+          required: ['id', 'conversationId', 'turnId', 'projectId', 'actorUserId', 'toolName', 'objectId', 'objectVersion', 'routeId', 'resultCode', 'durationMs', 'detail', 'createdAt'],
+          properties: {
+            id: { type: 'string' }, conversationId: { type: ['string', 'null'] }, turnId: { type: ['string', 'null'] },
+            projectId: { type: ['string', 'null'] }, actorUserId: { type: ['string', 'null'] },
+            toolName: { type: 'string' }, objectId: { type: ['string', 'null'] },
+            objectVersion: { type: ['string', 'null'] }, routeId: { type: ['string', 'null'] },
+            resultCode: { type: 'string' }, durationMs: { type: ['integer', 'null'] },
+            detail: { type: 'object' }, createdAt: { type: 'string' },
+          },
+        },
+        ToolAuditList: {
+          type: 'object', additionalProperties: false, required: ['audit'],
+          properties: { audit: { type: 'array', items: { $ref: '#/components/schemas/ToolAudit' } } },
+        },
+        PlanningPreflight: {
+          type: 'object', additionalProperties: false,
+          required: ['subscription', 'conversationBudget', 'conversationPlanningCostMinor'],
+          properties: {
+            subscription: {
+              type: 'object',
+              required: ['configured', 'paidAllowed', 'disabledReason', 'limits'],
+              properties: {
+                configured: { type: 'boolean' }, paidAllowed: { type: 'boolean' },
+                disabledReason: { type: ['string', 'null'] },
+                route: { type: ['object', 'null'] }, rate: { type: ['object', 'null'] },
+                limits: { type: 'object' },
+              },
+            },
+            conversationBudget: { type: 'object', required: ['allowed', 'reason'], properties: { allowed: { type: 'boolean' }, reason: { type: ['string', 'null'] } } },
+            conversationPlanningCostMinor: { type: 'integer' },
+          },
+        },
+        PlanningConfigEnvelope: {
+          type: 'object', additionalProperties: false, required: ['config'],
+          properties: { config: { $ref: '#/components/schemas/PlanningConfig' } },
+        },
+        PlanningConfig: {
+          type: 'object', additionalProperties: false,
+          required: ['channelId', 'modelId', 'modelVersion', 'region', 'operation', 'limits', 'updatedBy', 'updatedAt'],
+          properties: {
+            channelId: { type: ['string', 'null'] }, modelId: { type: ['string', 'null'] },
+            modelVersion: { type: ['string', 'null'] }, region: { type: ['string', 'null'] },
+            operation: { type: 'string' },
+            limits: {
+              type: 'object', additionalProperties: false,
+              required: ['conversationCostLimitMinor', 'turnCostLimitMinor', 'maxContextChars', 'maxToolCallsPerTurn', 'maxOutputTokens', 'turnTimeoutMs'],
+              properties: {
+                conversationCostLimitMinor: { type: 'integer' }, turnCostLimitMinor: { type: 'integer' },
+                maxContextChars: { type: 'integer' }, maxToolCallsPerTurn: { type: 'integer' },
+                maxOutputTokens: { type: 'integer' }, turnTimeoutMs: { type: 'integer' },
+              },
+            },
+            updatedBy: { type: ['string', 'null'] }, updatedAt: { type: ['string', 'null'] },
+          },
+        },
+        PlanningConfigUpdate: {
+          type: 'object', additionalProperties: false,
+          properties: {
+            channelId: { type: ['string', 'null'] }, modelId: { type: ['string', 'null'] },
+            modelVersion: { type: ['string', 'null'] }, region: { type: ['string', 'null'] },
+            operation: { type: 'string' }, note: { type: 'string' },
+            conversationCostLimitMinor: { type: 'integer' }, turnCostLimitMinor: { type: 'integer' },
+            maxContextChars: { type: 'integer' }, maxToolCallsPerTurn: { type: 'integer' },
+            maxOutputTokens: { type: 'integer' }, turnTimeoutMs: { type: 'integer' },
+          },
+        },
+        PlanningConfigAuditList: {
+          type: 'object', additionalProperties: false, required: ['audit'],
+          properties: { audit: { type: 'array', items: { type: 'object' } } },
         },
         ErrorEnvelope: {
           type: 'object',
