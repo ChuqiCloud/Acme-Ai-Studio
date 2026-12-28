@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import pg from 'pg';
+import type pg from 'pg';
 
 export interface MigrationFile {
   version: string;
@@ -13,6 +13,10 @@ export interface MigrationFile {
 export function defaultMigrationsDir(): string {
   // src/db -> ../../migrations at dev time; dist/db -> ../../migrations after tsc build.
   return join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'migrations');
+}
+
+export function defaultSqliteMigrationsDir(): string {
+  return join(defaultMigrationsDir(), 'sqlite');
 }
 
 export async function loadMigrations(dir: string = defaultMigrationsDir()): Promise<MigrationFile[]> {
@@ -81,18 +85,3 @@ export async function runMigrations(pool: pg.Pool, dir: string = defaultMigratio
   return report;
 }
 
-const isEntrypoint = process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.argv[1];
-if (isEntrypoint) {
-  const url = process.env.DATABASE_URL;
-  if (!url) {
-    console.error('DATABASE_URL is required to run migrations');
-    process.exit(1);
-  }
-  const pool = new pg.Pool({ connectionString: url });
-  try {
-    const report = await runMigrations(pool);
-    console.log(JSON.stringify(report));
-  } finally {
-    await pool.end();
-  }
-}

@@ -1,23 +1,20 @@
 import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
-import { createPool, ping, type Pool } from './db/pool.js';
-import { runMigrations } from './db/migrate.js';
+import { createPostgresDatabase } from './db/postgres.js';
+import { createSqliteDatabase } from './db/sqlite.js';
 
 const config = loadConfig();
-let pool: Pool | null = null;
-let checkDatabase: (() => Promise<'ok' | 'unavailable'>) | undefined;
+const database =
+  config.database.kind === 'postgres'
+    ? createPostgresDatabase(config.database.url)
+    : createSqliteDatabase(config.database.path);
 
-if (config.databaseUrl) {
-  pool = createPool(config.databaseUrl);
-  const report = await runMigrations(pool);
-  if (report.applied.length > 0) console.log('applied migrations: ' + report.applied.join(', '));
-  const activePool = pool;
-  checkDatabase = () => ping(activePool);
-}
+const report = await database.migrate();
+if (report.applied.length > 0) console.log('applied migrations: ' + report.applied.join(', '));
 
 const app = buildApp({
   logLevel: config.logLevel,
-  ...(checkDatabase ? { checkDatabase } : {}),
+  checkDatabase: () => database.ping(),
 });
 
 const shutdown = async (signal: string) => {
@@ -25,7 +22,7 @@ const shutdown = async (signal: string) => {
   try {
     await app.close();
   } finally {
-    if (pool) await pool.end().catch(() => undefined);
+    await database.close().catch(() => undefined);
   }
   process.exit(0);
 };
@@ -33,3 +30,4 @@ process.on('SIGINT', () => { void shutdown('SIGINT'); });
 process.on('SIGTERM', () => { void shutdown('SIGTERM'); });
 
 await app.listen({ host: config.host, port: config.port });
+app.log.info({ database: database.kind, ...(database.kind === 'sqlite' ? { sqlitePath: database.path } : {}) }, 'database ready');

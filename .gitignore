@@ -6,3 +6,7 @@ __pycache__/
 .impeccable/review/
 server/node_modules/
 server/dist/
+# local SQLite files (server/.studio/ is already ignored)
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm

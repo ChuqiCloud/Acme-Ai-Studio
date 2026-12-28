@@ -10,8 +10,9 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "start": "node dist/main.js",
+    "dev": "node dist/main.js",
     "mock-vendor": "node dist/mock-vendor/cli.js",
-    "migrate": "node dist/db/migrate.js",
+    "migrate": "node dist/db/cli.js",
     "test": "node --test \"test/*.test.mjs\""
   },
   "dependencies": {

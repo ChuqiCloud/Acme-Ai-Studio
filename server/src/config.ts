@@ -1,9 +1,15 @@
+export type DatabaseConfig =
+  | { kind: 'postgres'; url: string }
+  | { kind: 'sqlite'; path: string };
+
 export interface Config {
   host: string;
   port: number;
   logLevel: string;
-  databaseUrl: string | null;
+  database: DatabaseConfig;
 }
+
+export const DEFAULT_SQLITE_PATH = '.studio/acme.sqlite';
 
 function int(value: string | undefined, fallback: number): number {
   if (!value) return fallback;
@@ -11,11 +17,39 @@ function int(value: string | undefined, fallback: number): number {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
+function normalizeSqlitePath(raw: string | undefined): string {
+  const trimmed = (raw ?? '').trim();
+  if (trimmed.length === 0) return DEFAULT_SQLITE_PATH;
+  // sqlite://./dev.db -> ./dev.db ; sqlite:///tmp/x.db -> /tmp/x.db
+  const withoutSlashes = trimmed.startsWith('//') ? trimmed.slice(2) : trimmed;
+  return withoutSlashes.length === 0 ? DEFAULT_SQLITE_PATH : withoutSlashes;
+}
+
+/**
+ * Database selection:
+ * 1. DATABASE_URL starting with sqlite: -> local SQLite at the given path (sqlite::memory: allowed)
+ * 2. DATABASE_URL other scheme        -> PostgreSQL (online / CI path)
+ * 3. SQLITE_PATH                      -> local SQLite at the given path
+ * 4. otherwise                        -> local SQLite at .studio/acme.sqlite
+ */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  let database: DatabaseConfig;
+  const url = env.DATABASE_URL?.trim();
+  if (url && url.length > 0) {
+    if (/^sqlite:/i.test(url)) {
+      database = { kind: 'sqlite', path: normalizeSqlitePath(url.replace(/^sqlite:/i, '')) };
+    } else {
+      database = { kind: 'postgres', url };
+    }
+  } else if (env.SQLITE_PATH && env.SQLITE_PATH.trim().length > 0) {
+    database = { kind: 'sqlite', path: env.SQLITE_PATH.trim() };
+  } else {
+    database = { kind: 'sqlite', path: DEFAULT_SQLITE_PATH };
+  }
   return {
     host: env.HOST ?? '127.0.0.1',
     port: int(env.PORT, 8787),
     logLevel: env.LOG_LEVEL ?? 'info',
-    databaseUrl: env.DATABASE_URL ?? null,
+    database,
   };
 }
