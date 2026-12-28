@@ -7,7 +7,7 @@ export function buildOpenApi(version: string) {
     info: {
       title: 'Acme AI Studio API',
       version,
-      description: 'Private instance API: health/readiness, shared error contract, P1-07 budget/ledger, and P1-08 durable jobs and outbox.',
+      description: 'Private instance API: health/readiness, shared error contract, P1-02 identity/sessions/project roles, P1-07 budget/ledger, and P1-08 durable jobs and outbox.',
     },
     servers: [{ url: '/' }],
     paths: {
@@ -251,6 +251,232 @@ export function buildOpenApi(version: string) {
           responses: {
             '200': { description: 'Outbox message', content: json('OutboxMessage') },
             '404': { description: 'Not found', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/auth/bootstrap': {
+        post: {
+          operationId: 'bootstrapAdmin',
+          summary: 'Create the first instance administrator. Closes itself once any user exists (409).',
+          requestBody: { required: true, content: json('BootstrapAdminRequest') },
+          responses: {
+            '201': { description: 'Administrator created with a session', content: json('AuthResult') },
+            '400': { description: 'Validation failed', content: json('ErrorEnvelope') },
+            '409': { description: 'Instance already initialized', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/auth/login': {
+        post: {
+          operationId: 'login',
+          summary: 'Authenticate with username and password; returns a revocable session token, CSRF token and HttpOnly cookie.',
+          requestBody: { required: true, content: json('LoginRequest') },
+          responses: {
+            '200': { description: 'Session created', content: json('AuthResult') },
+            '401': { description: 'Invalid credentials', content: json('ErrorEnvelope') },
+            '403': { description: 'Account disabled', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/auth/logout': {
+        post: {
+          operationId: 'logout',
+          summary: 'Revoke the current session; subsequent requests with the same token are 401.',
+          responses: {
+            '200': { description: 'Session revoked', content: json('LogoutResult') },
+            '401': { description: 'Authentication required', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/auth/me': {
+        get: {
+          operationId: 'getMe',
+          summary: 'Current user, active session and CSRF token.',
+          responses: {
+            '200': { description: 'Current session', content: json('MeResult') },
+            '401': { description: 'Authentication required', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/admin/users': {
+        get: {
+          operationId: 'listUsers',
+          summary: 'List instance users (instance administrator only).',
+          responses: {
+            '200': { description: 'Users', content: json('UserList') },
+            '403': { description: 'Administrator role required', content: json('ErrorEnvelope') },
+          },
+        },
+        post: {
+          operationId: 'createUser',
+          summary: 'Create an instance user (instance administrator only).',
+          requestBody: { required: true, content: json('CreateUserRequest') },
+          responses: {
+            '201': { description: 'User created', content: json('User') },
+            '400': { description: 'Validation failed', content: json('ErrorEnvelope') },
+            '403': { description: 'Administrator role required', content: json('ErrorEnvelope') },
+            '409': { description: 'Username taken', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/admin/users/{userId}': {
+        get: {
+          operationId: 'getUser',
+          parameters: [{ name: 'userId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'User', content: json('User') },
+            '404': { description: 'Not found', content: json('ErrorEnvelope') },
+          },
+        },
+        patch: {
+          operationId: 'updateUser',
+          summary: 'Update display name, instance role or status. Disabling revokes all sessions; the last active admin cannot be demoted or disabled.',
+          parameters: [{ name: 'userId', in: 'path', required: true, schema: { type: 'string' } }],
+          requestBody: { required: true, content: json('UpdateUserRequest') },
+          responses: {
+            '200': { description: 'Updated user', content: json('UpdateUserResult') },
+            '404': { description: 'Not found', content: json('ErrorEnvelope') },
+            '409': { description: 'Last active administrator', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/admin/users/{userId}/sessions': {
+        get: {
+          operationId: 'listUserSessions',
+          parameters: [{ name: 'userId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'Sessions of the user', content: json('SessionList') },
+            '404': { description: 'Not found', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/admin/users/{userId}/revoke-sessions': {
+        post: {
+          operationId: 'revokeUserSessions',
+          summary: 'Revoke every active session of a user.',
+          parameters: [{ name: 'userId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'Sessions revoked', content: json('RevokeUserSessionsResult') },
+            '404': { description: 'Not found', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/admin/sessions/{sessionId}/revoke': {
+        post: {
+          operationId: 'revokeSession',
+          parameters: [{ name: 'sessionId', in: 'path', required: true, schema: { type: 'string' } }],
+          requestBody: { required: false, content: json('RevokeSessionRequest') },
+          responses: {
+            '200': { description: 'Session revoked', content: json('RevokeSessionResult') },
+            '404': { description: 'Not found', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects': {
+        get: {
+          operationId: 'listProjects',
+          summary: 'List only the projects the caller is explicitly a member of.',
+          responses: { '200': { description: 'Accessible projects', content: json('ProjectList') } },
+        },
+        post: {
+          operationId: 'createProject',
+          summary: 'Create a private project; the caller becomes its owner.',
+          requestBody: { required: true, content: json('CreateProjectRequest') },
+          responses: {
+            '201': { description: 'Project created', content: json('ProjectSummary') },
+            '400': { description: 'Validation failed', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/members': {
+        get: {
+          operationId: 'listProjectMembers',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'Project members', content: json('ProjectMemberList') },
+            '403': { description: 'Not a project member', content: json('ErrorEnvelope') },
+            '404': { description: 'Project not found', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/members/{userId}': {
+        put: {
+          operationId: 'putProjectMember',
+          summary: 'Add a member or change their project role (owner or instance administrator).',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'userId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          requestBody: { required: true, content: json('PutProjectMemberRequest') },
+          responses: {
+            '200': { description: 'Member role updated', content: json('PutProjectMemberResult') },
+            '201': { description: 'Member added', content: json('PutProjectMemberResult') },
+            '403': { description: 'Cannot manage members', content: json('ErrorEnvelope') },
+            '409': { description: 'Cannot demote the last owner', content: json('ErrorEnvelope') },
+          },
+        },
+        delete: {
+          operationId: 'removeProjectMember',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'userId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          responses: {
+            '200': { description: 'Member removed' },
+            '403': { description: 'Cannot manage members', content: json('ErrorEnvelope') },
+            '404': { description: 'Member not found', content: json('ErrorEnvelope') },
+            '409': { description: 'Cannot remove the last owner', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/events': {
+        get: {
+          operationId: 'listProjectEvents',
+          summary: 'Project-scoped event feed with cursor pagination; non-members get 403.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'after', in: 'query', schema: { type: 'string' } },
+            { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 200, default: 50 } },
+          ],
+          responses: {
+            '200': { description: 'Events', content: json('ProjectEventList') },
+            '403': { description: 'Not a project member', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/files': {
+        get: {
+          operationId: 'listProjectFiles',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'Files', content: json('ProjectFileList') },
+            '403': { description: 'Not a project member', content: json('ErrorEnvelope') },
+          },
+        },
+        post: {
+          operationId: 'createProjectFile',
+          summary: 'Store an immutable private project file (base64 body, max 4 MiB).',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          requestBody: { required: true, content: json('CreateProjectFileRequest') },
+          responses: {
+            '201': { description: 'File stored', content: json('ProjectFile') },
+            '400': { description: 'Validation failed', content: json('ErrorEnvelope') },
+            '403': { description: 'Write permission required', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/files/{fileId}/content': {
+        get: {
+          operationId: 'getProjectFileContent',
+          summary: 'Download project file bytes. Reviewers may download proxy samples only, never originals.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'fileId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          responses: {
+            '200': { description: 'File bytes' },
+            '403': { description: 'Not allowed to download this file', content: json('ErrorEnvelope') },
+            '404': { description: 'File not found in this project', content: json('ErrorEnvelope') },
           },
         },
       },
@@ -589,6 +815,257 @@ export function buildOpenApi(version: string) {
           additionalProperties: false,
           required: ['messages'],
           properties: { messages: { type: 'array', items: { $ref: '#/components/schemas/OutboxMessage' } } },
+        },
+        InstanceRole: { type: 'string', enum: ['admin', 'member'] },
+        UserStatus: { type: 'string', enum: ['active', 'disabled'] },
+        ProjectRole: { type: 'string', enum: ['owner', 'editor', 'reviewer'] },
+        User: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id', 'username', 'displayName', 'instanceRole', 'status', 'createdAt', 'updatedAt', 'disabledAt'],
+          properties: {
+            id: { type: 'string' },
+            username: { type: 'string' },
+            displayName: { type: 'string' },
+            instanceRole: { $ref: '#/components/schemas/InstanceRole' },
+            status: { $ref: '#/components/schemas/UserStatus' },
+            createdAt: { type: 'string' },
+            updatedAt: { type: 'string' },
+            disabledAt: { type: ['string', 'null'] },
+          },
+        },
+        Session: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id', 'userId', 'createdAt', 'expiresAt', 'revokedAt', 'revokedReason'],
+          properties: {
+            id: { type: 'string' },
+            userId: { type: 'string' },
+            createdAt: { type: 'string' },
+            expiresAt: { type: 'string' },
+            revokedAt: { type: ['string', 'null'] },
+            revokedReason: { type: ['string', 'null'] },
+          },
+        },
+        AuthResult: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['token', 'csrfToken', 'expiresAt', 'user', 'session'],
+          properties: {
+            token: { type: 'string' },
+            csrfToken: { type: 'string' },
+            expiresAt: { type: 'string' },
+            user: { $ref: '#/components/schemas/User' },
+            session: { $ref: '#/components/schemas/Session' },
+          },
+        },
+        BootstrapAdminRequest: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['username', 'password'],
+          properties: {
+            username: { type: 'string', minLength: 3, maxLength: 32 },
+            password: { type: 'string', minLength: 8, maxLength: 200 },
+            displayName: { type: 'string', maxLength: 80 },
+          },
+        },
+        LoginRequest: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['username', 'password'],
+          properties: { username: { type: 'string' }, password: { type: 'string' } },
+        },
+        LogoutResult: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['revoked', 'session'],
+          properties: { revoked: { const: true }, session: { $ref: '#/components/schemas/Session' } },
+        },
+        MeResult: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['user', 'session', 'csrfToken'],
+          properties: {
+            user: { $ref: '#/components/schemas/User' },
+            session: { type: 'object', properties: { id: { type: 'string' }, expiresAt: { type: 'string' } } },
+            csrfToken: { type: 'string' },
+          },
+        },
+        UserList: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['users'],
+          properties: { users: { type: 'array', items: { $ref: '#/components/schemas/User' } } },
+        },
+        CreateUserRequest: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['username', 'password'],
+          properties: {
+            username: { type: 'string', minLength: 3, maxLength: 32 },
+            password: { type: 'string', minLength: 8, maxLength: 200 },
+            displayName: { type: 'string', maxLength: 80 },
+            instanceRole: { $ref: '#/components/schemas/InstanceRole' },
+          },
+        },
+        UpdateUserRequest: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            displayName: { type: 'string', maxLength: 80 },
+            instanceRole: { $ref: '#/components/schemas/InstanceRole' },
+            status: { $ref: '#/components/schemas/UserStatus' },
+          },
+        },
+        UpdateUserResult: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['user', 'revokedSessions'],
+          properties: { user: { $ref: '#/components/schemas/User' }, revokedSessions: { type: 'integer' } },
+        },
+        SessionList: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['sessions'],
+          properties: { sessions: { type: 'array', items: { $ref: '#/components/schemas/Session' } } },
+        },
+        RevokeSessionRequest: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { reason: { type: 'string' } },
+        },
+        RevokeSessionResult: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['session'],
+          properties: { session: { $ref: '#/components/schemas/Session' } },
+        },
+        RevokeUserSessionsResult: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['userId', 'revokedSessions'],
+          properties: { userId: { type: 'string' }, revokedSessions: { type: 'integer' } },
+        },
+        ProjectSummary: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id', 'name', 'template', 'aspect', 'status', 'budgetLimit', 'role', 'createdAt', 'updatedAt'],
+          properties: {
+            id: { type: 'string' },
+            name: { type: 'string' },
+            template: { type: 'string', enum: ['comic_drama', 'live_drama', 'brand_film'] },
+            aspect: { type: 'string' },
+            status: { type: 'string', enum: ['active', 'archived'] },
+            budgetLimit: { type: 'integer' },
+            role: { $ref: '#/components/schemas/ProjectRole' },
+            createdAt: { type: 'string' },
+            updatedAt: { type: 'string' },
+          },
+        },
+        ProjectList: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['projects'],
+          properties: { projects: { type: 'array', items: { $ref: '#/components/schemas/ProjectSummary' } } },
+        },
+        CreateProjectRequest: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['name'],
+          properties: {
+            id: { type: 'string' },
+            name: { type: 'string' },
+            template: { type: 'string', enum: ['comic_drama', 'live_drama', 'brand_film'] },
+            aspect: { type: 'string' },
+            budgetLimit: { type: 'integer', minimum: 0 },
+          },
+        },
+        ProjectMember: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['projectId', 'userId', 'username', 'displayName', 'role', 'createdAt', 'updatedAt'],
+          properties: {
+            projectId: { type: 'string' },
+            userId: { type: 'string' },
+            username: { type: 'string' },
+            displayName: { type: 'string' },
+            role: { $ref: '#/components/schemas/ProjectRole' },
+            createdAt: { type: 'string' },
+            updatedAt: { type: 'string' },
+          },
+        },
+        ProjectMemberList: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['members'],
+          properties: { members: { type: 'array', items: { $ref: '#/components/schemas/ProjectMember' } } },
+        },
+        PutProjectMemberRequest: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['role'],
+          properties: { role: { $ref: '#/components/schemas/ProjectRole' } },
+        },
+        PutProjectMemberResult: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['member', 'created'],
+          properties: { member: { $ref: '#/components/schemas/ProjectMember' }, created: { type: 'boolean' } },
+        },
+        ProjectEvent: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id', 'projectId', 'type', 'actorUserId', 'payload', 'createdAt'],
+          properties: {
+            id: { type: 'string' },
+            projectId: { type: 'string' },
+            type: { type: 'string' },
+            actorUserId: { type: ['string', 'null'] },
+            payload: { type: 'object' },
+            createdAt: { type: 'string' },
+          },
+        },
+        ProjectEventList: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['events', 'nextCursor'],
+          properties: {
+            events: { type: 'array', items: { $ref: '#/components/schemas/ProjectEvent' } },
+            nextCursor: { type: ['string', 'null'] },
+          },
+        },
+        ProjectFile: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id', 'projectId', 'name', 'mediaKind', 'contentType', 'byteSize', 'checksum', 'createdBy', 'createdAt'],
+          properties: {
+            id: { type: 'string' },
+            projectId: { type: 'string' },
+            name: { type: 'string' },
+            mediaKind: { type: 'string', enum: ['original', 'proxy'] },
+            contentType: { type: 'string' },
+            byteSize: { type: 'integer' },
+            checksum: { type: 'string' },
+            createdBy: { type: ['string', 'null'] },
+            createdAt: { type: 'string' },
+          },
+        },
+        ProjectFileList: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['files'],
+          properties: { files: { type: 'array', items: { $ref: '#/components/schemas/ProjectFile' } } },
+        },
+        CreateProjectFileRequest: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['name', 'contentType', 'contentBase64'],
+          properties: {
+            name: { type: 'string', maxLength: 200 },
+            mediaKind: { type: 'string', enum: ['original', 'proxy'] },
+            contentType: { type: 'string' },
+            contentBase64: { type: 'string' },
+          },
         },
         ErrorEnvelope: {
           type: 'object',

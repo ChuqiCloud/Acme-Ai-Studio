@@ -21,11 +21,11 @@ test('sqlite: migrations apply once, are idempotent, and create skeleton tables'
     const db = createSqliteDatabase(join(dir, 'local.sqlite'));
     try {
       const first = await db.migrate();
-      assert.deepEqual(first.applied, ['0001_init', '0002_p1_domain', '0003_p1_jobs']);
+      assert.deepEqual(first.applied, ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity']);
       assert.deepEqual(first.skipped, []);
       const second = await db.migrate();
       assert.deepEqual(second.applied, []);
-      assert.deepEqual(second.skipped, ['0001_init', '0002_p1_domain', '0003_p1_jobs']);
+      assert.deepEqual(second.skipped, ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity']);
 
       const tables = await db.query("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name");
       const names = tables.rows.map((row) => row.name);
@@ -33,8 +33,13 @@ test('sqlite: migrations apply once, are idempotent, and create skeleton tables'
       assert.ok(names.includes('outbox'));
       assert.ok(names.includes('job'));
       assert.ok(names.includes('job_attempt'));
+      assert.ok(names.includes('app_user'));
+      assert.ok(names.includes('auth_session'));
+      assert.ok(names.includes('project_member'));
+      assert.ok(names.includes('project_event'));
+      assert.ok(names.includes('project_file'));
       const versions = await db.query('SELECT version FROM schema_migrations ORDER BY version');
-      assert.deepEqual(versions.rows.map((row) => row.version), ['0001_init', '0002_p1_domain', '0003_p1_jobs']);
+      assert.deepEqual(versions.rows.map((row) => row.version), ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity']);
     } finally {
       await db.close();
     }
@@ -92,7 +97,7 @@ test('sqlite: the database file is created on disk and survives reopen', async (
     try {
       assert.equal(await reopened.ping(), 'ok');
       const row = await reopened.query('SELECT COUNT(*) AS n FROM schema_migrations');
-      assert.equal(Number(row.rows[0].n), 3);
+      assert.equal(Number(row.rows[0].n), 4);
     } finally {
       await reopened.close();
     }

@@ -69,6 +69,18 @@ Routes (shared error envelope):
 - `POST /v1/projects/{projectId}/jobs/{jobId}/reconcile` — resolves `acceptance_unknown` (see above).
 - `POST /v1/admin/jobs/recover` — sweeps expired leases; `POST /v1/admin/jobs/cleanup` — retention cleanup; `GET /v1/admin/outbox` and `GET /v1/admin/outbox/{id}` — outbox delivery state.
 
+## Identity, project roles and session revocation (P1-02)
+
+`0004_p1_identity` adds `app_user`, `auth_session`, `project_member`, `project_event` and `project_file` on both drivers. Passwords are stored as scrypt hashes; session tokens are 256-bit random values stored only as their sha256 digest. Every `/v1` route requires an active session except `POST /v1/auth/bootstrap` and `POST /v1/auth/login` (plus the health and OpenAPI probes). The token is accepted as `Authorization: Bearer <token>` or as the HttpOnly `acme_session` cookie; cookie-authenticated writes additionally require the session's `x-csrf-token`.
+
+- Instance roles: `admin` (users, sessions, job recovery/cleanup, outbox) and `member`. An administrator gets **no implicit project access**; only explicit membership grants it. The one exception is member management, which an administrator may also perform.
+- Project roles: `owner` (everything, including members, budget settlement/releases/manual ledger entries, job reconcile), `editor` (content writes, quote creation/confirmation, job enqueue/cancel, file upload and download) and `reviewer` (read project metadata/events and download `proxy` files only — never originals, budgets or ledger).
+- The first administrator is created once with `POST /v1/auth/bootstrap`; once any user exists it returns `409`. The last active administrator cannot be demoted or disabled (`409`), and a project always keeps at least one `owner` (`409`).
+- Disabling a user revokes all of their sessions in the same transaction; revoking a session takes effect on the very next request because the session and user rows are reloaded from the database every time.
+- Project isolation: project lists only include projects the caller belongs to; cross-project quote/job lookups return `403` for non-members; events are cursor-paginated per project; a file id from another project returns `404`; non-members get `403` on every project-scoped read, write, event and file route.
+
+Routes: `POST /v1/auth/bootstrap`, `POST /v1/auth/login`, `POST /v1/auth/logout`, `GET /v1/auth/me`; `GET/POST /v1/admin/users`, `GET/PATCH /v1/admin/users/{userId}`, `GET /v1/admin/users/{userId}/sessions`, `POST /v1/admin/users/{userId}/revoke-sessions`, `POST /v1/admin/sessions/{sessionId}/revoke`; `GET/POST /v1/projects`, `GET/PUT/DELETE /v1/projects/{projectId}/members(/{userId})`, `GET /v1/projects/{projectId}/events?after=&limit=`, `GET/POST /v1/projects/{projectId}/files`, `GET /v1/projects/{projectId}/files/{fileId}/content`.
+
 ## Endpoints
 
 `GET /health/live`, `GET /health/ready` (`checks.database`: `ok` | `unavailable`; 503 when unavailable), `GET /openapi.json`.
@@ -82,4 +94,4 @@ discrepancy. Control endpoints: `POST /v1/admin/behavior`, `POST /v1/admin/jobs`
 `GET /v1/admin/usage/:id`, `POST /v1/admin/callbacks`, `POST /v1/admin/reset`. Run standalone with
 `npm run mock-vendor` (default `http://127.0.0.1:8799`).
 
-The mock vendor is a simulator only (no real provider calls). Authentication and authorization (P1-02) are not implemented yet; budget and ledger persistence (P1-07) and durable jobs/worker recovery/outbox (P1-08) are implemented on both drivers.
+The mock vendor is a simulator only (no real provider calls). Identity, project roles, permission checks and session revocation (P1-02), budget and ledger persistence (P1-07) and durable jobs/worker recovery/outbox (P1-08) are implemented on both drivers.

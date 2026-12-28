@@ -27,11 +27,11 @@ async function withSchema(fn) {
 test('migrations apply once, are idempotent, and create the skeleton tables', { skip: !url }, async () => {
   await withSchema(async (pool) => {
     const first = await runMigrations(pool);
-    assert.deepEqual(first.applied, ['0001_init', '0002_p1_domain', '0003_p1_jobs']);
+    assert.deepEqual(first.applied, ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity']);
     assert.deepEqual(first.skipped, []);
     const second = await runMigrations(pool);
     assert.deepEqual(second.applied, []);
-    assert.deepEqual(second.skipped, ['0001_init', '0002_p1_domain', '0003_p1_jobs']);
+    assert.deepEqual(second.skipped, ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity']);
 
     const tables = await pool.query(
       "SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() ORDER BY table_name",
@@ -41,9 +41,14 @@ test('migrations apply once, are idempotent, and create the skeleton tables', { 
     assert.ok(names.includes('outbox'));
     assert.ok(names.includes('job'));
     assert.ok(names.includes('job_attempt'));
+    assert.ok(names.includes('app_user'));
+    assert.ok(names.includes('auth_session'));
+    assert.ok(names.includes('project_member'));
+    assert.ok(names.includes('project_event'));
+    assert.ok(names.includes('project_file'));
 
     const applied = await pool.query('SELECT version FROM schema_migrations ORDER BY version');
-    assert.deepEqual(applied.rows.map((row) => row.version), ['0001_init', '0002_p1_domain', '0003_p1_jobs']);
+    assert.deepEqual(applied.rows.map((row) => row.version), ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity']);
   });
 });
 

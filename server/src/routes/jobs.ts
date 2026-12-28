@@ -1,6 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import type { Database } from '../db/database.js';
+import { requireActor } from '../auth.js';
 import { DomainError } from '../domain/errors.js';
+import { requireProjectPermission } from '../domain/projects.js';
+import { requireInstanceAdmin } from '../domain/identity.js';
 import {
   cancelJob,
   cleanupJobs,
@@ -30,7 +33,9 @@ function nonEmptyString(value: unknown, field: string): string {
 /** P1-08 durable job and outbox routes. */
 export function registerJobRoutes(app: FastifyInstance, database: Database): void {
   app.post('/v1/projects/:projectId/jobs', async (request, reply) => {
+    const actor = requireActor(request);
     const { projectId } = request.params as { projectId: string };
+    await requireProjectPermission(database, actor, projectId, 'content_write');
     const body = bodyObject(request.body);
     const idempotencyKey = nonEmptyString(body.idempotencyKey, 'idempotencyKey');
     let payload: Record<string, unknown> = {};
@@ -53,12 +58,17 @@ export function registerJobRoutes(app: FastifyInstance, database: Database): voi
   });
 
   app.get('/v1/jobs/:jobId', async (request) => {
+    const actor = requireActor(request);
     const { jobId } = request.params as { jobId: string };
-    return getJobRecord(database, jobId);
+    const job = await getJobRecord(database, jobId);
+    await requireProjectPermission(database, actor, job.projectId, 'read');
+    return job;
   });
 
   app.get('/v1/projects/:projectId/jobs', async (request) => {
+    const actor = requireActor(request);
     const { projectId } = request.params as { projectId: string };
+    await requireProjectPermission(database, actor, projectId, 'read');
     const query = request.query as Record<string, unknown>;
     const limit = query.limit === undefined ? 50 : Number.parseInt(String(query.limit), 10);
     if (!Number.isFinite(limit)) throw new DomainError('VALIDATION_FAILED', 'limit must be an integer');
@@ -73,7 +83,9 @@ export function registerJobRoutes(app: FastifyInstance, database: Database): voi
   });
 
   app.post('/v1/projects/:projectId/jobs/:jobId/cancel', async (request) => {
+    const actor = requireActor(request);
     const { projectId, jobId } = request.params as { projectId: string; jobId: string };
+    await requireProjectPermission(database, actor, projectId, 'content_write');
     const raw = request.body;
     const reason = typeof raw === 'object' && raw !== null && typeof (raw as { reason?: unknown }).reason === 'string'
       ? (raw as { reason: string }).reason
@@ -82,7 +94,9 @@ export function registerJobRoutes(app: FastifyInstance, database: Database): voi
   });
 
   app.post('/v1/projects/:projectId/jobs/:jobId/reconcile', async (request) => {
+    const actor = requireActor(request);
     const { projectId, jobId } = request.params as { projectId: string; jobId: string };
+    await requireProjectPermission(database, actor, projectId, 'job_reconcile');
     const body = bodyObject(request.body);
     const resolution = nonEmptyString(body.resolution, 'resolution') as ReconcileResolution;
     return resolveUnknownJob(database, {
@@ -95,6 +109,7 @@ export function registerJobRoutes(app: FastifyInstance, database: Database): voi
   });
 
   app.post('/v1/admin/jobs/recover', async (request) => {
+    requireInstanceAdmin(requireActor(request));
     const body = request.body === undefined ? {} : bodyObject(request.body);
     const recovered = await recoverExpiredLeases(database, {
       ...(body.now === undefined ? {} : { now: new Date(String(body.now)) }),
@@ -104,6 +119,7 @@ export function registerJobRoutes(app: FastifyInstance, database: Database): voi
   });
 
   app.post('/v1/admin/jobs/cleanup', async (request) => {
+    requireInstanceAdmin(requireActor(request));
     const body = request.body === undefined ? {} : bodyObject(request.body);
     return cleanupJobs(database, {
       ...(body.now === undefined ? {} : { now: new Date(String(body.now)) }),
@@ -114,6 +130,7 @@ export function registerJobRoutes(app: FastifyInstance, database: Database): voi
   });
 
   app.get('/v1/admin/outbox', async (request) => {
+    requireInstanceAdmin(requireActor(request));
     const query = request.query as Record<string, unknown>;
     const limit = query.limit === undefined ? 50 : Number.parseInt(String(query.limit), 10);
     if (!Number.isFinite(limit)) throw new DomainError('VALIDATION_FAILED', 'limit must be an integer');
@@ -122,6 +139,7 @@ export function registerJobRoutes(app: FastifyInstance, database: Database): voi
   });
 
   app.get('/v1/admin/outbox/:id', async (request) => {
+    requireInstanceAdmin(requireActor(request));
     const { id } = request.params as { id: string };
     return getOutboxMessage(database, id);
   });

@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import type { Database } from '../db/database.js';
+import { requireActor } from '../auth.js';
 import { DomainError } from '../domain/errors.js';
 import {
   confirmQuote,
@@ -11,6 +12,7 @@ import {
   releaseReservation,
   settleReservation,
 } from '../domain/budget.js';
+import { requireProjectPermission } from '../domain/projects.js';
 
 function bodyObject(value: unknown): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -28,10 +30,12 @@ function idempotencyKeyFrom(headers: Record<string, unknown>, body: Record<strin
   return key.trim();
 }
 
-/** P1-07 budget, reservations and append-only ledger routes. */
+/** P1-07 budget, reservations and append-only ledger routes, guarded by P1-02 project roles. */
 export function registerBudgetRoutes(app: FastifyInstance, database: Database): void {
   app.post('/v1/projects/:projectId/quotes', async (request, reply) => {
+    const actor = requireActor(request);
     const { projectId } = request.params as { projectId: string };
+    await requireProjectPermission(database, actor, projectId, 'content_write');
     const body = bodyObject(request.body);
     const quote = await createQuote(database, {
       projectId,
@@ -46,12 +50,17 @@ export function registerBudgetRoutes(app: FastifyInstance, database: Database): 
   });
 
   app.get('/v1/quotes/:quoteId', async (request) => {
+    const actor = requireActor(request);
     const { quoteId } = request.params as { quoteId: string };
-    return getQuoteRecord(database, quoteId);
+    const quote = await getQuoteRecord(database, quoteId);
+    await requireProjectPermission(database, actor, quote.projectId, 'budget_view');
+    return quote;
   });
 
   app.post('/v1/projects/:projectId/budget/confirm', async (request, reply) => {
+    const actor = requireActor(request);
     const { projectId } = request.params as { projectId: string };
+    await requireProjectPermission(database, actor, projectId, 'budget_confirm');
     const body = bodyObject(request.body);
     if (typeof body.quoteId !== 'string') throw new DomainError('VALIDATION_FAILED', 'quoteId is required');
     const idempotencyKey = idempotencyKeyFrom(request.headers as Record<string, unknown>, body);
@@ -61,7 +70,9 @@ export function registerBudgetRoutes(app: FastifyInstance, database: Database): 
   });
 
   app.post('/v1/projects/:projectId/reservations/:reservationId/settle', async (request) => {
+    const actor = requireActor(request);
     const { projectId, reservationId } = request.params as { projectId: string; reservationId: string };
+    await requireProjectPermission(database, actor, projectId, 'budget_manage');
     const body = bodyObject(request.body);
     return settleReservation(database, {
       projectId,
@@ -72,19 +83,25 @@ export function registerBudgetRoutes(app: FastifyInstance, database: Database): 
   });
 
   app.post('/v1/projects/:projectId/reservations/:reservationId/release', async (request) => {
+    const actor = requireActor(request);
     const { projectId, reservationId } = request.params as { projectId: string; reservationId: string };
+    await requireProjectPermission(database, actor, projectId, 'budget_manage');
     const raw = request.body;
     const note = typeof raw === 'object' && raw !== null && typeof (raw as { note?: unknown }).note === 'string' ? (raw as { note: string }).note : undefined;
     return releaseReservation(database, { projectId, reservationId, ...(note === undefined ? {} : { note }) });
   });
 
   app.get('/v1/projects/:projectId/budget', async (request) => {
+    const actor = requireActor(request);
     const { projectId } = request.params as { projectId: string };
+    await requireProjectPermission(database, actor, projectId, 'budget_view');
     return getBudgetSummary(database, projectId);
   });
 
   app.get('/v1/projects/:projectId/ledger', async (request) => {
+    const actor = requireActor(request);
     const { projectId } = request.params as { projectId: string };
+    await requireProjectPermission(database, actor, projectId, 'budget_view');
     const query = request.query as Record<string, unknown>;
     const limitRaw = query.limit;
     const limit = limitRaw === undefined ? 50 : Number.parseInt(String(limitRaw), 10);
@@ -94,7 +111,9 @@ export function registerBudgetRoutes(app: FastifyInstance, database: Database): 
   });
 
   app.post('/v1/projects/:projectId/ledger', async (request, reply) => {
+    const actor = requireActor(request);
     const { projectId } = request.params as { projectId: string };
+    await requireProjectPermission(database, actor, projectId, 'budget_manage');
     const body = bodyObject(request.body);
     const entry = await postLedgerEntry(database, {
       projectId,

@@ -5,7 +5,8 @@ import { ApiError, errorBody, statusFor } from './errors.js';
 import { DomainError } from './domain/errors.js';
 import { REDACT_PATHS, scrub, scrubText } from './logging.js';
 import { buildOpenApi } from './openapi.js';
-import { registerBudgetRoutes, registerJobRoutes } from './routes/index.js';
+import { registerBudgetRoutes, registerIdentityRoutes, registerJobRoutes, registerProjectRoutes } from './routes/index.js';
+import { registerAuthHook } from './auth.js';
 
 export type DatabaseCheck = () => Promise<'ok' | 'unavailable'>;
 
@@ -113,6 +114,10 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   app.get('/openapi.json', async () => buildOpenApi(version));
 
   if (options.database) {
+    // P1-02: every /v1 route below requires an active session unless explicitly public.
+    registerAuthHook(app, options.database);
+    registerIdentityRoutes(app, options.database);
+    registerProjectRoutes(app, options.database);
     registerBudgetRoutes(app, options.database);
     registerJobRoutes(app, options.database);
   }
