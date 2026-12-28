@@ -84,9 +84,17 @@ test('openapi document is 3.1 and lists probes plus the error schema', async () 
     assert.ok(doc.paths['/v1/projects/{projectId}/budget/confirm']);
     assert.ok(doc.paths['/v1/projects/{projectId}/reservations/{reservationId}/settle']);
     assert.ok(doc.paths['/v1/projects/{projectId}/ledger']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/jobs']);
+    assert.ok(doc.paths['/v1/jobs/{jobId}']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/jobs/{jobId}/cancel']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/jobs/{jobId}/reconcile']);
+    assert.ok(doc.paths['/v1/admin/outbox']);
     assert.ok(doc.components.schemas.ErrorEnvelope);
     assert.ok(doc.components.schemas.Quote);
     assert.ok(doc.components.schemas.BudgetSummary);
+    assert.ok(doc.components.schemas.Job);
+    assert.ok(doc.components.schemas.JobWithAttempts);
+    assert.ok(doc.components.schemas.OutboxMessage);
   } finally {
     await app.close();
   }

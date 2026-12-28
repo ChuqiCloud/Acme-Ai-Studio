@@ -1,0 +1,311 @@
+import type { Database } from '../db/database.js';
+import { DomainError } from './errors.js';
+import {
+  claimNextJob,
+  enqueueJob,
+  finishJob,
+  markJobAccepted,
+  markJobAcceptanceUnknown,
+  markJobCollecting,
+  markJobFailed,
+  markJobRejected,
+  markJobRetryable,
+  recoverExpiredLeases,
+  scheduleJobCollectRetry,
+  scheduleJobPoll,
+} from './jobs.js';
+import { drainOutbox, type OutboxMessage } from './outbox.js';
+
+/**
+ * P1-08 worker: durable claim -> vendor submit -> accepted/unknown/rejected -> poll -> collect.
+ *
+ * Vendor adapters implement VendorAdapter. The adapter contract deliberately returns a tagged
+ * union instead of throwing for expected outcomes, so "unknown acceptance" can never be confused
+ * with "safely rejected".
+ */
+export type SubmitOutcome =
+  | { kind: 'accepted'; remoteId: string }
+  | { kind: 'rejected'; code: string; message: string }
+  | { kind: 'retryable'; code: string; message: string; retryAfterMs?: number }
+  | { kind: 'unknown'; code: string; message: string };
+
+export type PollOutcome =
+  | { kind: 'running' }
+  | { kind: 'done'; downloadUrl: string }
+  | { kind: 'failed'; code: string; message: string }
+  | { kind: 'cancelled' }
+  | { kind: 'expired' };
+
+export interface CollectedArtifact {
+  /** Opaque private-storage reference (never a signed URL). */
+  ref: string;
+  /** Lower-case hex sha256 of the stored bytes. */
+  checksum: string;
+}
+
+export type CollectOutcome =
+  | { kind: 'collected'; artifact: CollectedArtifact }
+  | { kind: 'retryable'; code: string; message: string; retryAfterMs?: number }
+  | { kind: 'expired' };
+
+export interface VendorAdapter {
+  /** Submits the job payload. Retryable / unknown results never throw. */
+  submit(job: { id: string; kind: string; payload: Record<string, unknown>; attemptNo: number }): Promise<SubmitOutcome>;
+  poll(remoteId: string): Promise<PollOutcome>;
+  /** Downloads and stores the artifact privately (re-fetching the result URL itself), verifying checksum. */
+  collect(input: { jobId: string; remoteId: string }): Promise<CollectOutcome>;
+}
+
+export interface WorkerOptions {
+  database: Database;
+  workerId: string;
+  adapter: VendorAdapter;
+  leaseMs?: number;
+  /** Used to schedule the first poll after acceptance. */
+  pollDelayMs?: number;
+  /** Base backoff for retryable submit failures (doubles per attempt). */
+  retryBaseMs?: number;
+  /** Base backoff for "still running" polls (capped). */
+  pollBackoffMs?: number;
+  maxPollBackoffMs?: number;
+  /** Base backoff for collection retries. */
+  collectRetryBaseMs?: number;
+  maxAttempts?: number;
+  now?: () => Date;
+  onError?: (context: string, error: unknown) => void;
+}
+
+export interface TickResult {
+  processed: number;
+  outcomes: string[];
+}
+
+/**
+ * P1-08 worker. One tick:
+ *   1. drain pending outbox wakeups (at-least-once; only a nudge, the job table is truth)
+ *   2. claim one due job under a lease (also recovers expired leases first)
+ *   3. drive it one step according to its state
+ * Every state transition is fenced by the lease token, so a worker whose lease was stolen after
+ * a pause fails its CAS and cannot corrupt the newer state.
+ */
+export class JobWorker {
+  private readonly db: Database;
+  readonly workerId: string;
+  private readonly adapter: VendorAdapter;
+  private readonly leaseMs: number;
+  private readonly pollDelayMs: number;
+  private readonly retryBaseMs: number;
+  private readonly pollBackoffMs: number;
+  private readonly maxPollBackoffMs: number;
+  private readonly collectRetryBaseMs: number;
+  private readonly maxAttempts: number;
+  private readonly now: () => Date;
+  private readonly onError: (context: string, error: unknown) => void;
+
+  constructor(options: WorkerOptions) {
+    if (!options.workerId || options.workerId.trim().length === 0) throw new DomainError('VALIDATION_FAILED', 'workerId is required');
+    this.db = options.database;
+    this.workerId = options.workerId;
+    this.adapter = options.adapter;
+    this.leaseMs = options.leaseMs ?? 30_000;
+    this.pollDelayMs = options.pollDelayMs ?? 0;
+    this.retryBaseMs = options.retryBaseMs ?? 1000;
+    this.pollBackoffMs = options.pollBackoffMs ?? 1000;
+    this.maxPollBackoffMs = options.maxPollBackoffMs ?? 60_000;
+    this.collectRetryBaseMs = options.collectRetryBaseMs ?? 1000;
+    this.maxAttempts = options.maxAttempts ?? 5;
+    this.now = options.now ?? (() => new Date());
+    this.onError = options.onError ?? (() => undefined);
+  }
+
+  /** Enqueues a job (idempotent per project + key + digest). */
+  async enqueue(input: Parameters<typeof enqueueJob>[1]) {
+    return enqueueJob(this.db, input);
+  }
+
+  /** Drains pending outbox wakeups. Messages are only nudges, so the handler records nothing. */
+  async drainOutbox(limit = 20): Promise<{ delivered: number; failed: number }> {
+    return drainOutbox(this.db, {
+      workerId: this.workerId,
+      limit,
+      leaseMs: this.leaseMs,
+      maxAttempts: this.maxAttempts,
+      now: this.now(),
+      handler: (_message: OutboxMessage) => undefined,
+    });
+  }
+
+  async recover(): Promise<{ recovered: number; unknownAcceptances: number }> {
+    const result = await recoverExpiredLeases(this.db, { now: this.now() });
+    return { recovered: result.recovered.length, unknownAcceptances: result.unknownAcceptances };
+  }
+
+  async tick(): Promise<TickResult> {
+    const outcomes: string[] = [];
+    let processed = 0;
+    const drained = await this.drainOutbox().catch((error: unknown) => {
+      this.onError('drainOutbox', error);
+      return { delivered: 0, failed: 0 };
+    });
+    if (drained.delivered > 0) outcomes.push('outbox:' + String(drained.delivered));
+    const claimed = await claimNextJob(this.db, {
+      workerId: this.workerId,
+      leaseMs: this.leaseMs,
+      now: this.now(),
+    });
+    if (!claimed) return { processed, outcomes };
+    processed += 1;
+    try {
+      outcomes.push(await this.drive(claimed));
+    } catch (error) {
+      this.onError('drive:' + claimed.job.id, error);
+      outcomes.push('error');
+    }
+    return { processed, outcomes };
+  }
+
+  /** Runs up to maxTicks sequential ticks; stops early when a tick processes nothing. */
+  async runUntilIdle(maxTicks = 50): Promise<{ ticks: number; processed: number; outcomes: string[] }> {
+    let ticks = 0;
+    let processed = 0;
+    const outcomes: string[] = [];
+    while (ticks < maxTicks) {
+      ticks += 1;
+      const result = await this.tick();
+      processed += result.processed;
+      outcomes.push(...result.outcomes);
+      if (result.processed === 0) break;
+    }
+    return { ticks, processed, outcomes };
+  }
+
+  private async drive(claimed: { job: import('./jobs.js').JobRecord; leaseToken: string }): Promise<string> {
+    const { job, leaseToken } = claimed;
+    const now = this.now();
+    if (job.state === 'submitting') {
+      let outcome: SubmitOutcome;
+      try {
+        outcome = await this.adapter.submit({
+          id: job.id,
+          kind: job.kind,
+          payload: job.payload,
+          attemptNo: job.attemptNo,
+        });
+      } catch (error) {
+        // A thrown adapter call is ambiguous: the vendor may have received the request.
+        const message = error instanceof Error ? error.message : String(error);
+        await markJobAcceptanceUnknown(this.db, { jobId: job.id, leaseToken, code: 'SUBMIT_THREW', message, now: this.now() });
+        return 'acceptance_unknown';
+      }
+      if (outcome.kind === 'accepted') {
+        await markJobAccepted(this.db, { jobId: job.id, leaseToken, remoteId: outcome.remoteId, pollDelayMs: this.pollDelayMs, now: this.now() });
+        return 'accepted';
+      }
+      if (outcome.kind === 'rejected') {
+        await markJobRejected(this.db, { jobId: job.id, leaseToken, code: outcome.code, message: outcome.message, now: this.now() });
+        return 'rejected';
+      }
+      if (outcome.kind === 'retryable') {
+        if (job.attemptNo >= this.maxAttempts) {
+          // A definitive retryable answer (e.g. 429) proves the vendor did not accept; retries
+          // exhausted means terminal failed, not an unknown acceptance.
+          await markJobFailed(this.db, {
+            jobId: job.id,
+            leaseToken,
+            code: 'RETRY_EXHAUSTED',
+            message: outcome.message,
+            now: this.now(),
+          });
+          return 'failed_retry_exhausted';
+        }
+        const delay = outcome.retryAfterMs ?? this.retryBaseMs * 2 ** (job.attemptNo - 1);
+        await markJobRetryable(this.db, { jobId: job.id, leaseToken, code: outcome.code, message: outcome.message, delayMs: delay, now: this.now() });
+        return 'retry_scheduled';
+      }
+      await markJobAcceptanceUnknown(this.db, { jobId: job.id, leaseToken, code: outcome.code, message: outcome.message, now: this.now() });
+      return 'acceptance_unknown';
+    }
+    if (job.state === 'accepted') {
+      if (!job.remoteId) throw new DomainError('INTERNAL_ERROR', 'accepted job lacks a remote handle');
+      let polled: PollOutcome;
+      try {
+        polled = await this.adapter.poll(job.remoteId);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        const backoff = Math.min(this.pollBackoffMs * 2 ** Math.min(job.attemptNo, 6), this.maxPollBackoffMs);
+        await scheduleJobPoll(this.db, { jobId: job.id, leaseToken, delayMs: backoff, now: this.now() });
+        return 'poll_error_scheduled:' + message.slice(0, 60);
+      }
+      const nowPoll = this.now();
+      if (polled.kind === 'running') {
+        const backoff = Math.min(this.pollBackoffMs * 2 ** Math.min(job.attemptNo, 6), this.maxPollBackoffMs);
+        await scheduleJobPoll(this.db, { jobId: job.id, leaseToken, delayMs: backoff, now: nowPoll });
+        return 'poll_running';
+      }
+      if (polled.kind === 'done') {
+        await markJobCollecting(this.db, { jobId: job.id, leaseToken, now: nowPoll });
+        return 'collecting';
+      }
+      if (polled.kind === 'failed') {
+        await finishJob(this.db, { jobId: job.id, leaseToken, terminalState: 'failed', errorCode: polled.code, errorMessage: polled.message, now: nowPoll });
+        return 'failed';
+      }
+      if (polled.kind === 'cancelled') {
+        await finishJob(this.db, { jobId: job.id, leaseToken, terminalState: 'cancelled', errorCode: 'VENDOR_CANCELLED', errorMessage: 'cancelled upstream', now: nowPoll });
+        return 'cancelled';
+      }
+      await finishJob(this.db, { jobId: job.id, leaseToken, terminalState: 'expired', errorCode: 'RESULT_EXPIRED', errorMessage: 'result expired upstream', now: nowPoll });
+      return 'expired';
+    }
+    if (job.state === 'collecting') {
+      if (!job.remoteId) throw new DomainError('INTERNAL_ERROR', 'collecting job lacks a remote handle');
+      let collected: CollectOutcome;
+      try {
+        collected = await this.adapter.collect({ jobId: job.id, remoteId: job.remoteId });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        await scheduleJobCollectRetry(this.db, {
+          jobId: job.id,
+          leaseToken,
+          code: 'COLLECT_THREW',
+          message,
+          delayMs: this.collectRetryBaseMs,
+          now: this.now(),
+        });
+        return 'collect_error_scheduled';
+      }
+      const nowCollect = this.now();
+      if (collected.kind === 'collected') {
+        await finishJob(this.db, {
+          jobId: job.id,
+          leaseToken,
+          terminalState: 'succeeded',
+          resultRef: collected.artifact.ref,
+          resultChecksum: collected.artifact.checksum,
+          now: nowCollect,
+        });
+        return 'succeeded';
+      }
+      if (collected.kind === 'retryable') {
+        const delay = collected.retryAfterMs ?? this.collectRetryBaseMs;
+        await scheduleJobCollectRetry(this.db, {
+          jobId: job.id,
+          leaseToken,
+          code: collected.code,
+          message: collected.message,
+          delayMs: delay,
+          now: nowCollect,
+        });
+        return 'collect_retry';
+      }
+      await finishJob(this.db, { jobId: job.id, leaseToken, terminalState: 'expired', errorCode: 'RESULT_EXPIRED', errorMessage: 'result no longer retrievable', now: nowCollect });
+      return 'expired';
+    }
+    // claimNextJob only claims queued/accepted/collecting, so no other state should reach here.
+    return 'unexpected_state:' + job.state;
+  }
+}
+
+export function createJobWorker(options: WorkerOptions): JobWorker {
+  return new JobWorker(options);
+}

@@ -44,6 +44,31 @@ Routes (all return the shared error envelope `{ error: { code, message, requestI
 
 Concurrent confirmations never overdraw: PostgreSQL locks the project row with `SELECT ... FOR UPDATE`, SQLite serializes transactions on its single connection. `test/budget-ledger.test.mjs` runs the same contract on SQLite locally and PostgreSQL in CI; `test/budget-api.test.mjs` covers the HTTP routes.
 
+## Durable jobs, leases and outbox (P1-08)
+
+`0003_p1_jobs` adds `job` and `job_attempt` on both drivers and extends the P1-01 `outbox` table with delivery state (`attempts`, `available_at`, `claimed_by`, `claimed_until`, `last_error`, unique `dedupe_key`).
+
+- `job` — one row per unit of external work: `kind`, per-project idempotent `idempotency_key`, canonical-JSON `input_digest`, `payload`, state, `attempt_no`, `remote_id`, `result_ref` / `result_checksum` (private storage reference, never a signed URL), lease columns (`lease_owner`, `lease_token`, `lease_expires_at`), `next_run_at`, terminal `completed_at`, error fields. `(kind, remote_id)` is unique so one vendor handle can never be attached to two jobs; CHECK constraints enforce the remote-required states and the terminal/leased shapes.
+- `job_attempt` — one row per submission attempt: frozen `input_digest`, state (`started`, `accepted`, `rejected`, `failed`, `unknown`), remote id and error. Polling and collection never create attempts.
+- `outbox` — the transactional outbox written in the same transaction as the job row; delivery is at-least-once and only a wakeup (the job table is the source of truth). Claimed rows get a lease and are retried with backoff until `maxAttempts`, after which they stay pending and visible with `last_error`.
+
+State machine and recovery:
+
+- `queued → submitting → accepted → collecting → succeeded`, with `failed`, `rejected`, `cancelled`, `expired` as terminal states. Every worker transition is fenced: `UPDATE ... WHERE id = ? AND lease_token = ? AND lease_expires_at > ? AND state IN (...)`, so a stalled worker or a late duplicate delivery cannot overwrite newer state.
+- A vendor rejection is terminal (`rejected`); a known pre-acceptance failure (`429`, 5xx other than gateway timeout) returns to `queued` with backoff for a new attempt.
+- A timeout, connection failure, or worker death while `submitting` cannot prove the vendor did not accept. The job parks in `acceptance_unknown` and is **never resubmitted automatically**; `POST /v1/projects/{projectId}/jobs/{jobId}/reconcile` resolves it with `adopted` (attach the remote handle and continue polling), `not_accepted` (requeue an explicit new attempt), or `failed` (close it).
+- A worker killed while `accepted` or `collecting` is safe: the remote handle is already persisted, the lease simply expires and another worker resumes polling/collection without a new attempt and without re-billing.
+- `JobWorker` (`src/domain/worker.ts`) drives the adapter contract (`submit`, `poll`, `collect`) and drains outbox wakeups. `src/mock-vendor/adapter.ts` implements that contract over the mock vendor HTTP protocol.
+- Cleanup: `cleanupJobs` prunes terminal jobs past the retention window with their attempts and dispatched outbox rows; active jobs and undispatched outbox rows are never removed.
+
+Routes (shared error envelope):
+
+- `POST /v1/projects/{projectId}/jobs` — `{ idempotencyKey, kind, payload?, inputDigest?, reservationId? }`; returns `201` or `200` on replay with `{ job, replayed, outboxId }`; reused key with different input is `409`; unknown project/reservation is `404`.
+- `GET /v1/jobs/{jobId}` — job with its `attempts`; `GET /v1/projects/{projectId}/jobs?state=&limit=&after=` — newest-first pages.
+- `POST /v1/projects/{projectId}/jobs/{jobId}/cancel` — only `queued` jobs; idempotent on already cancelled; dispatched, terminal or `acceptance_unknown` jobs are `409`.
+- `POST /v1/projects/{projectId}/jobs/{jobId}/reconcile` — resolves `acceptance_unknown` (see above).
+- `POST /v1/admin/jobs/recover` — sweeps expired leases; `POST /v1/admin/jobs/cleanup` — retention cleanup; `GET /v1/admin/outbox` and `GET /v1/admin/outbox/{id}` — outbox delivery state.
+
 ## Endpoints
 
 `GET /health/live`, `GET /health/ready` (`checks.database`: `ok` | `unavailable`; 503 when unavailable), `GET /openapi.json`.
@@ -57,4 +82,4 @@ discrepancy. Control endpoints: `POST /v1/admin/behavior`, `POST /v1/admin/jobs`
 `GET /v1/admin/usage/:id`, `POST /v1/admin/callbacks`, `POST /v1/admin/reset`. Run standalone with
 `npm run mock-vendor` (default `http://127.0.0.1:8799`).
 
-The mock vendor is a simulator only (no real provider calls). Durable job queue/worker recovery (P1-08), authentication and authorization (P1-02) are not implemented yet; budget and ledger persistence (P1-07) is implemented on both drivers.
+The mock vendor is a simulator only (no real provider calls). Authentication and authorization (P1-02) are not implemented yet; budget and ledger persistence (P1-07) and durable jobs/worker recovery/outbox (P1-08) are implemented on both drivers.

@@ -1,0 +1,128 @@
+import type { FastifyInstance } from 'fastify';
+import type { Database } from '../db/database.js';
+import { DomainError } from '../domain/errors.js';
+import {
+  cancelJob,
+  cleanupJobs,
+  enqueueJob,
+  getJobRecord,
+  listJobs,
+  recoverExpiredLeases,
+  resolveUnknownJob,
+  type ReconcileResolution,
+} from '../domain/jobs.js';
+import { getOutboxMessage, listOutbox } from '../domain/outbox.js';
+
+function bodyObject(value: unknown): Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new DomainError('VALIDATION_FAILED', 'request body must be a JSON object');
+  }
+  return value as Record<string, unknown>;
+}
+
+function nonEmptyString(value: unknown, field: string): string {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw new DomainError('VALIDATION_FAILED', field + ' is required');
+  }
+  return value;
+}
+
+/** P1-08 durable job and outbox routes. */
+export function registerJobRoutes(app: FastifyInstance, database: Database): void {
+  app.post('/v1/projects/:projectId/jobs', async (request, reply) => {
+    const { projectId } = request.params as { projectId: string };
+    const body = bodyObject(request.body);
+    const idempotencyKey = nonEmptyString(body.idempotencyKey, 'idempotencyKey');
+    let payload: Record<string, unknown> = {};
+    if (body.payload !== undefined) {
+      if (typeof body.payload !== 'object' || body.payload === null || Array.isArray(body.payload)) {
+        throw new DomainError('VALIDATION_FAILED', 'payload must be a JSON object');
+      }
+      payload = body.payload as Record<string, unknown>;
+    }
+    const result = await enqueueJob(database, {
+      projectId,
+      kind: nonEmptyString(body.kind, 'kind'),
+      idempotencyKey,
+      payload,
+      ...(body.inputDigest === undefined ? {} : { inputDigest: body.inputDigest as string }),
+      ...(body.reservationId === undefined ? {} : { reservationId: body.reservationId as string | null }),
+    });
+    reply.code(result.replayed ? 200 : 201);
+    return result;
+  });
+
+  app.get('/v1/jobs/:jobId', async (request) => {
+    const { jobId } = request.params as { jobId: string };
+    return getJobRecord(database, jobId);
+  });
+
+  app.get('/v1/projects/:projectId/jobs', async (request) => {
+    const { projectId } = request.params as { projectId: string };
+    const query = request.query as Record<string, unknown>;
+    const limit = query.limit === undefined ? 50 : Number.parseInt(String(query.limit), 10);
+    if (!Number.isFinite(limit)) throw new DomainError('VALIDATION_FAILED', 'limit must be an integer');
+    const after = typeof query.after === 'string' && query.after.length > 0 ? query.after : undefined;
+    const state = typeof query.state === 'string' && query.state.length > 0 ? (query.state as never) : undefined;
+    return listJobs(database, {
+      projectId,
+      limit,
+      ...(after === undefined ? {} : { after }),
+      ...(state === undefined ? {} : { state }),
+    });
+  });
+
+  app.post('/v1/projects/:projectId/jobs/:jobId/cancel', async (request) => {
+    const { projectId, jobId } = request.params as { projectId: string; jobId: string };
+    const raw = request.body;
+    const reason = typeof raw === 'object' && raw !== null && typeof (raw as { reason?: unknown }).reason === 'string'
+      ? (raw as { reason: string }).reason
+      : undefined;
+    return cancelJob(database, { projectId, jobId, ...(reason === undefined ? {} : { reason }) });
+  });
+
+  app.post('/v1/projects/:projectId/jobs/:jobId/reconcile', async (request) => {
+    const { projectId, jobId } = request.params as { projectId: string; jobId: string };
+    const body = bodyObject(request.body);
+    const resolution = nonEmptyString(body.resolution, 'resolution') as ReconcileResolution;
+    return resolveUnknownJob(database, {
+      projectId,
+      jobId,
+      resolution,
+      ...(body.remoteId === undefined ? {} : { remoteId: body.remoteId as string }),
+      ...(body.note === undefined ? {} : { note: body.note as string }),
+    });
+  });
+
+  app.post('/v1/admin/jobs/recover', async (request) => {
+    const body = request.body === undefined ? {} : bodyObject(request.body);
+    const recovered = await recoverExpiredLeases(database, {
+      ...(body.now === undefined ? {} : { now: new Date(String(body.now)) }),
+      ...(body.limit === undefined ? {} : { limit: body.limit as number }),
+    });
+    return { recoveredCount: recovered.recovered.length, recovered: recovered.recovered, unknownAcceptances: recovered.unknownAcceptances };
+  });
+
+  app.post('/v1/admin/jobs/cleanup', async (request) => {
+    const body = request.body === undefined ? {} : bodyObject(request.body);
+    return cleanupJobs(database, {
+      ...(body.now === undefined ? {} : { now: new Date(String(body.now)) }),
+      ...(body.retentionMs === undefined ? {} : { retentionMs: body.retentionMs as number }),
+      ...(body.outboxRetentionMs === undefined ? {} : { outboxRetentionMs: body.outboxRetentionMs as number }),
+      ...(body.limit === undefined ? {} : { limit: body.limit as number }),
+    });
+  });
+
+  app.get('/v1/admin/outbox', async (request) => {
+    const query = request.query as Record<string, unknown>;
+    const limit = query.limit === undefined ? 50 : Number.parseInt(String(query.limit), 10);
+    if (!Number.isFinite(limit)) throw new DomainError('VALIDATION_FAILED', 'limit must be an integer');
+    const messages = await listOutbox(database, { limit, ...(query.pending === 'true' ? { pendingOnly: true } : {}) });
+    return { messages };
+  });
+
+  app.get('/v1/admin/outbox/:id', async (request) => {
+    const { id } = request.params as { id: string };
+    return getOutboxMessage(database, id);
+  });
+}

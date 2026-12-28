@@ -7,7 +7,7 @@ export function buildOpenApi(version: string) {
     info: {
       title: 'Acme AI Studio API',
       version,
-      description: 'Private instance API: health/readiness, shared error contract, and P1-07 budget, reservations and append-only ledger.',
+      description: 'Private instance API: health/readiness, shared error contract, P1-07 budget/ledger, and P1-08 durable jobs and outbox.',
     },
     servers: [{ url: '/' }],
     paths: {
@@ -139,6 +139,118 @@ export function buildOpenApi(version: string) {
             '201': { description: 'Entry appended', content: json('LedgerEntry') },
             '400': { description: 'Validation failed', content: json('ErrorEnvelope') },
             '404': { description: 'Project, reservation or quote not found', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/jobs': {
+        get: {
+          operationId: 'listJobs',
+          summary: 'List project jobs newest first; filter by state; use nextCursor as after for the next page.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'state', in: 'query', schema: { type: 'string' } },
+            { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 200, default: 50 } },
+            { name: 'after', in: 'query', schema: { type: 'string' } },
+          ],
+          responses: {
+            '200': { description: 'Job page', content: json('JobPage') },
+            '400': { description: 'Invalid filter or cursor', content: json('ErrorEnvelope') },
+            '404': { description: 'Project not found', content: json('ErrorEnvelope') },
+          },
+        },
+        post: {
+          operationId: 'enqueueJob',
+          summary: 'Create a queued job and its transactional outbox wakeup row in one transaction. Same project + idempotencyKey + input replays; different input conflicts.',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          requestBody: { required: true, content: json('EnqueueJobRequest') },
+          responses: {
+            '201': { description: 'Job queued', content: json('EnqueueJobResult') },
+            '200': { description: 'Same key and input replayed', content: json('EnqueueJobResult') },
+            '400': { description: 'Validation failed', content: json('ErrorEnvelope') },
+            '404': { description: 'Project or reservation not found', content: json('ErrorEnvelope') },
+            '409': { description: 'Idempotency key reused with another input', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/jobs/{jobId}': {
+        get: {
+          operationId: 'getJob',
+          summary: 'Read a job with its submission attempts.',
+          parameters: [{ name: 'jobId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'Job with attempts', content: json('JobWithAttempts') },
+            '404': { description: 'Job not found', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/jobs/{jobId}/cancel': {
+        post: {
+          operationId: 'cancelJob',
+          summary: 'Cancel a queued job that has not been dispatched. Dispatched or acceptance_unknown jobs are conflicts.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'jobId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          requestBody: { required: false, content: json('CancelJobRequest') },
+          responses: {
+            '200': { description: 'Job cancelled', content: json('Job') },
+            '404': { description: 'Job not found', content: json('ErrorEnvelope') },
+            '409': { description: 'Job already dispatched or acceptance is unknown', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/jobs/{jobId}/reconcile': {
+        post: {
+          operationId: 'reconcileJob',
+          summary: 'Resolve an acceptance_unknown job: adopt a remote id, mark not accepted (requeue), or close as failed.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'jobId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          requestBody: { required: true, content: json('ReconcileJobRequest') },
+          responses: {
+            '200': { description: 'Job resolved', content: json('Job') },
+            '400': { description: 'Validation failed', content: json('ErrorEnvelope') },
+            '404': { description: 'Job not found', content: json('ErrorEnvelope') },
+            '409': { description: 'Job is not acceptance_unknown or remote id is already attached elsewhere', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/admin/jobs/recover': {
+        post: {
+          operationId: 'recoverExpiredJobLeases',
+          summary: 'Sweep expired worker leases. Submitting jobs park as acceptance_unknown; accepted/collecting jobs become due again.',
+          requestBody: { required: false, content: json('RecoverRequest') },
+          responses: { '200': { description: 'Recovery summary', content: json('RecoverResult') } },
+        },
+      },
+      '/v1/admin/jobs/cleanup': {
+        post: {
+          operationId: 'cleanupJobs',
+          summary: 'Prune terminal jobs older than the retention window and dispatched outbox rows.',
+          requestBody: { required: false, content: json('CleanupRequest') },
+          responses: { '200': { description: 'Cleanup summary', content: json('CleanupResult') } },
+        },
+      },
+      '/v1/admin/outbox': {
+        get: {
+          operationId: 'listOutbox',
+          summary: 'List transactional outbox rows (oldest first); pending=true hides dispatched rows.',
+          parameters: [
+            { name: 'pending', in: 'query', schema: { type: 'boolean' } },
+            { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 200, default: 50 } },
+          ],
+          responses: { '200': { description: 'Outbox messages', content: json('OutboxList') } },
+        },
+      },
+      '/v1/admin/outbox/{id}': {
+        get: {
+          operationId: 'getOutboxMessage',
+          summary: 'Read one outbox message with delivery state.',
+          parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'Outbox message', content: json('OutboxMessage') },
+            '404': { description: 'Not found', content: json('ErrorEnvelope') },
           },
         },
       },
@@ -313,6 +425,170 @@ export function buildOpenApi(version: string) {
             disputed: { type: 'integer' },
             available: { type: 'integer' },
           },
+        },
+        JobState: {
+          enum: ['queued', 'submitting', 'accepted', 'acceptance_unknown', 'collecting', 'succeeded', 'failed', 'rejected', 'cancelled', 'expired'],
+        },
+        Job: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id', 'projectId', 'reservationId', 'kind', 'idempotencyKey', 'state', 'payload', 'inputDigest', 'attemptNo', 'remoteId', 'resultRef', 'resultChecksum', 'nextRunAt', 'leaseOwner', 'leaseExpiresAt', 'errorCode', 'errorMessage', 'createdAt', 'updatedAt', 'completedAt'],
+          properties: {
+            id: { type: 'string' },
+            projectId: { type: 'string' },
+            reservationId: { type: ['string', 'null'] },
+            kind: { type: 'string' },
+            idempotencyKey: { type: 'string' },
+            state: { $ref: '#/components/schemas/JobState' },
+            payload: { type: 'object' },
+            inputDigest: { type: 'string' },
+            attemptNo: { type: 'integer' },
+            remoteId: { type: ['string', 'null'] },
+            resultRef: { type: ['string', 'null'] },
+            resultChecksum: { type: ['string', 'null'] },
+            nextRunAt: { type: 'string' },
+            leaseOwner: { type: ['string', 'null'] },
+            leaseExpiresAt: { type: ['string', 'null'] },
+            errorCode: { type: ['string', 'null'] },
+            errorMessage: { type: ['string', 'null'] },
+            createdAt: { type: 'string' },
+            updatedAt: { type: 'string' },
+            completedAt: { type: ['string', 'null'] },
+          },
+        },
+        JobAttempt: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id', 'jobId', 'attemptNo', 'inputDigest', 'state', 'remoteId', 'errorCode', 'errorMessage', 'createdAt', 'updatedAt'],
+          properties: {
+            id: { type: 'string' },
+            jobId: { type: 'string' },
+            attemptNo: { type: 'integer' },
+            inputDigest: { type: 'string' },
+            state: { enum: ['started', 'submitted', 'accepted', 'rejected', 'failed', 'unknown'] },
+            remoteId: { type: ['string', 'null'] },
+            errorCode: { type: ['string', 'null'] },
+            errorMessage: { type: ['string', 'null'] },
+            createdAt: { type: 'string' },
+            updatedAt: { type: 'string' },
+          },
+        },
+        JobWithAttempts: {
+          allOf: [
+            { $ref: '#/components/schemas/Job' },
+            {
+              type: 'object',
+              additionalProperties: false,
+              required: ['attempts'],
+              properties: { attempts: { type: 'array', items: { $ref: '#/components/schemas/JobAttempt' } } },
+            },
+          ],
+        },
+        JobPage: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['jobs', 'nextCursor'],
+          properties: { jobs: { type: 'array', items: { $ref: '#/components/schemas/Job' } }, nextCursor: { type: ['string', 'null'] } },
+        },
+        EnqueueJobRequest: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['idempotencyKey', 'kind'],
+          properties: {
+            idempotencyKey: { type: 'string', maxLength: 200 },
+            kind: { type: 'string' },
+            payload: { type: 'object' },
+            inputDigest: { type: 'string' },
+            reservationId: { type: ['string', 'null'] },
+          },
+        },
+        EnqueueJobResult: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['job', 'replayed', 'outboxId'],
+          properties: {
+            job: { $ref: '#/components/schemas/Job' },
+            replayed: { type: 'boolean' },
+            outboxId: { type: ['string', 'null'] },
+          },
+        },
+        CancelJobRequest: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { reason: { type: 'string' } },
+        },
+        ReconcileJobRequest: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['resolution'],
+          properties: {
+            resolution: { enum: ['adopted', 'not_accepted', 'failed'] },
+            remoteId: { type: 'string' },
+            note: { type: 'string' },
+          },
+        },
+        RecoverRequest: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { now: { type: 'string', format: 'date-time' }, limit: { type: 'integer', minimum: 1, maximum: 1000 } },
+        },
+        RecoverResult: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['recoveredCount', 'recovered', 'unknownAcceptances'],
+          properties: {
+            recoveredCount: { type: 'integer' },
+            recovered: {
+              type: 'array',
+              items: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['jobId', 'fromState', 'toState'],
+                properties: { jobId: { type: 'string' }, fromState: { $ref: '#/components/schemas/JobState' }, toState: { $ref: '#/components/schemas/JobState' } },
+              },
+            },
+            unknownAcceptances: { type: 'integer' },
+          },
+        },
+        CleanupRequest: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            now: { type: 'string', format: 'date-time' },
+            retentionMs: { type: 'integer', minimum: 0 },
+            outboxRetentionMs: { type: 'integer', minimum: 0 },
+            limit: { type: 'integer', minimum: 1, maximum: 10000 },
+          },
+        },
+        CleanupResult: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['jobsDeleted', 'outboxDeleted'],
+          properties: { jobsDeleted: { type: 'integer' }, outboxDeleted: { type: 'integer' } },
+        },
+        OutboxMessage: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id', 'topic', 'payload', 'attempts', 'availableAt', 'claimedBy', 'claimedUntil', 'dispatchedAt', 'lastError', 'dedupeKey', 'createdAt'],
+          properties: {
+            id: { type: 'string' },
+            topic: { type: 'string' },
+            payload: {},
+            attempts: { type: 'integer' },
+            availableAt: { type: ['string', 'null'] },
+            claimedBy: { type: ['string', 'null'] },
+            claimedUntil: { type: ['string', 'null'] },
+            dispatchedAt: { type: ['string', 'null'] },
+            lastError: { type: ['string', 'null'] },
+            dedupeKey: { type: ['string', 'null'] },
+            createdAt: { type: 'string' },
+          },
+        },
+        OutboxList: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['messages'],
+          properties: { messages: { type: 'array', items: { $ref: '#/components/schemas/OutboxMessage' } } },
         },
         ErrorEnvelope: {
           type: 'object',
