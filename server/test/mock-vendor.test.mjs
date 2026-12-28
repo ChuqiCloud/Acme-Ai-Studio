@@ -244,3 +244,39 @@ test('callbacks are refused for non-loopback destinations and short secrets', as
     await app.close();
   }
 });
+
+test('callback delivery does not follow redirects to another destination', async () => {
+  const http = await import('node:http');
+  const escaped = [];
+  const target = http.createServer((req, res) => { escaped.push(req.url); res.end('escaped'); });
+  await new Promise((resolve) => target.listen(0, '127.0.0.1', resolve));
+  const targetPort = target.address().port;
+  const redirector = http.createServer((req, res) => {
+    res.writeHead(302, { location: 'http://127.0.0.1:' + targetPort + '/escaped' });
+    res.end();
+  });
+  await new Promise((resolve) => redirector.listen(0, '127.0.0.1', resolve));
+  const redirectPort = redirector.address().port;
+  const { app, url } = await start();
+  try {
+    const added = await fetch(url + '/v1/admin/callbacks', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ url: 'http://127.0.0.1:' + redirectPort + '/cb', secret: 'redirect-secret-1', duplicate: false }),
+    });
+    assert.equal(added.status, 200);
+    const created = await (await submit(url, { model: 'm', prompt: 'p' })).json();
+    for (let i = 0; i < 2; i += 1) await fetch(url + '/v1/videos/' + created.request_id);
+    const deadline = Date.now() + 3000;
+    while (Date.now() < deadline) {
+      const delivered = await (await fetch(url + '/v1/admin/callbacks-delivered')).json();
+      if (delivered.some((item) => item.requestId === created.request_id && item.status === 'done')) break;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(escaped.length, 0, 'redirect target must never be contacted');
+  } finally {
+    await app.close();
+    await new Promise((resolve) => redirector.close(resolve));
+    await new Promise((resolve) => target.close(resolve));
+  }
+});
