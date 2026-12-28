@@ -27,11 +27,11 @@ async function withSchema(fn) {
 test('migrations apply once, are idempotent, and create the skeleton tables', { skip: !url }, async () => {
   await withSchema(async (pool) => {
     const first = await runMigrations(pool);
-    assert.deepEqual(first.applied, ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity', '0005_p1_content', '0006_p1_media']);
+    assert.deepEqual(first.applied, ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity', '0005_p1_content', '0006_p1_media', '0007_p1_channels']);
     assert.deepEqual(first.skipped, []);
     const second = await runMigrations(pool);
     assert.deepEqual(second.applied, []);
-    assert.deepEqual(second.skipped, ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity', '0005_p1_content', '0006_p1_media']);
+    assert.deepEqual(second.skipped, ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity', '0005_p1_content', '0006_p1_media', '0007_p1_channels']);
 
     const tables = await pool.query(
       "SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() ORDER BY table_name",
@@ -46,12 +46,12 @@ test('migrations apply once, are idempotent, and create the skeleton tables', { 
     assert.ok(names.includes('project_member'));
     assert.ok(names.includes('project_event'));
     assert.ok(names.includes('project_file'));
-    for (const table of ['episode', 'scene', 'script_revision', 'script_paragraph', 'shot_revision', 'shot_source_span', 'shot_binding', 'asset', 'asset_revision', 'asset_revision_media', 'media_object', 'upload_session', 'upload_part', 'media_derivative']) {
+    for (const table of ['episode', 'scene', 'script_revision', 'script_paragraph', 'shot_revision', 'shot_source_span', 'shot_binding', 'asset', 'asset_revision', 'asset_revision_media', 'media_object', 'upload_session', 'upload_part', 'media_derivative', 'provider_channel', 'channel_key', 'channel_key_audit', 'rate_version', 'rate_version_item', 'route_capability', 'route_capability_trial_project']) {
       assert.ok(names.includes(table), 'missing P1-03 table ' + table);
     }
 
     const applied = await pool.query('SELECT version FROM schema_migrations ORDER BY version');
-    assert.deepEqual(applied.rows.map((row) => row.version), ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity', '0005_p1_content', '0006_p1_media']);
+    assert.deepEqual(applied.rows.map((row) => row.version), ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity', '0005_p1_content', '0006_p1_media', '0007_p1_channels']);
   });
 });
 

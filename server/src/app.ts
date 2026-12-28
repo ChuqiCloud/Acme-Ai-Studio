@@ -1,12 +1,14 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
 import type { Database } from './db/database.js';
 import type { MediaStore } from './media/store.js';
+import type { SecretBox } from './secrets.js';
+import { createSecretBoxFromEnv } from './secrets.js';
 import { ApiError, errorBody, statusFor } from './errors.js';
 import { DomainError } from './domain/errors.js';
 import { REDACT_PATHS, scrub, scrubText } from './logging.js';
 import { buildOpenApi } from './openapi.js';
-import { registerBudgetRoutes, registerContentRoutes, registerIdentityRoutes, registerJobRoutes, registerMediaRoutes, registerProjectRoutes } from './routes/index.js';
+import { registerBudgetRoutes, registerChannelRoutes, registerContentRoutes, registerIdentityRoutes, registerJobRoutes, registerMediaRoutes, registerProjectRoutes } from './routes/index.js';
 import { registerAuthHook } from './auth.js';
 
 export type DatabaseCheck = () => Promise<'ok' | 'unavailable'>;
@@ -20,6 +22,8 @@ export interface AppOptions {
   database?: Database;
   /** Media object store used by the P1-04 upload and derivative routes; required with database. */
   mediaStore?: MediaStore;
+  /** P1-05 credential cipher; defaults to ACME_SECRET_KEY or .studio/master.key when omitted. */
+  secretBox?: SecretBox;
   logger?: boolean;
   /** Test hook: receives every already-scrubbed log line written by the logger. */
   logSink?: { write(line: string): void };
@@ -129,6 +133,8 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     if (options.mediaStore) registerMediaRoutes(app, options.database, options.mediaStore);
     registerBudgetRoutes(app, options.database);
     registerJobRoutes(app, options.database);
+    const secretBox = options.secretBox ?? (process.env.ACME_SECRET_KEY ? createSecretBoxFromEnv() : createSecretBoxFromEnv({ key: randomBytes(32) }));
+    registerChannelRoutes(app, options.database, secretBox);
   }
 
   return app;

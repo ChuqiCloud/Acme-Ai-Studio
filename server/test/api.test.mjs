@@ -124,6 +124,17 @@ test('openapi document is 3.1 and lists probes plus the error schema', async () 
     assert.ok(doc.paths['/v1/projects/{projectId}/uploads/{uploadId}/abort']);
     assert.ok(doc.paths['/v1/projects/{projectId}/media-objects/{mediaObjectId}/derivatives']);
     assert.ok(doc.paths['/v1/projects/{projectId}/media-objects/{mediaObjectId}/derivatives/{derivativeId}/content']);
+    assert.ok(doc.paths['/v1/admin/channels']);
+    assert.ok(doc.paths['/v1/admin/channels/{channelId}/keys']);
+    assert.ok(doc.paths['/v1/admin/channels/{channelId}/keys/rotate']);
+    assert.ok(doc.paths['/v1/admin/channels/{channelId}/keys/disable']);
+    assert.ok(doc.paths['/v1/admin/channels/{channelId}/key-audit']);
+    assert.ok(doc.paths['/v1/admin/channels/{channelId}/rates']);
+    assert.ok(doc.paths['/v1/admin/channels/{channelId}/rates/{version}']);
+    assert.ok(doc.paths['/v1/admin/capabilities']);
+    assert.ok(doc.paths['/v1/admin/channels/{channelId}/capabilities']);
+    assert.ok(doc.paths['/v1/admin/capabilities/{capabilityId}']);
+    assert.ok(doc.paths['/v1/admin/capabilities/{capabilityId}/status']);
     assert.ok(doc.components.schemas.ErrorEnvelope);
     assert.ok(doc.components.schemas.User);
     assert.ok(doc.components.schemas.AuthResult);
@@ -158,6 +169,9 @@ test('openapi document is 3.1 and lists probes plus the error schema', async () 
     assert.ok(doc.components.schemas.CreateUploadRequest);
     assert.ok(doc.components.schemas.PutUploadPartRequest);
     assert.ok(doc.components.schemas.CreateMediaDerivativeRequest);
+    for (const name of ['Channel', 'ChannelList', 'CreateChannelRequest', 'UpdateChannelRequest', 'ChannelKey', 'ChannelKeyResult', 'ChannelKeyList', 'SetChannelKeyRequest', 'RotateChannelKeyRequest', 'DisableChannelKeyRequest', 'KeyAuditEvent', 'KeyAuditList', 'RateItem', 'RateVersion', 'RateVersionList', 'PublishRateRequest', 'PublishRateResult', 'Capability', 'CapabilityList', 'CreateCapabilityRequest', 'UpdateCapabilityRequest', 'CapabilityStatusRequest']) {
+      assert.ok(doc.components.schemas[name], 'missing schema ' + name);
+    }
     assert.ok(doc.components.schemas.ErrorEnvelope.properties.error.properties.code.enum.includes('PAYLOAD_TOO_LARGE'));
     assert.ok(doc.components.schemas.ErrorEnvelope.properties.error.properties.code.enum.includes('CHECKSUM_MISMATCH'));
   } finally {

@@ -4,3 +4,4 @@ export { registerIdentityRoutes } from './identity.js';
 export { registerProjectRoutes } from './projects.js';
 export { registerContentRoutes } from './content.js';
 export { registerMediaRoutes } from './media.js';
+export { registerChannelRoutes } from './admin.js';

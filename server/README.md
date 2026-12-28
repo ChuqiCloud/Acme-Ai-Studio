@@ -16,7 +16,7 @@ npm run migrate      # apply pending migrations for whichever database is config
 npm test             # node:sqlite tests always run; PostgreSQL tests run when DATABASE_URL is set
 ```
 
-Environment: `HOST`, `PORT` (8787), `LOG_LEVEL`, `SQLITE_PATH`, `DATABASE_URL`, `MEDIA_STORAGE_DIR` (default `.studio/media`).
+Environment: `HOST`, `PORT` (8787), `LOG_LEVEL`, `SQLITE_PATH`, `DATABASE_URL`, `MEDIA_STORAGE_DIR` (default `.studio/media`), `ACME_SECRET_KEY` (32-byte master key as 64 hex chars or base64; when unset the server generates and reuses `SECRET_KEY_FILE`, default `.studio/master.key`, ignored by git under `.studio/`).
 
 ## P1 business tables
 
@@ -113,6 +113,20 @@ Routes: `GET/POST /v1/projects/{projectId}/uploads`, `GET /v1/projects/{projectI
 
 `test/media-domain.test.mjs` runs the same P1-04 contract on SQLite locally and PostgreSQL in CI; `test/media-api.test.mjs` covers the HTTP flow, permissions, 400/403/404/409/413/422 responses, replay and downloads.
 
+## Channels, credentials, capabilities and rate cards (P1-05)
+
+`0007_p1_channels` adds channel administration on both drivers: `provider_channel`, `channel_key`, `channel_key_audit`, `rate_version`, `rate_version_item`, `route_capability` and `route_capability_trial_project`. All routes live under `/v1/admin/...` and require the instance `admin` role (`403 FORBIDDEN` for members, `401` anonymous).
+
+- **Channels.** A channel stores `protocol` (one of `openai_compatible`, `anthropic_compatible`, `xai_video`, `runway`, `luma`, `gemini`, `deepseek`, `internal_http`, `mock_vendor`), a fixed `baseUrl` (`https://`/`http://` for public endpoints; private or local addresses must use `internal://`), `region`, `zone` (`internal`/`external`), `concurrencyLimit`, `rateLimitPerMinute`, `availableAccounts`, optional `dataPolicy` object, the active `keyRef`, the adopted `rateTableVersion` and `status` (`active`/`disabled`). Names are unique.
+- **Credentials.** `POST /v1/admin/channels` (optional `apiKey`) or `POST .../keys` stores the secret encrypted with AES-256-GCM (`src/secrets.ts`, random 96-bit IV, AAD bound to channel id + key id). The database row holds only `ciphertext` and `masked_hint` (first 3 + `...` + last 4). Every API response exposes only status, `maskedHint` and the reference id; plaintext is never returned and never logged. `src/domain/channels.ts` exposes `readActiveChannelCredential` for server-side execution paths only, and rejects rotated/disabled keys or mismatched references. A partial unique index allows at most one `active` key per channel.
+- **Key lifecycle and audit.** `POST .../keys/rotate` retires the old key (`rotated`) and activates a new one; `POST .../keys/disable` disables the active key and clears the channel reference. Every create/rotate/disable appends a row to append-only `channel_key_audit` (actor, previous key id, note, timestamp), readable at `GET .../key-audit`. Key material columns are immutable by trigger.
+- **Capabilities.** Keys are `(channel, modelId, modelVersion, operation, region)`. Each row stores `status` (`pending_verification`, `trial`, `enabled`, `paused`, `retired`), `documentationUrl`, `lastVerifiedAt`, `passedTests`, `limits` and `trialProjectIds`. `trial` and `enabled` require `lastVerifiedAt`; unknown trial projects are rejected. `resolveRouteCapability` lets `enabled` routes serve any project, `trial` routes only their listed projects, and denies pending/paused/retired routes or disabled channels. Key fields are immutable by trigger.
+- **Versioned rate cards.** `POST .../rates` publishes an immutable rate version (`currency`, `note`, items with `operation`, `unit` in `token | image | second | request | minute`, optional `variant`, integer minor-unit `unitAmount`, optional `minimumCharge`, optional `spec`) and adopts it on the channel via `rate_table_version`. The new version records `supersedesId`; all earlier versions remain readable at `GET .../rates` and `GET .../rates/{version}`. Duplicate versions are `409`; rate rows reject UPDATE/DELETE by triggers.
+
+Routes: `GET/POST /v1/admin/channels`, `GET/PATCH /v1/admin/channels/{channelId}`, `GET/POST /v1/admin/channels/{channelId}/keys`, `POST /v1/admin/channels/{channelId}/keys/rotate`, `POST /v1/admin/channels/{channelId}/keys/disable`, `GET /v1/admin/channels/{channelId}/key-audit`, `GET/POST /v1/admin/channels/{channelId}/rates`, `GET /v1/admin/channels/{channelId}/rates/{version}`, `GET /v1/admin/capabilities`, `POST /v1/admin/channels/{channelId}/capabilities`, `GET/PATCH /v1/admin/capabilities/{capabilityId}`, `POST /v1/admin/capabilities/{capabilityId}/status`.
+
+`test/channels-domain.test.mjs` runs the same P1-05 contract on SQLite locally and PostgreSQL in CI (encryption round-trip, masking, rotation/disable audit, immutable rate history, capability states and trial gating); `test/channels-api.test.mjs` covers the HTTP routes, admin-only access, masked responses, log scrubbing and the secret box.
+
 ## Endpoints
 
 `GET /health/live`, `GET /health/ready` (`checks.database`: `ok` | `unavailable`; 503 when unavailable), `GET /openapi.json`.
@@ -126,4 +140,4 @@ discrepancy. Control endpoints: `POST /v1/admin/behavior`, `POST /v1/admin/jobs`
 `GET /v1/admin/usage/:id`, `POST /v1/admin/callbacks`, `POST /v1/admin/reset`. Run standalone with
 `npm run mock-vendor` (default `http://127.0.0.1:8799`).
 
-The mock vendor is a simulator only (no real provider calls). Identity, project roles, permission checks and session revocation (P1-02), project content model with script revisions, stable shots, assets and immutable media (P1-03), the private media library with chunked uploads, resume, integrity checks and derivatives (P1-04), budget and ledger persistence (P1-07) and durable jobs/worker recovery/outbox (P1-08) are implemented on both drivers.
+The mock vendor is a simulator only (no real provider calls). Identity, project roles, permission checks and session revocation (P1-02), project content model with script revisions, stable shots, assets and immutable media (P1-03), the private media library with chunked uploads, resume, integrity checks and derivatives (P1-04), channels with encrypted credentials, route capabilities and versioned rate cards (P1-05), budget and ledger persistence (P1-07) and durable jobs/worker recovery/outbox (P1-08) are implemented on both drivers.

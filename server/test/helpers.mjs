@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { buildApp } from '../dist/app.js';
 import { createSqliteDatabase } from '../dist/db/sqlite.js';
 import { createLocalMediaStore } from '../dist/media/store.js';
+import { createSecretBox } from '../dist/secrets.js';
 
 /** Bootstraps the first administrator through the public API and returns the session. */
 export async function bootstrap(app, overrides = {}) {
@@ -27,7 +28,8 @@ export async function setupAuthedApp() {
   await db.migrate();
   const mediaDir = await mkdtemp(join(tmpdir(), 'acme-media-api-'));
   const mediaStore = createLocalMediaStore(mediaDir);
-  const app = buildApp({ logger: false, database: db, mediaStore });
+  const secretBox = createSecretBox(Buffer.alloc(32, 7));
+  const app = buildApp({ logger: false, database: db, mediaStore, secretBox });
   const admin = await bootstrap(app);
   const headers = bearer(admin.token);
   const inject = (opts) => app.inject({ ...opts, headers: { ...headers, ...(opts.headers ?? {}) } });
@@ -36,7 +38,7 @@ export async function setupAuthedApp() {
     await db.close().catch(() => undefined);
     await rm(mediaDir, { recursive: true, force: true }).catch(() => undefined);
   };
-  return { db, app, admin, token: admin.token, headers, inject, mediaStore, mediaDir, cleanup };
+  return { db, app, admin, token: admin.token, headers, inject, mediaStore, mediaDir, secretBox, cleanup };
 }
 
 /** Creates a second user via the admin API and returns the created user record. */
