@@ -1,0 +1,215 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import pg from 'pg';
+import { createSqliteDatabase } from '../dist/db/sqlite.js';
+import { runMigrations } from '../dist/db/migrate.js';
+
+/**
+ * Shared contract for the P1 business tables. The same assertions run against SQLite (local)
+ * and PostgreSQL (CI), proving both dialects enforce the same domain rules.
+ *
+ * Ledger sign convention: amount is the signed change to committed budget (held + spent).
+ * reserve +R, release -X, settle +S (the hold is retired by a paired release -R), refund -X,
+ * dispute +X, adjust +/-X.
+ */
+async function runContract(label, ctx) {
+  const dialect = ctx.dialect;
+  const ph = (n) => (dialect === 'sqlite' ? '?' : '$' + n);
+  const exec = (sql, params = []) => ctx.query(sql, params);
+  const expectReject = async (sql, params, pattern) => {
+    await assert.rejects(() => exec(sql, params), pattern, label + ': expected rejection for ' + sql.slice(0, 100));
+  };
+
+  const first = await ctx.migrate();
+  assert.deepEqual(first, ['0001_init', '0002_p1_domain'], label + ': first migration run');
+  const second = await ctx.migrate();
+  assert.deepEqual(second, [], label + ': migrations are idempotent');
+
+  const names = await ctx.tables();
+  for (const table of ['project', 'shot', 'quote', 'quote_item', 'budget_reservation', 'ledger_entry', 'schema_migrations']) {
+    assert.ok(names.includes(table), label + ': missing table ' + table + ' in ' + names.join(','));
+  }
+
+  // Seed two projects; shot_no is unique per project, not globally. Quote totals match their items.
+  await exec("INSERT INTO project (id, name, template, aspect, budget_limit) VALUES ('p1', '暮色信号', 'live_drama', '16:9', 100)");
+  await exec("INSERT INTO project (id, name) VALUES ('p2', '第二个项目')");
+  await exec("INSERT INTO shot (id, project_id, shot_no, title, shot_size, camera_move, duration_frames) VALUES ('s1', 'p1', 1, '雾中海岬', '远景', '缓慢横移', 125)");
+  await exec("INSERT INTO shot (id, project_id, shot_no, title) VALUES ('s2', 'p1', 2, '穿过松林')");
+  await exec("INSERT INTO shot (id, project_id, shot_no, title) VALUES ('s3', 'p2', 1, '别的项目第一镜')");
+  await exec("INSERT INTO quote (id, project_id, status, total_amount, reserve_ceiling, digest, rate_version, expires_at) VALUES ('q1', 'p1', 'open', 46, 50, 'digest-q1', 'rates-v1', '2099-01-01T00:00:00.000Z')");
+  await exec("INSERT INTO quote (id, project_id, total_amount, reserve_ceiling, digest, rate_version, expires_at) VALUES ('q2', 'p2', 20, 20, 'digest-q2', 'rates-v1', '2099-01-01T00:00:00.000Z')");
+  await exec("INSERT INTO quote_item (id, quote_id, shot_id, skill_id, operation, route, zone, quantity, unit_amount, amount) VALUES ('qi1', 'q1', 's1', 'character', 'image.reference', 'img-route', 'internal', 8, 2, 16)");
+  await exec("INSERT INTO quote_item (id, quote_id, shot_id, skill_id, operation, route, zone, quantity, unit_amount, amount) VALUES ('qi2', 'q1', 's2', 'motion', 'video.firstFrame', 'vid-route', 'external', 10, 3, 30)");
+
+  // Defaults apply; values round-trip.
+  const project = await exec("SELECT name, template, aspect, status, budget_limit FROM project WHERE id = 'p1'");
+  assert.equal(project.rows.length, 1);
+  assert.equal(project.rows[0].name, '暮色信号');
+  assert.equal(project.rows[0].status, 'active');
+  const defaults = await exec("SELECT template, aspect, status, budget_limit FROM project WHERE id = 'p2'");
+  assert.deepEqual({ ...defaults.rows[0] }, { template: 'brand_film', aspect: '16:9', status: 'active', budget_limit: 0 });
+  const quoteDefaults = await exec("SELECT status, currency, reserved_amount FROM quote WHERE id = 'q2'");
+  assert.deepEqual({ ...quoteDefaults.rows[0] }, { status: 'open', currency: 'CNY', reserved_amount: 0 });
+  const shot = await exec("SELECT duration_frames, status FROM shot WHERE id = 's2'");
+  assert.equal(Number(shot.rows[0].duration_frames), 125);
+  assert.equal(shot.rows[0].status, 'planned');
+  const perProject = await exec('SELECT COUNT(*) AS n FROM shot WHERE shot_no = 1');
+  assert.equal(Number(perProject.rows[0].n), 2, label + ': shot_no 1 exists per project');
+
+  // CHECK constraints.
+  await expectReject("INSERT INTO project (id, name) VALUES ('bad1', '   ')", [], /check/i);
+  await expectReject("INSERT INTO project (id, name, budget_limit) VALUES ('bad2', 'x', -1)", [], /check/i);
+  await expectReject("INSERT INTO project (id, name, template) VALUES ('bad3', 'x', 'nope')", [], /check/i);
+  await expectReject("INSERT INTO project (id, name, status) VALUES ('bad3b', 'x', 'paused')", [], /check/i);
+  await expectReject("INSERT INTO shot (id, project_id, shot_no, title) VALUES ('bad4', 'p1', 0, '零镜')", [], /check/i);
+  await expectReject("INSERT INTO shot (id, project_id, shot_no, title) VALUES ('bad4b', 'p1', 9, '   ')", [], /check/i);
+  await expectReject("INSERT INTO shot (id, project_id, shot_no, title, duration_frames) VALUES ('bad4c', 'p1', 9, 'x', 0)", [], /check/i);
+  await expectReject("INSERT INTO shot (id, project_id, shot_no, title, status) VALUES ('bad5', 'p1', 9, 'x', 'done')", [], /check/i);
+  await expectReject("INSERT INTO quote (id, project_id, total_amount, reserve_ceiling, digest, rate_version, expires_at) VALUES ('bad6a', 'p1', 10, 9, 'd', 'r', '2099-01-01T00:00:00.000Z')", [], /check/i);
+  await expectReject("INSERT INTO quote (id, project_id, total_amount, reserve_ceiling, reserved_amount, digest, rate_version, expires_at) VALUES ('bad6b', 'p1', 10, 10, 11, 'd', 'r', '2099-01-01T00:00:00.000Z')", [], /check/i);
+  await expectReject("INSERT INTO quote (id, project_id, currency, total_amount, reserve_ceiling, digest, rate_version, expires_at) VALUES ('bad6c', 'p1', 'CN', 10, 10, 'd', 'r', '2099-01-01T00:00:00.000Z')", [], /check/i);
+  await expectReject("INSERT INTO quote (id, project_id, status, total_amount, reserve_ceiling, digest, rate_version, expires_at) VALUES ('bad6d', 'p1', 'void', 10, 10, 'd', 'r', '2099-01-01T00:00:00.000Z')", [], /check/i);
+  await expectReject("INSERT INTO quote_item (id, quote_id, skill_id, operation, route, zone, quantity, unit_amount, amount) VALUES ('bad7', 'q1', 'x', 'op', 'r', 'external', 2, 3, 5)", [], /check/i);
+  await expectReject("INSERT INTO quote_item (id, quote_id, skill_id, operation, route, zone, quantity, unit_amount, amount) VALUES ('bad8', 'q1', 'x', 'op', 'r', 'moon', 1, 1, 1)", [], /check/i);
+  await expectReject("INSERT INTO quote_item (id, quote_id, skill_id, operation, route, zone, quantity, unit_amount, amount) VALUES ('bad8b', 'q1', 'x', 'op', 'r', 'internal', 0, 1, 0)", [], /check/i);
+  await expectReject("INSERT INTO budget_reservation (id, project_id, quote_id, idempotency_key, amount) VALUES ('bad9', 'p1', 'q1', 'k-bad', 0)", [], /check/i);
+  await expectReject("INSERT INTO budget_reservation (id, project_id, quote_id, idempotency_key, amount, status, settled_amount) VALUES ('bad10', 'p1', 'q1', 'k-bad2', 5, 'held', 3)", [], /check/i);
+  await expectReject("INSERT INTO budget_reservation (id, project_id, quote_id, idempotency_key, amount, status) VALUES ('bad10b', 'p1', 'q1', 'k-bad3', 5, 'settled')", [], /check/i);
+  await expectReject("INSERT INTO budget_reservation (id, project_id, quote_id, idempotency_key, amount, status, settled_amount) VALUES ('bad10c', 'p1', 'q1', 'k-bad4', 5, 'settled', -1)", [], /check/i);
+  await expectReject("INSERT INTO budget_reservation (id, project_id, quote_id, idempotency_key, amount, status) VALUES ('bad10d', 'p1', 'q1', 'k-bad5', 5, 'frozen')", [], /check/i);
+  await expectReject("INSERT INTO ledger_entry (id, project_id, entry_type, amount) VALUES ('bad11', 'p1', 'reserve', 0)", [], /check/i);
+  await expectReject("INSERT INTO ledger_entry (id, project_id, entry_type, amount) VALUES ('bad12', 'p1', 'magic', 1)", [], /check/i);
+  await expectReject("INSERT INTO ledger_entry (id, project_id, entry_type, amount, currency) VALUES ('bad12b', 'p1', 'reserve', 1, 'RMBX')", [], /check/i);
+
+  // Money stays integral on both dialects: SQLite uses STRICT tables, PostgreSQL integer columns.
+  await expectReject(`INSERT INTO project (id, name, budget_limit) VALUES (${ph(1)}, ${ph(2)}, ${ph(3)})`, ['frac', 'x', 1.5], /integer/i);
+  await expectReject(`INSERT INTO ledger_entry (id, project_id, entry_type, amount) VALUES (${ph(1)}, ${ph(2)}, ${ph(3)}, ${ph(4)})`, ['frac-ledger', 'p1', 'reserve', 1.5], /integer/i);
+  await expectReject("INSERT INTO project (id, name) VALUES (NULL, '无主项目')", [], /not null|constraint/i);
+
+  // FOREIGN KEY constraints, including cross-project consistency.
+  await expectReject("INSERT INTO shot (id, project_id, shot_no, title) VALUES ('s-bad', 'missing-project', 1, '孤立镜头')", [], /foreign key/i);
+  await expectReject("INSERT INTO quote_item (id, quote_id, skill_id, operation, route, zone, quantity, unit_amount, amount) VALUES ('qi-bad', 'missing-quote', 'x', 'op', 'r', 'internal', 1, 1, 1)", [], /foreign key/i);
+  await expectReject("INSERT INTO quote_item (id, quote_id, shot_id, skill_id, operation, route, zone, quantity, unit_amount, amount) VALUES ('qi-bad2', 'q1', 'missing-shot', 'x', 'op', 'r', 'internal', 1, 1, 1)", [], /foreign key/i);
+  await expectReject("INSERT INTO budget_reservation (id, project_id, quote_id, idempotency_key, amount) VALUES ('r-cross', 'p1', 'q2', 'cross-project', 5)", [], /foreign key/i);
+  await expectReject("INSERT INTO ledger_entry (id, project_id, quote_id, entry_type, amount) VALUES ('l-cross-q', 'p1', 'q2', 'reserve', 5)", [], /foreign key/i);
+  await expectReject("INSERT INTO ledger_entry (id, project_id, reservation_id, entry_type, amount) VALUES ('l-missing-r', 'p1', 'missing-res', 'reserve', 5)", [], /foreign key/i);
+  await expectReject("INSERT INTO ledger_entry (id, project_id, entry_type, amount) VALUES ('l-missing-p', 'missing-project', 'reserve', 5)", [], /foreign key/i);
+
+  // UNIQUE constraints. Idempotency keys are scoped per project; a quote is consumed at most once.
+  await expectReject("INSERT INTO shot (id, project_id, shot_no, title) VALUES ('dup-shot', 'p1', 1, '重复镜号')", [], /unique|duplicate/i);
+  await expectReject("INSERT INTO project (id, name) VALUES ('p1', '重复项目')", [], /unique|duplicate/i);
+  await exec("INSERT INTO budget_reservation (id, project_id, quote_id, idempotency_key, amount) VALUES ('r1', 'p1', 'q1', 'confirm-q1', 50)");
+  await expectReject("INSERT INTO budget_reservation (id, project_id, quote_id, idempotency_key, amount) VALUES ('r3', 'p1', 'q1', 'confirm-q1', 10)", [], /unique|duplicate/i);
+  await expectReject("INSERT INTO budget_reservation (id, project_id, quote_id, idempotency_key, amount) VALUES ('r4', 'p1', 'q1', 'another-key', 10)", [], /unique|duplicate/i);
+  await exec("INSERT INTO budget_reservation (id, project_id, quote_id, idempotency_key, amount) VALUES ('r2', 'p2', 'q2', 'confirm-q1', 10)");
+  await expectReject("INSERT INTO ledger_entry (id, project_id, reservation_id, entry_type, amount) VALUES ('l-cross-r', 'p1', 'r2', 'reserve', 5)", [], /foreign key/i);
+
+  // Budget / ledger flow: quote confirmation reserves the ceiling; settlement retires the hold and books actuals.
+  await exec("UPDATE quote SET reserved_amount = 50, status = 'confirmed' WHERE id = 'q1'");
+  await expectReject("UPDATE quote SET reserved_amount = 51 WHERE id = 'q1'", [], /check/i);
+  await exec("INSERT INTO ledger_entry (id, project_id, reservation_id, quote_id, entry_type, amount, note) VALUES ('l1', 'p1', 'r1', 'q1', 'reserve', 50, '确认整批，按最高预留 50 占用')");
+  await exec("INSERT INTO ledger_entry (id, project_id, reservation_id, quote_id, entry_type, amount, note) VALUES ('l2', 'p1', 'r1', 'q1', 'release', -50, '结算时消除原预留')");
+  await exec("INSERT INTO ledger_entry (id, project_id, reservation_id, quote_id, entry_type, amount, note) VALUES ('l3', 'p1', 'r1', 'q1', 'settle', 39, '按实际账单结算')");
+  await exec("INSERT INTO ledger_entry (id, project_id, reservation_id, quote_id, entry_type, amount, note) VALUES ('l4', 'p1', 'r1', 'q1', 'refund', -4, '供应商退款')");
+  await exec("INSERT INTO ledger_entry (id, project_id, reservation_id, quote_id, entry_type, amount, note) VALUES ('l5', 'p1', 'r1', 'q1', 'dispute', 2, '待核风险金额')");
+  await exec("INSERT INTO ledger_entry (id, project_id, reservation_id, quote_id, entry_type, amount, note) VALUES ('l6', 'p1', 'r1', 'q1', 'adjust', 1, '对账差额调整')");
+  const total = await exec("SELECT COUNT(*) AS n, SUM(amount) AS total FROM ledger_entry WHERE project_id = 'p1'");
+  assert.equal(Number(total.rows[0].n), 6);
+  assert.equal(Number(total.rows[0].total), 38, label + ': ledger sum equals committed budget');
+  const items = await exec("SELECT COUNT(*) AS n, SUM(amount) AS total FROM quote_item WHERE quote_id = 'q1'");
+  assert.equal(Number(items.rows[0].n), 2);
+  assert.equal(Number(items.rows[0].total), 46);
+  const quoteTotal = await exec("SELECT total_amount FROM quote WHERE id = 'q1'");
+  assert.equal(Number(quoteTotal.rows[0].total_amount), 46);
+
+  // Append-only ledger: UPDATE, DELETE and replacement paths are rejected and the row is unchanged.
+  await expectReject("UPDATE ledger_entry SET amount = 1 WHERE id = 'l1'", [], /append-only/i);
+  await expectReject("DELETE FROM ledger_entry WHERE id = 'l1'", [], /append-only/i);
+  const still = await exec("SELECT amount FROM ledger_entry WHERE id = 'l1'");
+  assert.equal(still.rows.length, 1);
+  assert.equal(Number(still.rows[0].amount), 50);
+  if (dialect === 'sqlite') {
+    await expectReject("INSERT OR REPLACE INTO ledger_entry (id, project_id, entry_type, amount) VALUES ('l1', 'p1', 'reserve', 1)", [], /append-only/i);
+  } else {
+    await expectReject("INSERT INTO ledger_entry (id, project_id, entry_type, amount) VALUES ('l1', 'p1', 'reserve', 1) ON CONFLICT (id) DO UPDATE SET amount = 1", [], /append-only/i);
+    await expectReject('TRUNCATE ledger_entry', [], /append-only/i);
+  }
+  const stillAfter = await exec("SELECT amount FROM ledger_entry WHERE id = 'l1'");
+  assert.equal(Number(stillAfter.rows[0].amount), 50, label + ': ledger row survives replacement attempts');
+
+  // Reservations are mutable: settle with actual amount, allow truthful overage, keep shape consistent.
+  await exec("UPDATE budget_reservation SET status = 'settled', settled_amount = 39 WHERE id = 'r1'");
+  const settled = await exec("SELECT status, settled_amount FROM budget_reservation WHERE id = 'r1'");
+  assert.equal(settled.rows[0].status, 'settled');
+  assert.equal(Number(settled.rows[0].settled_amount), 39);
+  await expectReject("UPDATE budget_reservation SET settled_amount = -1 WHERE id = 'r1'", [], /check/i);
+  await expectReject("UPDATE budget_reservation SET settled_amount = NULL WHERE id = 'r1'", [], /check/i);
+  await expectReject("UPDATE budget_reservation SET status = 'held' WHERE id = 'r1'", [], /check/i);
+  await exec("UPDATE budget_reservation SET status = 'settled', settled_amount = 12 WHERE id = 'r2'");
+  const overage = await exec("SELECT status, settled_amount, amount FROM budget_reservation WHERE id = 'r2'");
+  assert.equal(overage.rows[0].status, 'settled');
+  assert.equal(Number(overage.rows[0].settled_amount), 12);
+  assert.equal(Number(overage.rows[0].amount), 10);
+
+  // Deleting a project with ledger history is blocked (RESTRICT) and leaves it intact; a clean project cascades.
+  await expectReject("DELETE FROM project WHERE id = 'p1'", [], /foreign key/i);
+  const p1Still = await exec("SELECT COUNT(*) AS n FROM shot WHERE project_id = 'p1'");
+  assert.equal(Number(p1Still.rows[0].n), 2, label + ': failed delete left p1 intact');
+  await exec("DELETE FROM project WHERE id = 'p2'");
+  const p2Shots = await exec("SELECT COUNT(*) AS n FROM shot WHERE project_id = 'p2'");
+  assert.equal(Number(p2Shots.rows[0].n), 0, label + ': p2 shots cascaded');
+  const p2Quotes = await exec("SELECT COUNT(*) AS n FROM quote WHERE project_id = 'p2'");
+  assert.equal(Number(p2Quotes.rows[0].n), 0, label + ': p2 quotes cascaded');
+  const p2Res = await exec("SELECT COUNT(*) AS n FROM budget_reservation WHERE project_id = 'p2'");
+  assert.equal(Number(p2Res.rows[0].n), 0, label + ': p2 reservations cascaded');
+}
+
+test('sqlite: P1 domain tables contract (local default driver)', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'acme-domain-'));
+  const db = createSqliteDatabase(join(dir, 'domain.sqlite'));
+  try {
+    await runContract('sqlite', {
+      dialect: 'sqlite',
+      async migrate() {
+        return (await db.migrate()).applied;
+      },
+      async tables() {
+        const r = await db.query("SELECT name FROM sqlite_master WHERE type = 'table'");
+        return r.rows.map((row) => row.name);
+      },
+      query: (sql, params = []) => db.query(sql, params),
+    });
+  } finally {
+    await db.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('postgres: P1 domain tables contract (online / CI driver)', { skip: !process.env.DATABASE_URL }, async () => {
+  const url = process.env.DATABASE_URL;
+  const schema = 'acme_domain_' + randomUUID().replace(/-/g, '').slice(0, 12);
+  const admin = new pg.Pool({ connectionString: url });
+  await admin.query('CREATE SCHEMA ' + schema);
+  const pool = new pg.Pool({ connectionString: url, options: '-c search_path=' + schema });
+  try {
+    await runContract('postgres', {
+      dialect: 'postgres',
+      async migrate() {
+        return (await runMigrations(pool)).applied;
+      },
+      async tables() {
+        const r = await pool.query('SELECT table_name AS name FROM information_schema.tables WHERE table_schema = current_schema()');
+        return r.rows.map((row) => row.name);
+      },
+      query: (sql, params = []) => pool.query(sql, params),
+    });
+  } finally {
+    await pool.end();
+    await admin.query('DROP SCHEMA IF EXISTS ' + schema + ' CASCADE');
+    await admin.end();
+  }
+});

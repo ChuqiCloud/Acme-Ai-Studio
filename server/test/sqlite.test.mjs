@@ -21,18 +21,18 @@ test('sqlite: migrations apply once, are idempotent, and create skeleton tables'
     const db = createSqliteDatabase(join(dir, 'local.sqlite'));
     try {
       const first = await db.migrate();
-      assert.deepEqual(first.applied, ['0001_init']);
+      assert.deepEqual(first.applied, ['0001_init', '0002_p1_domain']);
       assert.deepEqual(first.skipped, []);
       const second = await db.migrate();
       assert.deepEqual(second.applied, []);
-      assert.deepEqual(second.skipped, ['0001_init']);
+      assert.deepEqual(second.skipped, ['0001_init', '0002_p1_domain']);
 
       const tables = await db.query("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name");
       const names = tables.rows.map((row) => row.name);
       assert.ok(names.includes('schema_migrations'));
       assert.ok(names.includes('outbox'));
       const versions = await db.query('SELECT version FROM schema_migrations ORDER BY version');
-      assert.deepEqual(versions.rows.map((row) => row.version), ['0001_init']);
+      assert.deepEqual(versions.rows.map((row) => row.version), ['0001_init', '0002_p1_domain']);
     } finally {
       await db.close();
     }
@@ -90,7 +90,7 @@ test('sqlite: the database file is created on disk and survives reopen', async (
     try {
       assert.equal(await reopened.ping(), 'ok');
       const row = await reopened.query('SELECT COUNT(*) AS n FROM schema_migrations');
-      assert.equal(Number(row.rows[0].n), 1);
+      assert.equal(Number(row.rows[0].n), 2);
     } finally {
       await reopened.close();
     }

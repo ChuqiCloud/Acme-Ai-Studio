@@ -18,6 +18,18 @@ npm test             # node:sqlite tests always run; PostgreSQL tests run when D
 
 Environment: `HOST`, `PORT` (8787), `LOG_LEVEL`, `SQLITE_PATH`, `DATABASE_URL`.
 
+## P1 business tables
+
+`0002_p1_domain` adds the same six tables on both drivers (`migrations/` for PostgreSQL, `migrations/sqlite/` for SQLite):
+
+- `project` — template (`comic_drama` / `live_drama` / `brand_film`), aspect, status, integer `budget_limit`.
+- `shot` — `shot_no` unique per project, duration in frames, review status.
+- `quote` + `quote_item` — frozen digest and rate version, `total_amount` and `reserve_ceiling`, `reserved_amount <= reserve_ceiling`; item `amount = quantity * unit_amount`.
+- `budget_reservation` — one per quote, per-project idempotency key, `settled_amount` may exceed `amount` (overage is recorded truthfully).
+- `ledger_entry` — append-only signed changes to committed budget: `reserve +R`, `release -X`, `settle +actual`, `refund -X`, `dispute +X`, `adjust ±X`. UPDATE/DELETE are rejected by triggers on both drivers; SQLite tables are `STRICT` so money stays integer.
+
+`npm test` runs the same domain contract (`test/domain-schema.test.mjs`) against SQLite locally and against PostgreSQL when `DATABASE_URL` is set (CI).
+
 ## Endpoints
 
 `GET /health/live`, `GET /health/ready` (`checks.database`: `ok` | `unavailable`; 503 when unavailable), `GET /openapi.json`.
