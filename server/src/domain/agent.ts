@@ -35,6 +35,7 @@ import { DomainError } from './errors.js';
 import { requireProjectPermission } from './projects.js';
 import { listAllowedRoutes, getProjectPolicy } from './egress.js';
 import { listProjectSkills, type VisibleSkillRecord } from './skills.js';
+import { compileSkillPlan } from './skill-compile.js';
 import { getRateVersion, type ChannelProtocol } from './channels.js';
 import { listJobs } from './jobs.js';
 import {
@@ -83,6 +84,7 @@ export const PLANNING_TOOL_NAMES = [
   'list_shots',
   'list_assets',
   'pending_review',
+  'compile_skill_plan',
   'draft_script_revision',
   'propose_shots',
 ] as const;
@@ -870,6 +872,57 @@ function buildRawTools(ctx: ToolTurnContext): RawTool[] {
           result: { scope: { mode: scope.mode, shotCount: scope.shotIds.length, version: scope.version }, ...review },
           objectId: projectId,
           objectVersion: String(scope.version),
+        };
+      },
+    },
+    {
+      name: 'compile_skill_plan',
+      label: 'Compile skill plan',
+      description: 'Compile the selected skill packages into a deterministic dependency graph for the conversation shot scope: shared versus per-shot nodes, reuse keys, missing input slots, output conflicts and cycles. Read-only; never quotes, reserves or submits.',
+      parameters: obj({
+        packageIds: arr(str({ minLength: 1, maxLength: 200 }), { minItems: 1, maxItems: 50 }),
+        shotIds: opt(arr(str({ minLength: 1, maxLength: 200 }), { maxItems: 200 })),
+        versions: opt(obj({}, { open: true })),
+        externalInputs: opt(obj({}, { open: true })),
+      }),
+      run: async (args) => {
+        const scope = await currentScope(ctx);
+        const requested = requireScopedShotIds(scope, args.shotIds);
+        const packageIds = Array.isArray(args.packageIds) ? args.packageIds.filter((v): v is string => typeof v === 'string') : [];
+        const versions: Record<string, string> = {};
+        for (const [key, value] of Object.entries(asRecord(args.versions))) {
+          if (typeof value === 'string') versions[key] = value;
+        }
+        const externalInputs: Record<string, string> = {};
+        for (const [key, value] of Object.entries(asRecord(args.externalInputs))) {
+          if (typeof value === 'string') externalInputs[key] = value;
+        }
+        const compiled = await compileSkillPlan(db, ctx.actor, {
+          projectId,
+          packageIds,
+          scope,
+          ...(requested.length > 0 ? { shotIds: requested } : {}),
+          ...(Object.keys(versions).length === 0 ? {} : { versions }),
+          ...(Object.keys(externalInputs).length === 0 ? {} : { externalInputs }),
+        });
+        return {
+          result: {
+            digest: compiled.digest,
+            confirmable: compiled.confirmable,
+            nodeCount: compiled.nodeCount,
+            shotCount: compiled.shotIds.length,
+            selection: compiled.selection.map((s) => ({ packageId: s.packageId, version: s.version, pinned: s.pinned })),
+            nodes: compiled.nodes.map((n) => ({
+              nodeKey: n.nodeKey, ordinal: n.ordinal, skillId: n.skillId, shotId: n.shotId, shotNo: n.shotNo,
+              reuseKey: n.reuseKey, outputSlot: n.outputSlot, outputIndex: n.outputIndex, dependsOn: n.dependsOn,
+              missingInputs: n.missingInputs, reusedAsset: n.reusedAsset, units: n.units,
+            })),
+            edges: compiled.edges,
+            shared: compiled.shared,
+            issues: compiled.issues,
+          },
+          objectId: projectId,
+          objectVersion: String(compiled.nodeCount),
         };
       },
     },

@@ -204,6 +204,22 @@ Routes: `GET/PUT /v1/conversations/{conversationId}/shot-scope`.
 
 `test/shot-scope-api.test.mjs` drives the HTTP flow (default project scope, reviewer read-only, unknown-shot rejection, idempotent re-application, in-scope listing, an injected out-of-scope id refused by the tool audit, an out-of-scope draft rejected and preserved, widening making the same draft legal, an empty scope authorizing nothing, revoked membership losing access); `test/shot-scope-domain.test.mjs` covers the scoped list, review counts, asset usages and the SQL-before-limit ordering on both drivers in CI.
 
+## Deterministic Skill graph compilation (P2-10)
+
+`src/domain/skill-compile.ts` compiles the selected skill packages into the dependency graph a quote is built from. It reads only the declared relationships of the effective releases (`provides`, `requires` / `inputs`, `after`, `scope`, step limits); it never trusts a model's description of the plan and adds no table.
+
+- **Selection order is irrelevant.** Packages are sorted by id, nodes by a stable key and edges by `(to, slot, from)`, so the same selection always compiles to the same graph and the same `digest`. The digest is what a later frozen quote binds to.
+- **One node per business object.** A batch skill expands per look (`character:<revision>|costume:<revision>`) or per scene, so two shots sharing one orange-coat look share one character sheet; a costume change is a second, separately priced look. Shot-scoped skills expand one node per shot and are never shared.
+- **Empty shots carry no character edge.** `board` declares `characterSheet?` optional, so a shot with no character binding gets no character sheet edge and cannot be charged for one, while `motion` still requires its own first frame.
+- **Missing inputs are located, not silently skipped.** A required slot nobody provides becomes an `INPUT_MISSING` issue with the `nodeKey`, the `slot` and three remedies (`select_existing_asset`, `add_prerequisite_skill`, `skip_dependent`), and the plan is returned with `confirmable: false` instead of a cheaper quote.
+- **Conflicts and cycles are reported with names.** Two selected skills writing one output slot yield `SKILL_CONFLICT` listing both package ids; a declaration loop yields `SKILL_CYCLE` with the cycle path. Ordering edges from `after` are collapsed onto data edges before topological sorting, so a shared pair cannot be mistaken for a cycle.
+- **An explicit asset wins.** A slot named in `externalInputs` is satisfied by an `asset:` edge and the node is marked `reusedAsset`, so an already approved version is reused instead of regenerated. Grants and pins are re-resolved on every compile: a revoked or disabled release is refused with `SKILL_NOT_GRANTED` rather than planned from a stale version.
+- **Read-only in the Agent loop.** `compile_skill_plan` is registered as a read-only tool, bounded by the server-held conversation scope (`SHOT_OUT_OF_SCOPE` for an injected id) and audited; it creates no plan, reserves no budget and returns no media.
+
+Routes: `POST /v1/projects/{projectId}/skill-plans`.
+
+`test/skill-compile-api.test.mjs` checks the reversed selection producing an identical digest, one shared character sheet across two shots, a separately priced costume change, an empty shot carrying no character edge, dependency ordinals, located `INPUT_MISSING` / `SKILL_CONFLICT` / `SKILL_CYCLE`, asset reuse, an empty shot range and a revoked grant; `test/skill-compile-agent.test.mjs` drives the tool through a real planning turn.
+
 ## Endpoints
 
 `GET /health/live`, `GET /health/ready` (`checks.database`: `ok` | `unavailable`; 503 when unavailable), `GET /openapi.json`.

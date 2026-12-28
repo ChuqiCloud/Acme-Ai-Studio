@@ -20,6 +20,7 @@ import {
   unpinSkillRelease,
   type ImportSkillInput,
 } from '../domain/skills.js';
+import { compileSkillPlan } from '../domain/skill-compile.js';
 
 function bodyObject(value: unknown): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -193,6 +194,38 @@ export function registerSkillRoutes(app: FastifyInstance, database: Database): v
     const actor = requireActor(request);
     const { projectId } = request.params as { projectId: string };
     return listProjectSkills(database, actor, projectId);
+  });
+
+  app.post('/v1/projects/:projectId/skill-plans', async (request) => {
+    const actor = requireActor(request);
+    const { projectId } = request.params as { projectId: string };
+    await requireProjectPermission(database, actor, projectId, 'read');
+    const body = bodyObject(request.body);
+    if (!Array.isArray(body.packageIds)) throw new DomainError('VALIDATION_FAILED', 'packageIds must be an array of skill package ids');
+    const packageIds = body.packageIds.filter((v): v is string => typeof v === 'string');
+    if (body.shotIds !== undefined && !Array.isArray(body.shotIds)) throw new DomainError('VALIDATION_FAILED', 'shotIds must be an array of shot ids');
+    const shotIds = Array.isArray(body.shotIds) ? body.shotIds.filter((v): v is string => typeof v === 'string') : undefined;
+    const versions = optionalObject(body.versions, 'versions');
+    const externalInputs = optionalObject(body.externalInputs, 'externalInputs');
+    const versionEntries: Record<string, string> = {};
+    for (const [key, value] of Object.entries(versions ?? {})) {
+      if (typeof value !== 'string') throw new DomainError('VALIDATION_FAILED', 'versions values must be strings');
+      versionEntries[key] = value;
+    }
+    const assetEntries: Record<string, string> = {};
+    for (const [key, value] of Object.entries(externalInputs ?? {})) {
+      if (typeof value !== 'string') throw new DomainError('VALIDATION_FAILED', 'externalInputs values must be strings');
+      assetEntries[key] = value;
+    }
+    return compileSkillPlan(database, actor, {
+      projectId,
+      packageIds,
+      ...(shotIds === undefined ? {} : { shotIds }),
+      ...(Object.keys(versionEntries).length === 0 ? {} : { versions: versionEntries }),
+      ...(Object.keys(assetEntries).length === 0 ? {} : { externalInputs: assetEntries }),
+      ...(typeof body.scriptRevisionId === 'string' ? { scriptRevisionId: body.scriptRevisionId } : {}),
+      ...(body.maxNodes === undefined ? {} : { maxNodes: body.maxNodes as number }),
+    });
   });
 
   app.get('/v1/projects/:projectId/skills/:packageId', async (request) => {
