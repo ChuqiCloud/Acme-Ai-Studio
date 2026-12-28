@@ -55,6 +55,7 @@ export const CONVERSATION_EVENT_TYPES = [
   'turn_cancelled',
   'turn_replayed',
   'planning_blocked',
+  'shot_scope_updated',
 ] as const;
 export type ConversationEventType = (typeof CONVERSATION_EVENT_TYPES)[number];
 
@@ -127,6 +128,9 @@ export interface ConversationRecord {
   createdBy: string | null;
   status: ConversationStatus;
   contextVersion: number;
+  /** 'project' authorizes every shot in the project; 'shots' authorizes exactly shotScopeIds. */
+  shotScopeMode: 'project' | 'shots';
+  shotScopeIds: string[];
   lastPlanId: string | null;
   nextEventSeq: number;
   planningCostMinor: number;
@@ -251,6 +255,19 @@ function toNumber(value: unknown): number {
   return typeof value === 'number' ? value : Number(value ?? 0);
 }
 
+function parseJsonArray(value: unknown): string[] {
+  if (Array.isArray(value)) return value.filter((v): v is string => typeof v === 'string');
+  if (typeof value === 'string' && value.trim() !== '') {
+    try {
+      const parsed = JSON.parse(value) as unknown;
+      return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
 function parseJsonObject(value: unknown): Record<string, unknown> {
   if (typeof value === 'string') {
     try {
@@ -287,6 +304,7 @@ export function newConversationId(): string {
 interface ConversationRow {
   id: string; project_id: string; episode_id: string | null; title: string; created_by: string | null;
   status: string; context_version: number | string; last_plan_id: string | null; next_event_seq: number | string;
+  shot_scope_mode: string; shot_scope_ids: unknown;
   planning_cost_minor: number | string; planning_tokens_in: number | string; planning_tokens_out: number | string;
   created_at: string | Date; updated_at: string | Date;
 }
@@ -300,6 +318,8 @@ function mapConversation(row: ConversationRow): ConversationRecord {
     createdBy: row.created_by,
     status: row.status as ConversationStatus,
     contextVersion: toNumber(row.context_version),
+    shotScopeMode: row.shot_scope_mode === 'shots' ? 'shots' : 'project',
+    shotScopeIds: parseJsonArray(row.shot_scope_ids),
     lastPlanId: row.last_plan_id,
     nextEventSeq: toNumber(row.next_event_seq),
     planningCostMinor: toNumber(row.planning_cost_minor),
@@ -465,7 +485,7 @@ export async function requireConversationAccess(
 export async function createConversation(
   db: Database,
   actor: Actor,
-  input: { projectId: string; episodeId?: string | null; title?: string; now?: Date },
+  input: { projectId: string; episodeId?: string | null; title?: string; shotScopeMode?: 'project' | 'shots'; shotScopeIds?: string[]; now?: Date },
 ): Promise<ConversationRecord> {
   if (!nonEmpty(input.projectId)) throw new DomainError('VALIDATION_FAILED', 'projectId is required');
   const title = (input.title ?? '').trim();
@@ -476,12 +496,29 @@ export async function createConversation(
     const episode = await db.query<{ id: string }>('SELECT id FROM episode WHERE id = ? AND project_id = ?', [input.episodeId, input.projectId]);
     if (episode.rows.length === 0) throw new DomainError('NOT_FOUND', 'episode not found', { code: 'EPISODE_NOT_FOUND', episodeId: input.episodeId });
   }
+  const scopeMode: 'project' | 'shots' = input.shotScopeMode === 'shots' ? 'shots' : 'project';
+  const scopeIds = scopeMode === 'shots' ? [...new Set(input.shotScopeIds ?? [])] : [];
+  if (scopeMode === 'shots' && scopeIds.length === 0) {
+    throw new DomainError('VALIDATION_FAILED', 'shotScopeIds is required when shotScopeMode is shots');
+  }
+  if (scopeMode === 'shots') {
+    if (scopeIds.length > 200) throw new DomainError('VALIDATION_FAILED', 'at most 200 shots may be scoped');
+    const found = await db.query<{ id: string }>(
+      'SELECT id FROM shot WHERE project_id = ? AND id IN (' + scopeIds.map(() => '?').join(', ') + ')',
+      [input.projectId, ...scopeIds],
+    );
+    const known = new Set(found.rows.map((r) => r.id));
+    const unknown = scopeIds.filter((id) => !known.has(id));
+    if (unknown.length > 0) {
+      throw new DomainError('VALIDATION_FAILED', 'unknown shot ids for this project', { code: 'SHOT_NOT_FOUND', shotIds: unknown });
+    }
+  }
   const id = newConversationId();
   const nowIso = (input.now ?? new Date()).toISOString();
   await db.transaction(async (tx) => {
     await tx.query(
-      'INSERT INTO conversation (id, project_id, episode_id, title, created_by, status, context_version, next_event_seq, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      [id, input.projectId, input.episodeId ?? null, title, actor.userId, 'active', 1, 0, nowIso, nowIso],
+      'INSERT INTO conversation (id, project_id, episode_id, title, created_by, status, context_version, next_event_seq, shot_scope_mode, shot_scope_ids, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [id, input.projectId, input.episodeId ?? null, title, actor.userId, 'active', 1, 0, scopeMode, JSON.stringify(scopeIds), nowIso, nowIso],
     );
   });
   return mapConversation(await loadConversationRow(db, id));
@@ -1077,9 +1114,13 @@ export async function buildProjectContextSnapshot(
   }
   const currencyRow = await db.query<{ currency: string }>('SELECT currency FROM ledger_entry WHERE project_id = ? ORDER BY created_at ASC LIMIT 1', [input.projectId]);
   const budgetLimit = toNumber(p.budget_limit);
+  // The scope filter runs in SQL, before the row limit, so an authorized shot beyond the first
+  // page is still visible. An explicitly empty scope yields no shots, never "all shots".
+  const shotClause = input.shotIds === undefined ? '' : (input.shotIds.length === 0 ? ' AND 1 = 0' : ' AND id IN (' + input.shotIds.map(() => '?').join(', ') + ')');
+  const shotParams: unknown[] = input.shotIds === undefined ? [] : [...input.shotIds];
   const shots = await db.query<{ id: string; shot_no: number | string; title: string; status: string; shot_size: string | null; camera_move: string | null; duration_frames: number | string }>(
-    'SELECT id, shot_no, title, status, shot_size, camera_move, duration_frames FROM shot WHERE project_id = ? ORDER BY shot_no ASC LIMIT 200',
-    [input.projectId],
+    'SELECT id, shot_no, title, status, shot_size, camera_move, duration_frames FROM shot WHERE project_id = ?' + shotClause + ' ORDER BY shot_no ASC LIMIT 200',
+    [input.projectId, ...shotParams],
   );
   const assets = await db.query<{ id: string; kind: string; name: string }>('SELECT id, kind, name FROM asset WHERE project_id = ? ORDER BY created_at ASC LIMIT 200', [input.projectId]);
   const scriptSql = input.episodeId
@@ -1100,7 +1141,6 @@ export async function buildProjectContextSnapshot(
     scriptExcerpt.push({ revisionId: row.revision_id, paragraphId: row.paragraph_id, index: toNumber(row.ordinal), text });
     used += text.length;
   }
-  const shotFilter = input.shotIds && input.shotIds.length > 0 ? new Set(input.shotIds) : null;
   return {
     projectId: p.id,
     projectName: p.name,
@@ -1110,7 +1150,7 @@ export async function buildProjectContextSnapshot(
     egressPolicy: policy.egressPolicy,
     policyVersion: policy.policyVersion,
     budget: { budgetLimit, committed, held, spent, disputed, available: budgetLimit - committed, currency: currencyRow.rows[0]?.currency ?? 'CNY' },
-    shots: shots.rows.filter((s) => !shotFilter || shotFilter.has(s.id)).map((s) => ({
+    shots: shots.rows.map((s) => ({
       id: s.id, shotNo: toNumber(s.shot_no), title: s.title, status: s.status,
       shotSize: s.shot_size, cameraMove: s.camera_move, durationFrames: toNumber(s.duration_frames),
     })),

@@ -162,7 +162,8 @@ test('openapi document is 3.1 and lists probes plus the error schema', async () 
     assert.ok(doc.paths['/v1/conversations/{conversationId}/draft-attempts']);
     assert.ok(doc.paths['/v1/projects/{projectId}/locked-spans']);
     assert.ok(doc.paths['/v1/projects/{projectId}/locked-facts']);
-    for (const name of ['DraftIssue', 'LockedDifference', 'LockedSpan', 'LockedSpanList', 'CreateLockedSpanRequest', 'LockedFact', 'LockedFactList', 'CreateLockedFactRequest', 'DraftValidationRequest', 'DraftAttempt', 'DraftAttemptList', 'DraftValidationResult']) {
+    assert.ok(doc.paths['/v1/conversations/{conversationId}/shot-scope']);
+    for (const name of ['DraftIssue', 'LockedDifference', 'LockedSpan', 'LockedSpanList', 'CreateLockedSpanRequest', 'LockedFact', 'LockedFactList', 'CreateLockedFactRequest', 'DraftValidationRequest', 'DraftAttempt', 'DraftAttemptList', 'DraftValidationResult', 'ConversationShotScope', 'ConversationShotScopeResult', 'SetConversationShotScopeRequest']) {
       assert.ok(doc.components.schemas[name], 'missing schema ' + name);
     }
     for (const name of ['SkillRelease', 'SkillReleaseList', 'ImportSkillRequest', 'SkillStatusRequest', 'SkillGrant', 'SkillGrantList', 'SkillGrantResult', 'GrantSkillRequest', 'RevokeSkillGrantRequest', 'SkillPin', 'SkillPinList', 'SkillPinResult', 'PinSkillRequest', 'SkillUnpinResult', 'SkillAudit', 'SkillAuditList', 'VisibleSkillVersion', 'VisibleSkill', 'ProjectSkillList']) {

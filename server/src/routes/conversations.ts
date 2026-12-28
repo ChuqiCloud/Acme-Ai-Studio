@@ -31,6 +31,7 @@ import {
   type PlanningLimits,
 } from '../domain/conversations.js';
 import { runPlanningTurn } from '../domain/agent.js';
+import { setConversationShotScope } from '../domain/shot-scope.js';
 import {
   DRAFT_OUTCOMES,
   PLAN_SCHEMA_VERSION,
@@ -91,6 +92,13 @@ function requireString(value: unknown, field: string): string {
   return value;
 }
 
+function requireStringArray(value: unknown, field: string): string[] {
+  if (!Array.isArray(value)) throw new DomainError('VALIDATION_FAILED', field + ' must be an array of strings');
+  const out = value.filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
+  if (out.length !== value.length) throw new DomainError('VALIDATION_FAILED', field + ' must contain non-empty strings only');
+  return out;
+}
+
 function optionalInt(value: unknown, field: string): number | undefined {
   if (value === undefined || value === null || value === '') return undefined;
   const parsed = typeof value === 'number' ? value : Number(value);
@@ -136,10 +144,14 @@ export function registerConversationRoutes(app: FastifyInstance, database: Datab
     const actor = requireActor(request);
     const { projectId } = request.params as { projectId: string };
     const body = request.body === undefined || request.body === null ? {} : bodyObject(request.body);
+    if (body.shotScopeMode !== undefined && body.shotScopeMode !== 'project' && body.shotScopeMode !== 'shots') {
+      throw new DomainError('VALIDATION_FAILED', 'shotScopeMode must be project or shots');
+    }
     const conversation = await createConversation(database, actor, {
       projectId,
       ...(body.episodeId === undefined ? {} : { episodeId: body.episodeId === null ? null : requireString(body.episodeId, 'episodeId') }),
       ...(body.title === undefined ? {} : { title: requireString(body.title, 'title') }),
+      ...(body.shotScopeMode === 'shots' ? { shotScopeMode: 'shots' as const, shotScopeIds: requireStringArray(body.shotScopeIds, 'shotScopeIds') } : {}),
     });
     reply.code(201);
     return conversation;
@@ -157,6 +169,30 @@ export function registerConversationRoutes(app: FastifyInstance, database: Datab
     const actor = requireActor(request);
     const { conversationId } = request.params as { conversationId: string };
     return archiveConversation(database, actor, conversationId);
+  });
+
+  // ---- authoritative shot scope (P2-03) ----
+  app.get('/v1/conversations/:conversationId/shot-scope', async (request) => {
+    const actor = requireActor(request);
+    const { conversationId } = request.params as { conversationId: string };
+    const { conversation } = await requireConversationAccess(database, actor, conversationId, 'read');
+    return {
+      scope: { mode: conversation.shotScopeMode, shotIds: conversation.shotScopeIds, version: conversation.contextVersion },
+    };
+  });
+
+  app.put('/v1/conversations/:conversationId/shot-scope', async (request) => {
+    const actor = requireActor(request);
+    const { conversationId } = request.params as { conversationId: string };
+    const body = bodyObject(request.body);
+    const mode = requireString(body.mode, 'mode');
+    if (mode !== 'project' && mode !== 'shots') throw new DomainError('VALIDATION_FAILED', 'mode must be project or shots');
+    const result = await setConversationShotScope(database, actor, {
+      conversationId,
+      mode,
+      ...(mode === 'shots' ? { shotIds: requireStringArray(body.shotIds, 'shotIds') } : {}),
+    });
+    return { conversation: result.conversation, scope: result.scope, changed: result.changed };
   });
 
   // ---- planning subscription preflight (display) ----

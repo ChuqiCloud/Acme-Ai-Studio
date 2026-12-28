@@ -1399,6 +1399,21 @@ export function buildOpenApi(version: string) {
           },
         },
       },
+      '/v1/conversations/{conversationId}/shot-scope': {
+        get: {
+          operationId: 'readConversationShotScope',
+          summary: 'Read the authoritative shot scope of a conversation. Read-only tools and drafts can only reference shots inside this scope.',
+          parameters: [{ name: 'conversationId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: { '200': { description: 'Current scope', content: json('ConversationShotScopeResult') } },
+        },
+        put: {
+          operationId: 'setConversationShotScope',
+          summary: 'Narrow or reset the conversation shot scope. Requires content_write; every shot id must belong to the project; the context version is bumped so stale scopes are visibly outdated.',
+          parameters: [{ name: 'conversationId', in: 'path', required: true, schema: { type: 'string' } }],
+          requestBody: { required: true, content: json('SetConversationShotScopeRequest') },
+          responses: { '200': { description: 'Updated scope', content: json('ConversationShotScopeResult') } },
+        },
+      },
       '/v1/conversations/{conversationId}/planning': {
         get: {
           operationId: 'getConversationPlanning',
@@ -3179,15 +3194,35 @@ export function buildOpenApi(version: string) {
         },
         Conversation: {
           type: 'object', additionalProperties: false,
-          required: ['id', 'projectId', 'episodeId', 'title', 'createdBy', 'status', 'contextVersion', 'lastPlanId', 'nextEventSeq', 'planningCostMinor', 'planningTokensIn', 'planningTokensOut', 'createdAt', 'updatedAt'],
+          required: ['id', 'projectId', 'episodeId', 'title', 'createdBy', 'status', 'contextVersion', 'shotScopeMode', 'shotScopeIds', 'lastPlanId', 'nextEventSeq', 'planningCostMinor', 'planningTokensIn', 'planningTokensOut', 'createdAt', 'updatedAt'],
           properties: {
             id: { type: 'string' }, projectId: { type: 'string' }, episodeId: { type: ['string', 'null'] },
             title: { type: 'string' }, createdBy: { type: ['string', 'null'] },
             status: { enum: ['active', 'archived'] }, contextVersion: { type: 'integer' },
             lastPlanId: { type: ['string', 'null'] }, nextEventSeq: { type: 'integer' },
+            shotScopeMode: { enum: ['project', 'shots'] },
+            shotScopeIds: { type: 'array', items: { type: 'string' } },
             planningCostMinor: { type: 'integer', description: 'Conversation-scoped planning cost in minor currency units; separate from project ledger entries.' },
             planningTokensIn: { type: 'integer' }, planningTokensOut: { type: 'integer' },
             createdAt: { type: 'string' }, updatedAt: { type: 'string' },
+          },
+        },
+        ConversationShotScope: {
+          type: 'object', additionalProperties: false, required: ['mode', 'shotIds', 'version'],
+          properties: {
+            mode: { enum: ['project', 'shots'], description: 'project authorizes every shot in the project; shots authorizes exactly shotIds.' },
+            shotIds: { type: 'array', items: { type: 'string' }, maxItems: 200, description: 'Empty when mode is project. Never interpreted as "all shots" when mode is shots.' },
+            version: { type: 'integer', description: 'Conversation context version this scope belongs to.' },
+          },
+        },
+        ConversationShotScopeResult: {
+          type: 'object', additionalProperties: false, required: ['scope'], properties: { scope: { $ref: '#/components/schemas/ConversationShotScope' } },
+        },
+        SetConversationShotScopeRequest: {
+          type: 'object', additionalProperties: false, required: ['mode'],
+          properties: {
+            mode: { enum: ['project', 'shots'] },
+            shotIds: { type: 'array', items: { type: 'string' }, maxItems: 200, description: 'Required when mode is shots; each id must belong to the project.' },
           },
         },
         ConversationList: {
@@ -3199,6 +3234,8 @@ export function buildOpenApi(version: string) {
           properties: {
             episodeId: { type: ['string', 'null'] },
             title: { type: 'string' },
+            shotScopeMode: { enum: ['project', 'shots'], description: 'Defaults to project. shots requires shotScopeIds.' },
+            shotScopeIds: { type: 'array', items: { type: 'string' }, maxItems: 200 },
           },
         },
         ConversationTurn: {
