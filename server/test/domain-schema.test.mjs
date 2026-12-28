@@ -25,7 +25,7 @@ async function runContract(label, ctx) {
   };
 
   const first = await ctx.migrate();
-  assert.deepEqual(first, ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity', '0005_p1_content', '0006_p1_media', '0007_p1_channels', '0008_p1_egress', '0009_p1_skills', '0010_p2_conversations', '0011_p2_plan_schema', '0012_p2_shot_scope', '0013_p2_frozen_quote'], label + ': first migration run');
+  assert.deepEqual(first, ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity', '0005_p1_content', '0006_p1_media', '0007_p1_channels', '0008_p1_egress', '0009_p1_skills', '0010_p2_conversations', '0011_p2_plan_schema', '0012_p2_shot_scope', '0013_p2_frozen_quote', '0014_p2_requote'], label + ': first migration run');
   const second = await ctx.migrate();
   assert.deepEqual(second, [], label + ': migrations are idempotent');
 

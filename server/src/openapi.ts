@@ -1415,6 +1415,25 @@ export function buildOpenApi(version: string) {
           },
         },
       },
+      '/v1/projects/{projectId}/skill-quotes/{quoteId}/requote': {
+        post: {
+          operationId: 'requoteSkillQuote',
+          summary: 'Re-quote a frozen quote from its own frozen selection (range, pinned versions, external inputs, buffer, node limit) after anything it was bound to moved. The new quote is priced by the same server-side pipeline and the old quote is marked superseded in the same transaction, so it can never be confirmed afterwards. A confirmed quote is reserved work and cannot be re-quoted (409 QUOTE_ALREADY_CONFIRMED).',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'quoteId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          requestBody: { required: false, content: json('RequoteRequest') },
+          responses: {
+            '201': { description: 'New frozen quote; the old quote is superseded', content: json('FrozenQuote') },
+            '400': { description: 'Validation failed, the plan can no longer be compiled, or a node cannot be priced', content: json('ErrorEnvelope') },
+            '403': { description: 'Not a project member or a route is not allowed', content: json('ErrorEnvelope') },
+            '404': { description: 'Quote not found in this project', content: json('ErrorEnvelope') },
+            '409': { description: 'The quote is confirmed, or the compiled plan is not confirmable (details.code PLAN_NOT_CONFIRMABLE)', content: json('ErrorEnvelope') },
+            '422': { description: 'The re-quote exceeds the remaining project budget', content: json('ErrorEnvelope') },
+          },
+        },
+      },
       '/v1/projects/{projectId}/skill-quotes/{quoteId}/confirm': {
         post: {
           operationId: 'confirmSkillQuoteBatch',
@@ -3454,7 +3473,7 @@ export function buildOpenApi(version: string) {
         },
         FrozenQuote: {
           type: 'object', additionalProperties: false,
-          required: ['id', 'projectId', 'status', 'currency', 'totalAmount', 'reserveCeiling', 'reservedAmount', 'digest', 'skillPlanDigest', 'skillCompileVersion', 'rateVersion', 'policyVersion', 'permissionVersion', 'egressPolicy', 'budgetLimitAtQuote', 'committedAtQuote', 'availableAtQuote', 'actorUserId', 'quotedAt', 'expiresAt', 'needsReservation', 'shotIds', 'selection', 'nodes', 'items', 'inputs', 'budget'],
+          required: ['id', 'projectId', 'status', 'currency', 'totalAmount', 'reserveCeiling', 'reservedAmount', 'digest', 'skillPlanDigest', 'skillCompileVersion', 'rateVersion', 'policyVersion', 'permissionVersion', 'egressPolicy', 'budgetLimitAtQuote', 'committedAtQuote', 'availableAtQuote', 'actorUserId', 'quotedAt', 'expiresAt', 'needsReservation', 'shotIds', 'selection', 'nodes', 'items', 'inputs', 'budget', 'selectionInputs', 'supersededByQuoteId', 'supersededAt'],
           properties: {
             id: { type: 'string' }, projectId: { type: 'string' }, status: { type: 'string' },
             currency: { type: 'string' }, totalAmount: { type: 'integer', minimum: 0 },
@@ -3473,6 +3492,25 @@ export function buildOpenApi(version: string) {
             items: { type: 'array', items: { $ref: '#/components/schemas/FrozenQuoteItem' } },
             inputs: { type: 'array', items: { $ref: '#/components/schemas/FrozenQuoteInputEdge' } },
             budget: { type: 'object', additionalProperties: true },
+            selectionInputs: {
+              type: ['object', 'null'], additionalProperties: false,
+              description: 'The exact selection this quote was priced from, so it can be re-quoted as-is. Null for quotes frozen before P2-06.',
+              required: ['packageIds', 'versions', 'shotIds', 'scopeMode', 'scopeShotIds', 'scopeVersion', 'externalInputs', 'scriptRevisionId', 'reserveBufferBps', 'maxNodes'],
+              properties: {
+                packageIds: { type: 'array', items: { type: 'string' } },
+                versions: { type: 'object', additionalProperties: true },
+                shotIds: { type: ['array', 'null'], items: { type: 'string' } },
+                scopeMode: { enum: ['project', 'shots'] },
+                scopeShotIds: { type: 'array', items: { type: 'string' } },
+                scopeVersion: { type: 'integer' },
+                externalInputs: { type: 'object', additionalProperties: true },
+                scriptRevisionId: { type: ['string', 'null'] },
+                reserveBufferBps: { type: 'integer' },
+                maxNodes: { type: 'integer' },
+              },
+            },
+            supersededByQuoteId: { type: ['string', 'null'], description: 'Newer quote that replaced this one; a superseded quote can never be confirmed.' },
+            supersededAt: { type: ['string', 'null'] },
           },
         },
         CreateFrozenQuoteRequest: {
@@ -3507,6 +3545,12 @@ export function buildOpenApi(version: string) {
                 },
               },
             },
+          },
+        },
+        RequoteRequest: {
+          type: 'object', additionalProperties: false,
+          properties: {
+            ttlMinutes: { type: 'integer', description: 'Optional lifetime for the new quote; clamped to 1..1440.' },
           },
         },
         ConfirmBatchRequest: {

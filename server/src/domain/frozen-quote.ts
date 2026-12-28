@@ -4,7 +4,7 @@ import type { Actor } from './identity.js';
 import { DomainError } from './errors.js';
 import { getProjectRole, requireProjectPermission, type ProjectRole } from './projects.js';
 import { getProjectPolicy, listAllowedRoutes, type AllowedRouteRecord } from './egress.js';
-import { getRateVersion, type RateItemRecord, type RateUnit, type RateVersionRecord } from './channels.js';
+import { getRateVersion, resolveRouteCapability, type RateItemRecord, type RateUnit, type RateVersionRecord } from './channels.js';
 import { getBudgetSummary, type BudgetSummary } from './budget.js';
 import { compileSkillPlan, MAX_COMPILE_NODES, type CompiledNode, type CompiledPlan } from './skill-compile.js';
 import { resolveEffectiveSkill } from './skills.js';
@@ -152,6 +152,26 @@ export interface FrozenQuote {
   items: FrozenQuoteItem[];
   inputs: FrozenQuoteInputEdge[];
   budget: BudgetSummary;
+  /** Frozen selection, so the quote can be re-priced with the same range, versions and overrides. */
+  selectionInputs: FrozenQuoteSelection | null;
+  /** Set when a newer quote replaced this one (task P2-06); the old quote stays readable. */
+  supersededByQuoteId: string | null;
+  supersededAt: string | null;
+}
+
+/** The exact selection a quote was priced from, kept so the same request can be re-priced. */
+export interface FrozenQuoteSelection {
+  packageIds: string[];
+  versions: Record<string, string>;
+  /** Explicit narrowing of the shot range; null means the project scope was used. */
+  shotIds: string[] | null;
+  scopeMode: 'project' | 'shots';
+  scopeShotIds: string[];
+  scopeVersion: number;
+  externalInputs: Record<string, string>;
+  scriptRevisionId: string | null;
+  reserveBufferBps: number;
+  maxNodes: number;
 }
 
 export interface FreshnessDifference {
@@ -161,6 +181,8 @@ export interface FreshnessDifference {
   actual: string | number | null;
   message: string;
   nodeKey?: string;
+  /** Input slot the difference is located at, when it concerns one node input. */
+  slot?: string;
 }
 
 export interface FreshnessReport {
@@ -191,6 +213,23 @@ interface QuoteRow {
   budget_limit_at_quote: number | string | null;
   committed_at_quote: number | string | null;
   quoted_at: string | Date | null;
+  superseded_by_quote_id: string | null;
+  superseded_at: string | Date | null;
+}
+
+interface SelectionRow {
+  quote_id: string;
+  project_id: string;
+  package_ids: unknown;
+  versions: unknown;
+  shot_ids: unknown;
+  scope_mode: string;
+  scope_shot_ids: unknown;
+  scope_version: number | string;
+  external_inputs: unknown;
+  script_revision_id: string | null;
+  reserve_buffer_bps: number | string;
+  max_nodes: number | string;
 }
 
 interface NodeRow {
@@ -429,6 +468,26 @@ async function priceNode(
   }
   const failures: Array<Record<string, unknown>> = [];
   for (const route of candidates) {
+    // A classified route on an active channel is not enough: the model capability behind it must
+    // still be enabled for this project (or in trial for it), exactly as the freshness re-check
+    // demands at confirmation time, so a quote is never priced against a paused capability.
+    const model = splitRouteId(route.routeId, operation);
+    try {
+      await resolveRouteCapability(tx, {
+        channelId: route.channelId,
+        modelId: model.modelId,
+        modelVersion: model.modelVersion,
+        operation,
+        region: route.region,
+        projectId: input.projectId,
+      });
+    } catch (error) {
+      const reason = error instanceof DomainError && typeof error.details === 'object' && error.details !== null && 'code' in error.details
+        ? String((error.details as { code: unknown }).code)
+        : 'ROUTE_NOT_ENABLED';
+      failures.push({ channelId: route.channelId, region: route.region, reason, capability: route.routeId });
+      continue;
+    }
     const channel = await tx.query<{ rate_table_version: string | null }>(
       'SELECT rate_table_version FROM provider_channel WHERE id = ?',
       [route.channelId],
@@ -495,6 +554,31 @@ async function resolveAssetRevision(
   const byAsset = latest.rows[0];
   if (byAsset !== undefined) return assetRevisionHash(byAsset);
   return null;
+}
+
+/** Tolerant readers for json columns: SQLite returns text, PostgreSQL returns parsed json. */
+function parseJsonArray(value: unknown): string[] {
+  const parsed = typeof value === 'string' ? safeJson(value) : value;
+  if (!Array.isArray(parsed)) return [];
+  return parsed.filter((item): item is string => typeof item === 'string');
+}
+
+function parseJsonStringRecord(value: unknown): Record<string, string> {
+  const parsed = typeof value === 'string' ? safeJson(value) : value;
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return {};
+  const out: Record<string, string> = {};
+  for (const [key, raw] of Object.entries(parsed as Record<string, unknown>)) {
+    if (typeof raw === 'string') out[key] = raw;
+  }
+  return out;
+}
+
+function safeJson(value: string): unknown {
+  try {
+    return JSON.parse(value) as unknown;
+  } catch {
+    return null;
+  }
 }
 
 function assetRevisionHash(row: AssetRevisionRow): { assetRevisionId: string; contentHash: string } {
@@ -603,6 +687,28 @@ async function readStoredQuote(db: DbExecutor, quoteId: string): Promise<FrozenQ
     items,
     inputs,
     budget: await getBudgetSummary(db, quote.project_id),
+    selectionInputs: await readSelectionInputs(db, quoteId),
+    supersededByQuoteId: quote.superseded_by_quote_id ?? null,
+    supersededAt: iso(quote.superseded_at),
+  };
+}
+
+/** Reads the frozen selection snapshot; null for a quote created before P2-06. */
+async function readSelectionInputs(db: DbExecutor, quoteId: string): Promise<FrozenQuoteSelection | null> {
+  const rows = await db.query<SelectionRow>('SELECT * FROM quote_selection WHERE quote_id = ?', [quoteId]);
+  const row = rows.rows[0];
+  if (row === undefined) return null;
+  return {
+    packageIds: parseJsonArray(row.package_ids),
+    versions: parseJsonStringRecord(row.versions),
+    shotIds: row.shot_ids === null ? null : parseJsonArray(row.shot_ids),
+    scopeMode: row.scope_mode === 'shots' ? 'shots' : 'project',
+    scopeShotIds: parseJsonArray(row.scope_shot_ids),
+    scopeVersion: toNumber(row.scope_version),
+    externalInputs: parseJsonStringRecord(row.external_inputs),
+    scriptRevisionId: row.script_revision_id,
+    reserveBufferBps: toNumber(row.reserve_buffer_bps),
+    maxNodes: toNumber(row.max_nodes),
   };
 }
 
@@ -738,6 +844,29 @@ export async function freezeSkillQuote(db: Database, actor: Actor, input: Freeze
       ],
     );
 
+    // The selection itself is frozen next to the graph: a re-check re-compiles exactly this
+    // request (range, versions, external inputs, buffer, node limit), so a change in any of them is
+    // detected by digest instead of being guessed from the stored nodes.
+    await tx.query(
+      'INSERT INTO quote_selection (quote_id, project_id, package_ids, versions, shot_ids, scope_mode, scope_shot_ids, ' +
+        'scope_version, external_inputs, script_revision_id, reserve_buffer_bps, max_nodes) ' +
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [
+        quoteId,
+        input.projectId,
+        JSON.stringify([...input.packageIds].sort()),
+        JSON.stringify(input.versions ?? {}),
+        input.shotIds === undefined ? null : JSON.stringify([...new Set(input.shotIds)].sort()),
+        'project',
+        '[]',
+        0,
+        JSON.stringify(input.externalInputs ?? {}),
+        input.scriptRevisionId ?? null,
+        bufferBps,
+        maxNodes,
+      ],
+    );
+
     const nodeByKey = new Map(plan.nodes.map((node) => [node.nodeKey, node]));
     const itemByNode = new Map<string, string>();
     for (const entry of priced) {
@@ -808,6 +937,84 @@ export async function freezeSkillQuote(db: Database, actor: Actor, input: Freeze
   });
 }
 
+/**
+ * Re-compiles the frozen selection without storing anything and returns the resulting plan digest.
+ * A digest that differs from the one frozen in the quote means the world the quote was priced
+ * against moved: a shot, a binding, a script revision, a package release or an external input.
+ * Returns null when the selection can no longer be compiled at all (e.g. a package was revoked,
+ * which the caller reports separately), so a revocation is not misreported as a graph change.
+ */
+async function recompileSelectionDigest(db: DbExecutor, actor: Actor, quote: FrozenQuote): Promise<string | null> {
+  const selection = quote.selectionInputs;
+  if (selection === null) return null;
+  try {
+    const plan: CompiledPlan = await compileSkillPlan(db, actor, {
+      projectId: quote.projectId,
+      packageIds: selection.packageIds,
+      versions: selection.versions,
+      ...(selection.shotIds === null ? {} : { shotIds: selection.shotIds }),
+      externalInputs: selection.externalInputs,
+      ...(selection.scriptRevisionId === null ? {} : { scriptRevisionId: selection.scriptRevisionId }),
+      maxNodes: selection.maxNodes,
+    });
+    return plan.digest;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Re-quotes a frozen quote from its own selection snapshot (task P2-06).
+ *
+ * The new quote is built by exactly the same server-side pipeline as the original, from the frozen
+ * range, versions, external inputs, buffer and node limit, so the client never has to reconstruct
+ * the request. When the price or the graph moved, the old quote is marked as superseded in the same
+ * transaction, so it can never be confirmed afterwards. A quote that is already confirmed cannot be
+ * re-quoted: that work is reserved and must be settled, not re-priced.
+ */
+export async function requoteFrozenQuote(
+  db: Database,
+  actor: Actor,
+  input: { projectId: string; quoteId: string; ttlMinutes?: number; now?: Date },
+): Promise<FrozenQuote> {
+  const previous = await readFrozenQuote(db, actor, input.quoteId);
+  if (previous.projectId !== input.projectId) {
+    throw new DomainError('NOT_FOUND', 'quote not found in this project', { quoteId: input.quoteId, projectId: input.projectId });
+  }
+  if (previous.status === 'confirmed') {
+    throw new DomainError('CONFLICT', 'a confirmed quote is already reserved and cannot be re-quoted', {
+      code: 'QUOTE_ALREADY_CONFIRMED', quoteId: previous.id, quoteStatus: previous.status,
+    });
+  }
+  const selection = previous.selectionInputs;
+  if (selection === null) {
+    throw new DomainError('VALIDATION_FAILED', 'this quote has no frozen selection and cannot be re-quoted', {
+      code: 'QUOTE_SELECTION_MISSING', quoteId: previous.id,
+    });
+  }
+  const next = await freezeSkillQuote(db, actor, {
+    projectId: input.projectId,
+    packageIds: selection.packageIds,
+    ...(Object.keys(selection.versions).length === 0 ? {} : { versions: selection.versions }),
+    ...(selection.shotIds === null ? {} : { shotIds: selection.shotIds }),
+    ...(Object.keys(selection.externalInputs).length === 0 ? {} : { externalInputs: selection.externalInputs }),
+    ...(selection.scriptRevisionId === null ? {} : { scriptRevisionId: selection.scriptRevisionId }),
+    bufferBps: selection.reserveBufferBps,
+    maxNodes: selection.maxNodes,
+    ...(input.ttlMinutes === undefined ? {} : { ttlMinutes: input.ttlMinutes }),
+    ...(input.now === undefined ? {} : { now: input.now }),
+  });
+  // Only a quote that is still open can be superseded; a concurrent confirmation has already used
+  // it, so the link is left unset rather than overwriting the audit trail.
+  await db.transaction(async (tx) => {
+    await tx.query(
+      "UPDATE quote SET superseded_by_quote_id = ?, superseded_at = ? WHERE id = ? AND status = 'open' AND superseded_by_quote_id IS NULL",
+      [next.id, new Date().toISOString(), previous.id],
+    );
+  });
+  return next;
+}
+
 /** Reads one frozen quote. Members with budget visibility may see it; others may not. */
 export async function readFrozenQuote(db: DbExecutor, actor: Actor, quoteId: string): Promise<FrozenQuote> {
   const rows = await db.query<{ project_id: string }>('SELECT project_id FROM quote WHERE id = ?', [quoteId]);
@@ -828,6 +1035,12 @@ export async function checkFrozenQuoteFreshness(db: DbExecutor, actor: Actor, qu
   const role = await getProjectRole(db, quote.projectId, actor.userId);
   const permissionVersion = role === null ? null : permissionVersionFor(policy.policyVersion, role);
 
+  if (quote.supersededByQuoteId !== null) {
+    differences.push({
+      code: 'QUOTE_SUPERSEDED', field: 'supersededByQuoteId', expected: null, actual: quote.supersededByQuoteId,
+      message: '报价已被新的报价取代，需要按新报价确认',
+    });
+  }
   if (quote.status !== 'open') {
     differences.push({
       code: 'QUOTE_NOT_OPEN', field: 'status', expected: 'open', actual: quote.status,
@@ -897,6 +1110,77 @@ export async function checkFrozenQuoteFreshness(db: DbExecutor, actor: Actor, qu
       differences.push({
         code: 'ROUTE_CHANGED', field: 'route', expected: item.route, actual: null,
         message: '该节点使用的路由已不可用', ...(item.nodeKey === null ? {} : { nodeKey: item.nodeKey }),
+      });
+      continue;
+    }
+    // The classification row still exists, but the model behind the route may have moved: the
+    // capability can be paused, retired or in trial for other projects only, and the channel's
+    // rate table id may no longer match what was priced. Re-resolve the concrete route.
+    if (item.channelId !== null && item.modelId !== null && item.modelVersion !== null) {
+      try {
+        await resolveRouteCapability(db, {
+          channelId: item.channelId,
+          modelId: item.modelId,
+          modelVersion: item.modelVersion,
+          operation: item.operation,
+          region: item.region ?? '',
+          projectId: quote.projectId,
+        });
+      } catch (error) {
+        const code = error instanceof DomainError && typeof error.details === 'object' && error.details !== null && 'code' in error.details
+          ? String((error.details as { code: unknown }).code)
+          : 'ROUTE_NOT_ENABLED';
+        differences.push({
+          code: 'MODEL_CHANGED', field: 'capability', expected: item.route, actual: code,
+          message: '该节点使用的模型能力已不可用或不再对本项目开放',
+          ...(item.nodeKey === null ? {} : { nodeKey: item.nodeKey }),
+        });
+      }
+    }
+  }
+
+  // Asset edges point at an exact approved revision; if that revision is gone or its content
+  // changed (label, description, attributes) the priced input no longer holds.
+  for (const edge of quote.inputs) {
+    if (edge.source !== 'asset' || edge.assetRevisionId === null) continue;
+    const revision = await db.query<AssetRevisionRow & { attributes?: unknown }>(
+      'SELECT id, asset_id, revision_no, label, description FROM asset_revision WHERE id = ? AND project_id = ?',
+      [edge.assetRevisionId, quote.projectId],
+    );
+    const row = revision.rows[0];
+    if (row === undefined) {
+      differences.push({
+        code: 'ASSET_CHANGED', field: 'assetRevisionId', expected: edge.assetRevisionId, actual: null,
+        message: '引用的素材修订已不存在', nodeKey: edge.nodeKey, slot: edge.slot,
+      });
+      continue;
+    }
+    const nowHash = assetRevisionHash(row).contentHash;
+    if (edge.contentHash !== null && edge.contentHash !== nowHash) {
+      differences.push({
+        code: 'ASSET_CHANGED', field: 'contentHash', expected: edge.contentHash, actual: nowHash,
+        message: '引用的素材修订内容已变化', nodeKey: edge.nodeKey, slot: edge.slot,
+      });
+    }
+  }
+
+  // Shots that were priced: a shot that was removed, or a binding that was swapped to another
+  // asset revision, invalidates the frozen graph.
+  for (const shotId of quote.shotIds) {
+    const shot = await db.query<{ id: string }>('SELECT id FROM shot WHERE id = ? AND project_id = ?', [shotId, quote.projectId]);
+    if (shot.rows.length === 0) {
+      differences.push({
+        code: 'SHOT_CHANGED', field: 'shotId', expected: shotId, actual: null,
+        message: '报价中的镜头已不存在',
+      });
+    }
+  }
+  if (quote.selectionInputs !== null) {
+    const upstream = await recompileSelectionDigest(db, actor, quote);
+    if (upstream !== null && quote.skillPlanDigest !== null && upstream !== quote.skillPlanDigest) {
+      differences.push({
+        code: 'PLAN_CHANGED', field: 'skillPlanDigest', expected: quote.skillPlanDigest, actual: upstream,
+        message: '选中范围、镜头绑定、素材或脚本修订已变化，图与报价不一致',
       });
     }
   }

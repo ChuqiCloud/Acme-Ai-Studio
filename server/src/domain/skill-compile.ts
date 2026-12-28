@@ -608,7 +608,7 @@ function findCycle(adjacency: Map<string, string[]>, start: string): string[] {
  * compiled into a plan.
  */
 export async function compileSkillPlan(
-  db: Database,
+  db: DbExecutor,
   actor: Actor,
   input: CompiledPlanInput,
 ): Promise<CompiledPlan> {

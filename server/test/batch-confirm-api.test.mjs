@@ -217,6 +217,7 @@ test('P2-05 API: one confirmation reserves the whole batch, replays and refuses 
     assert.equal(restored.json().reservationId, batch.reservationId);
     assert.equal(restored.json().replayed, true);
     assert.equal(restored.json().nodes.length, batch.nodeCount);
+    assert.deepEqual(restored.json().outboxIds, batch.outboxIds, 'a reconnecting client sees the same dispatch row');
 
     const missing = await app.inject({
       method: 'GET', url: '/v1/projects/' + projectId + '/batch-confirmations/no-such-key',
@@ -255,14 +256,35 @@ test('P2-05 API: authority and input checks', async () => {
     const nowhere = await confirm(app, ownerAuth.token, projectId, 'no-such-quote', 'nowhere-1');
     assert.equal(nowhere.statusCode, 404, nowhere.body);
 
-    // The editor has budget_confirm but a different permission version than the owner who froze
-    // the quote: the quote must be re-issued for that actor instead of being confirmed under
-    // someone else's authority snapshot.
+    // The editor has budget_confirm, but the quote was frozen by the owner: the authority snapshot
+    // in the quote belongs to that actor, so the editor must get its own quote instead.
     const editor = await confirm(app, editorAuth.token, projectId, quote.id, 'edit-1');
     assert.equal(editor.statusCode, 409, editor.body);
-    const details = editor.json().error.details;
-    assert.equal(details.code, 'QUOTE_STALE');
-    assert.ok(details.differences.some((d) => d.code === 'PERMISSION_CHANGED'));
+    assert.equal(editor.json().error.details.code, 'ACTOR_MISMATCH');
+
+    // Two users with the same role are still distinct actors: a second editor cannot inherit the
+    // first one's frozen authority either.
+    const { createUserViaApi, loginViaApi } = await import('./helpers.mjs');
+    const editor2 = await createUserViaApi(ctx.inject, 'editor2', { password: 'editor2-password-123' });
+    const member = await ctx.inject({
+      method: 'PUT', url: '/v1/projects/' + projectId + '/members/' + editor2.id, payload: { role: 'editor' },
+    });
+    assert.equal(member.statusCode, 201, member.body);
+    const editor2Auth = await loginViaApi(app, 'editor2', 'editor2-password-123');
+    assert.equal(ctx.editorAuth.token.length > 0 && editor2Auth.token !== ctx.editorAuth.token, true);
+    const sameRole = await confirm(app, editor2Auth.token, projectId, quote.id, 'edit2-1');
+    assert.equal(sameRole.statusCode, 409, sameRole.body);
+    assert.equal(sameRole.json().error.details.code, 'ACTOR_MISMATCH');
+
+    // The generic quote path must not be able to reserve a frozen graph quote: it would skip the
+    // freshness re-check and the outbox intent that the batch endpoint writes.
+    const generic = await app.inject({
+      method: 'POST', url: '/v1/projects/' + projectId + '/budget/confirm',
+      headers: { authorization: 'Bearer ' + ownerAuth.token, 'idempotency-key': 'generic-1' },
+      payload: { quoteId: quote.id },
+    });
+    assert.equal(generic.statusCode, 409, generic.body);
+    assert.equal(generic.json().error.details.code, 'FROZEN_QUOTE_REQUIRES_BATCH_CONFIRMATION');
 
     // Nothing was reserved by any refused attempt.
     const n = await ctx.db.query('SELECT COUNT(*) AS n FROM budget_reservation WHERE project_id = ?', [projectId]);
@@ -373,6 +395,9 @@ test('P2-05 API: concurrent double-click with the same key reserves once', async
     assert.ok([200, 201].includes(b.statusCode), b.body);
     assert.equal(a.json().reservationId, b.json().reservationId);
     assert.deepEqual([a.json().replayed, b.json().replayed].sort(), [false, true]);
+    // Both callers see the same dispatch intent, whichever one created it.
+    assert.deepEqual(a.json().outboxIds, b.json().outboxIds);
+    assert.equal(a.json().outboxIds.length, 1);
     const reservations = await db.query('SELECT COUNT(*) AS n FROM budget_reservation WHERE project_id = ?', [projectId]);
     assert.equal(Number(reservations.rows[0].n), 1);
     const ledger = await db.query('SELECT COUNT(*) AS n FROM ledger_entry WHERE project_id = ?', [projectId]);

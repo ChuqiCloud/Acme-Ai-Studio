@@ -5,6 +5,7 @@ import { DomainError } from '../domain/errors.js';
 import { requireInstanceAdmin } from '../domain/identity.js';
 import { requireProjectPermission } from '../domain/projects.js';
 import { confirmFrozenQuoteBatch, readBatchConfirmation } from '../domain/batch-confirm.js';
+import { requoteFrozenQuote } from '../domain/frozen-quote.js';
 import {
   getSkillRelease,
   grantSkillToProject,
@@ -282,6 +283,20 @@ export function registerSkillRoutes(app: FastifyInstance, database: Database): v
     const report = await checkFrozenQuoteFreshness(database, actor, quoteId);
     if (report.projectId !== projectId) throw new DomainError('NOT_FOUND', 'quote not found in this project', { quoteId, projectId });
     return report;
+  });
+
+  app.post('/v1/projects/:projectId/skill-quotes/:quoteId/requote', async (request, reply) => {
+    const actor = requireActor(request);
+    const { projectId, quoteId } = request.params as { projectId: string; quoteId: string };
+    await requireProjectPermission(database, actor, projectId, 'content_write');
+    const body = bodyObject(request.body);
+    const quote = await requoteFrozenQuote(database, actor, {
+      projectId,
+      quoteId,
+      ...(body.ttlMinutes === undefined ? {} : { ttlMinutes: body.ttlMinutes as number }),
+    });
+    reply.code(201);
+    return quote;
   });
 
   app.post('/v1/projects/:projectId/skill-quotes/:quoteId/confirm', async (request, reply) => {

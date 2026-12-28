@@ -201,6 +201,18 @@ function blockingDifferences(report: FreshnessReport): FreshnessReport['differen
   return report.differences;
 }
 
+/**
+ * The outbox row written by the confirmation that created this reservation. A replay must report
+ * the same batch as the first call, so a reconnecting client sees one consistent dispatch id.
+ */
+async function outboxIdsFor(db: DbExecutor, reservationId: string): Promise<string[]> {
+  const rows = await db.query<{ id: string | number }>(
+    'SELECT id FROM outbox WHERE dedupe_key = ?',
+    ['batch.confirm:' + reservationId + ':' + BATCH_CONFIRM_VERSION],
+  );
+  return rows.rows.map((row) => String(row.id));
+}
+
 async function readReservation(tx: DbExecutor, projectId: string, idempotencyKey: string): Promise<ReservationRow | null> {
   const rows = await tx.query<ReservationRow>(
     'SELECT * FROM budget_reservation WHERE project_id = ? AND idempotency_key = ?',
@@ -271,14 +283,11 @@ export async function confirmFrozenQuoteBatch(db: Database, actor: Actor, input:
       });
     }
     const quote = await readFrozenQuote(db, actor, input.quoteId);
-    const outbox = await db.query<{ id: string | number }>(
-      'SELECT id FROM outbox WHERE dedupe_key = ?', ['batch.confirm:' + existing.id + ':' + BATCH_CONFIRM_VERSION],
-    );
     return toConfirmation({
       quote,
       reservation: existing,
       nodes: buildBatchNodes(quote),
-      outboxIds: outbox.rows[0] ? [String(outbox.rows[0].id)] : [],
+      outboxIds: await outboxIdsFor(db, existing.id),
       replayed: true,
       budget: quote.budget,
     });
@@ -311,12 +320,17 @@ export async function confirmFrozenQuoteBatch(db: Database, actor: Actor, input:
         quote: replayQuote,
         reservation: concurrent,
         nodes: buildBatchNodes(replayQuote),
-        outboxIds: [],
+        outboxIds: await outboxIdsFor(tx, concurrent.id),
         replayed: true,
         budget: replayQuote.budget,
       });
     }
 
+    if (quote.actorUserId !== null && quote.actorUserId !== actor.userId) {
+      throw new DomainError('CONFLICT', 'the quote was frozen by another actor; request a new quote for this account', {
+        code: 'ACTOR_MISMATCH', quoteId: quote.id, quoteActorUserId: quote.actorUserId, actorUserId: actor.userId,
+      });
+    }
     if (quote.status === 'confirmed') {
       // One quote reserves once. A second key must not create a second hold for the same work;
       // a replay of the original key was already returned above.
@@ -436,7 +450,7 @@ export async function readBatchConfirmation(db: Database, actor: Actor, projectI
     quote,
     reservation,
     nodes: buildBatchNodes(quote),
-    outboxIds: [],
+    outboxIds: await outboxIdsFor(db, reservation.id),
     replayed: true,
     budget: quote.budget,
   });

@@ -397,6 +397,15 @@ export async function confirmQuote(
     if (quote.status !== 'open') {
       throw new DomainError('CONFLICT', `quote is ${quote.status}`, { status: quote.status });
     }
+    // A frozen graph quote carries its own re-check contract (P2-05 / P2-06). It may only be
+    // confirmed through the batch endpoint, which re-checks freshness and writes the outbox row;
+    // the generic quote path would reserve it without either.
+    const frozen = await tx.query<{ skill_plan_digest: string | null }>('SELECT skill_plan_digest FROM quote WHERE id = ?', [input.quoteId]);
+    if (frozen.rows[0]?.skill_plan_digest != null) {
+      throw new DomainError('CONFLICT', 'a frozen skill quote must be confirmed through the batch endpoint', {
+        code: 'FROZEN_QUOTE_REQUIRES_BATCH_CONFIRMATION', quoteId: input.quoteId,
+      });
+    }
     if (Date.parse(quote.expiresAt) <= now.getTime()) {
       throw new DomainError('CONFLICT', 'quote has expired', { expiresAt: quote.expiresAt });
     }
