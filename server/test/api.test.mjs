@@ -147,6 +147,20 @@ test('openapi document is 3.1 and lists probes plus the error schema', async () 
     assert.ok(doc.components.schemas.ClassifyRouteRequest);
     assert.ok(doc.components.schemas.AllowedRoute);
     assert.ok(doc.components.schemas.AllowedRouteList);
+    assert.ok(doc.paths['/v1/admin/skills']);
+    assert.ok(doc.paths['/v1/admin/skills/import']);
+    assert.ok(doc.paths['/v1/admin/skills/{releaseId}']);
+    assert.ok(doc.paths['/v1/admin/skills/{releaseId}/status']);
+    assert.ok(doc.paths['/v1/admin/skills/{releaseId}/audit']);
+    assert.ok(doc.paths['/v1/admin/skill-grants']);
+    assert.ok(doc.paths['/v1/admin/skill-grants/revoke']);
+    assert.ok(doc.paths['/v1/admin/skill-pins']);
+    assert.ok(doc.paths['/v1/admin/skill-pins/{projectId}/{packageId}']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/skills']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/skills/{packageId}']);
+    for (const name of ['SkillRelease', 'SkillReleaseList', 'ImportSkillRequest', 'SkillStatusRequest', 'SkillGrant', 'SkillGrantList', 'SkillGrantResult', 'GrantSkillRequest', 'RevokeSkillGrantRequest', 'SkillPin', 'SkillPinList', 'SkillPinResult', 'PinSkillRequest', 'SkillUnpinResult', 'SkillAudit', 'SkillAuditList', 'VisibleSkillVersion', 'VisibleSkill', 'ProjectSkillList']) {
+      assert.ok(doc.components.schemas[name], 'missing schema ' + name);
+    }
     assert.ok(doc.components.schemas.ErrorEnvelope);
     assert.ok(doc.components.schemas.User);
     assert.ok(doc.components.schemas.AuthResult);

@@ -1,0 +1,209 @@
+import type { FastifyInstance } from 'fastify';
+import type { Database } from '../db/database.js';
+import { requireActor } from '../auth.js';
+import { DomainError } from '../domain/errors.js';
+import { requireInstanceAdmin } from '../domain/identity.js';
+import { requireProjectPermission } from '../domain/projects.js';
+import {
+  getSkillRelease,
+  grantSkillToProject,
+  importSkillRelease,
+  listProjectSkills,
+  listSkillAudit,
+  listSkillGrants,
+  listSkillPins,
+  listSkillReleases,
+  pinSkillRelease,
+  resolveEffectiveSkill,
+  revokeSkillGrant,
+  setSkillReleaseStatus,
+  unpinSkillRelease,
+  type ImportSkillInput,
+} from '../domain/skills.js';
+
+function bodyObject(value: unknown): Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new DomainError('VALIDATION_FAILED', 'request body must be a JSON object');
+  }
+  return value as Record<string, unknown>;
+}
+
+function requireString(value: unknown, field: string): string {
+  if (typeof value !== 'string') throw new DomainError('VALIDATION_FAILED', field + ' is required');
+  return value;
+}
+
+function optionalObject(value: unknown, field: string): Record<string, unknown> | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new DomainError('VALIDATION_FAILED', field + ' must be a JSON object');
+  }
+  return value as Record<string, unknown>;
+}
+
+function parseImportBody(body: Record<string, unknown>): ImportSkillInput {
+  const manifest = optionalObject(body.manifest, 'manifest');
+  return {
+    ...(typeof body.packageId === 'string' ? { packageId: body.packageId } : {}),
+    ...(typeof body.id === 'string' ? { id: body.id } : {}),
+    version: requireString(body.version, 'version'),
+    ...(typeof body.title === 'string' ? { title: body.title } : {}),
+    ...(typeof body.description === 'string' ? { description: body.description } : {}),
+    kind: requireString(body.kind, 'kind'),
+    ...(typeof body.scope === 'string' ? { scope: body.scope } : {}),
+    ...(Array.isArray(body.tools) ? { tools: body.tools as string[] } : {}),
+    ...(Array.isArray(body.requires) ? { requires: body.requires as string[] } : {}),
+    ...(Array.isArray(body.provides) ? { provides: body.provides as string[] } : {}),
+    ...(Array.isArray(body.permissions) ? { permissions: body.permissions as string[] } : {}),
+    ...(body.steps === undefined ? {} : { steps: body.steps }),
+    ...(typeof body.instructions === 'string' ? { instructions: body.instructions } : {}),
+    ...(typeof body.source === 'string' ? { source: body.source } : {}),
+    ...(typeof body.license === 'string' ? { license: body.license } : {}),
+    ...(typeof body.contentHash === 'string' ? { contentHash: body.contentHash } : {}),
+    ...(manifest === undefined ? {} : { manifest }),
+    ...(typeof body.status === 'string' ? { status: body.status } : {}),
+  };
+}
+
+/**
+ * P1-09 Skill registry routes.
+ *
+ * Instance administrator only:
+ *   GET/POST /v1/admin/skills/import, GET /v1/admin/skills, GET /v1/admin/skills/{releaseId},
+ *   POST /v1/admin/skills/{releaseId}/status, GET /v1/admin/skills/{releaseId}/audit,
+ *   GET/POST /v1/admin/skill-grants, POST /v1/admin/skill-grants/revoke,
+ *   GET/POST /v1/admin/skill-pins, DELETE /v1/admin/skill-pins/{projectId}/{packageId}.
+ * Project members (read permission):
+ *   GET /v1/projects/{projectId}/skills, GET /v1/projects/{projectId}/skills/{packageId}.
+ */
+export function registerSkillRoutes(app: FastifyInstance, database: Database): void {
+  app.get('/v1/admin/skills', async (request) => {
+    requireInstanceAdmin(requireActor(request));
+    const query = request.query as Record<string, unknown>;
+    return {
+      releases: await listSkillReleases(database, {
+        ...(typeof query.packageId === 'string' && query.packageId.length > 0 ? { packageId: query.packageId } : {}),
+        ...(typeof query.status === 'string' && query.status.length > 0 ? { status: query.status } : {}),
+        ...(typeof query.origin === 'string' && query.origin.length > 0 ? { origin: query.origin } : {}),
+      }),
+    };
+  });
+
+  app.post('/v1/admin/skills/import', async (request, reply) => {
+    const actor = requireActor(request);
+    requireInstanceAdmin(actor);
+    const release = await importSkillRelease(database, actor, parseImportBody(bodyObject(request.body)));
+    reply.code(201);
+    return release;
+  });
+
+  app.get('/v1/admin/skills/:releaseId', async (request) => {
+    requireInstanceAdmin(requireActor(request));
+    const { releaseId } = request.params as { releaseId: string };
+    return getSkillRelease(database, releaseId);
+  });
+
+  app.post('/v1/admin/skills/:releaseId/status', async (request) => {
+    const actor = requireActor(request);
+    requireInstanceAdmin(actor);
+    const { releaseId } = request.params as { releaseId: string };
+    const body = bodyObject(request.body);
+    return setSkillReleaseStatus(database, actor, {
+      releaseId,
+      status: requireString(body.status, 'status'),
+      ...(body.note === undefined ? {} : { note: body.note as string }),
+    });
+  });
+
+  app.get('/v1/admin/skills/:releaseId/audit', async (request) => {
+    requireInstanceAdmin(requireActor(request));
+    const { releaseId } = request.params as { releaseId: string };
+    await getSkillRelease(database, releaseId);
+    return { audit: await listSkillAudit(database, { releaseId }) };
+  });
+
+  app.get('/v1/admin/skill-grants', async (request) => {
+    requireInstanceAdmin(requireActor(request));
+    const query = request.query as Record<string, unknown>;
+    return {
+      grants: await listSkillGrants(database, {
+        ...(typeof query.projectId === 'string' && query.projectId.length > 0 ? { projectId: query.projectId } : {}),
+        ...(typeof query.releaseId === 'string' && query.releaseId.length > 0 ? { releaseId: query.releaseId } : {}),
+      }),
+    };
+  });
+
+  app.post('/v1/admin/skill-grants', async (request, reply) => {
+    const actor = requireActor(request);
+    requireInstanceAdmin(actor);
+    const body = bodyObject(request.body);
+    const result = await grantSkillToProject(database, actor, {
+      projectId: requireString(body.projectId, 'projectId'),
+      releaseId: requireString(body.releaseId, 'releaseId'),
+      ...(body.note === undefined ? {} : { note: body.note as string }),
+    });
+    if (result.changed) reply.code(201);
+    return result;
+  });
+
+  app.post('/v1/admin/skill-grants/revoke', async (request) => {
+    const actor = requireActor(request);
+    requireInstanceAdmin(actor);
+    const body = bodyObject(request.body);
+    return revokeSkillGrant(database, actor, {
+      projectId: requireString(body.projectId, 'projectId'),
+      releaseId: requireString(body.releaseId, 'releaseId'),
+      ...(body.note === undefined ? {} : { note: body.note as string }),
+    });
+  });
+
+  app.get('/v1/admin/skill-pins', async (request) => {
+    requireInstanceAdmin(requireActor(request));
+    const query = request.query as Record<string, unknown>;
+    const projectId = typeof query.projectId === 'string' && query.projectId.length > 0 ? query.projectId : undefined;
+    if (projectId === undefined) throw new DomainError('VALIDATION_FAILED', 'projectId query parameter is required');
+    return { pins: await listSkillPins(database, projectId) };
+  });
+
+  app.post('/v1/admin/skill-pins', async (request, reply) => {
+    const actor = requireActor(request);
+    requireInstanceAdmin(actor);
+    const body = bodyObject(request.body);
+    const result = await pinSkillRelease(database, actor, {
+      projectId: requireString(body.projectId, 'projectId'),
+      releaseId: requireString(body.releaseId, 'releaseId'),
+      ...(body.note === undefined ? {} : { note: body.note as string }),
+    });
+    if (result.changed) reply.code(201);
+    return result;
+  });
+
+  app.delete('/v1/admin/skill-pins/:projectId/:packageId', async (request) => {
+    const actor = requireActor(request);
+    requireInstanceAdmin(actor);
+    const { projectId, packageId } = request.params as { projectId: string; packageId: string };
+    const query = request.query as Record<string, unknown>;
+    return unpinSkillRelease(database, actor, {
+      projectId, packageId,
+      ...(typeof query.note === 'string' ? { note: query.note } : {}),
+    });
+  });
+
+  app.get('/v1/projects/:projectId/skills', async (request) => {
+    const actor = requireActor(request);
+    const { projectId } = request.params as { projectId: string };
+    return listProjectSkills(database, actor, projectId);
+  });
+
+  app.get('/v1/projects/:projectId/skills/:packageId', async (request) => {
+    const actor = requireActor(request);
+    const { projectId, packageId } = request.params as { projectId: string; packageId: string };
+    const query = request.query as Record<string, unknown>;
+    await requireProjectPermission(database, actor, projectId, 'read');
+    const version = typeof query.version === 'string' && query.version.length > 0 ? query.version : undefined;
+    return resolveEffectiveSkill(database, {
+      projectId, packageId,
+      ...(version === undefined ? {} : { version }),
+    });
+  });
+}

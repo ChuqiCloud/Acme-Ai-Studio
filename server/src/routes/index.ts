@@ -6,3 +6,4 @@ export { registerContentRoutes } from './content.js';
 export { registerMediaRoutes } from './media.js';
 export { registerChannelRoutes } from './admin.js';
 export { registerEgressRoutes } from './egress.js';
+export { registerSkillRoutes } from './skills.js';
