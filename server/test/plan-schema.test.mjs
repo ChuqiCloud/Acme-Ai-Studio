@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { createSqliteDatabase } from '../dist/db/sqlite.js';
 import { createPostgresDatabase } from '../dist/db/postgres.js';
@@ -252,13 +252,16 @@ test('sqlite: P2-02 plan schemas, locked content and preserved drafts contract',
 
 const pgUrl = process.env.DATABASE_URL && !/^sqlite:/i.test(process.env.DATABASE_URL) ? process.env.DATABASE_URL : undefined;
 test('postgres: P2-02 plan schemas, locked content and preserved drafts contract', { skip: !pgUrl }, async () => {
-  const pool = new pg.Pool({ connectionString: pgUrl });
-  const db = createPostgresDatabase(pool);
-  await db.migrate();
+  const schema = 'acme_plan_' + randomUUID().replace(/-/g, '').slice(0, 12);
+  const admin = new pg.Pool({ connectionString: pgUrl });
+  await admin.query('CREATE SCHEMA ' + schema);
+  const db = createPostgresDatabase(pgUrl, { options: '-c search_path=' + schema });
   try {
-    await db.query('TRUNCATE agent_draft_attempt, plan_locked_fact, plan_locked_span, conversation_plan, conversation_event, conversation_turn, conversation_message, conversation, agent_tool_audit, agent_planning_config_audit, project_member, script_paragraph, script_revision, episode, project, app_user CASCADE');
+    await db.migrate();
     await runContract(db, 'postgres');
   } finally {
-    await pool.end();
+    await db.close();
+    await admin.query('DROP SCHEMA IF EXISTS ' + schema + ' CASCADE');
+    await admin.end();
   }
 });
