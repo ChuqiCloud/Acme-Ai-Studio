@@ -224,6 +224,10 @@ export class MockVendorCore {
     }
     job.pollCount += 1;
     const behavior = { ...this.defaults };
+    if (job.state === 'expired') {
+      this.record('poll', 'expired', requestId);
+      return { status: 410, body: { error: { code: 'RESULT_EXPIRED', message: 'result URL expired' }, request_id: requestId, status: 'expired' } };
+    }
     if (job.state === 'cancelled') {
       this.record('poll', 'cancelled', requestId);
       return { status: 200, body: { request_id: requestId, status: 'cancelled' } };

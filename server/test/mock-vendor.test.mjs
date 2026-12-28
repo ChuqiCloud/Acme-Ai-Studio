@@ -97,6 +97,10 @@ test('expired result URL returns 410 and media becomes unavailable', async () =>
     const token = createHash('sha256').update('media:' + created.request_id).digest('hex').slice(0, 24);
     const media = await fetch(url + '/media/' + token);
     assert.equal(media.status, 410);
+    // Repeated polls after expiry must stay 410 instead of regressing to running.
+    const again = await fetch(url + '/v1/videos/' + created.request_id);
+    assert.equal(again.status, 410);
+    assert.equal((await again.json()).status, 'expired');
   } finally {
     await app.close();
   }

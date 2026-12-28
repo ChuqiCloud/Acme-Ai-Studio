@@ -46,6 +46,7 @@ export function createMockVendorApp(options: MockVendorOptions = {}): MockVendor
         try {
           await fetch(target.url, {
             method: 'POST',
+            redirect: 'manual',
             headers: {
               'content-type': 'application/json',
               'x-mock-event': event.eventId,

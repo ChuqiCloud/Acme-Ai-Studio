@@ -20,23 +20,19 @@ const REQUEST_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
 
 export function buildApp(options: AppOptions = {}): FastifyInstance {
   const version = options.version ?? '0.1.0';
-  const sink = options.logSink;
+  const sink = options.logSink ?? { write: (line: string) => { process.stdout.write(line); } };
   const loggerOptions = {
     level: options.logLevel ?? 'info',
     redact: { paths: REDACT_PATHS, censor: '[redacted]' },
-    ...(sink
-      ? {
-          stream: {
-            write(line: string) {
-              try {
-                sink.write(JSON.stringify(scrub(JSON.parse(line))) + '\n');
-              } catch {
-                sink.write(scrubText(line));
-              }
-            },
-          },
+    stream: {
+      write(line: string) {
+        try {
+          sink.write(JSON.stringify(scrub(JSON.parse(line))) + '\n');
+        } catch {
+          sink.write(scrubText(line));
         }
-      : {}),
+      },
+    },
   };
   const serverOptions: FastifyServerOptions = {
     logger: options.logger === false ? false : loggerOptions,

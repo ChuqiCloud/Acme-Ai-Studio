@@ -115,6 +115,31 @@ test('actual request logs are scrubbed: no bearer token, api key or prompt text 
   }
 });
 
+test('the default logger path (no injected sink) also writes scrubbed lines to stdout', async () => {
+  const captured = [];
+  const originalWrite = process.stdout.write.bind(process.stdout);
+  process.stdout.write = (chunk, ...rest) => {
+    captured.push(String(chunk));
+    return originalWrite(chunk, ...rest);
+  };
+  const app = buildApp({ logger: true, logLevel: 'info' });
+  app.get('/v1/_default-probe', async (request) => {
+    request.log.info({ prompt: '默认日志流里的提示词', authorization: 'Bearer stdout-secret' }, 'default stream line');
+    return { ok: true };
+  });
+  try {
+    const res = await app.inject({ method: 'GET', url: '/v1/_default-probe' });
+    assert.equal(res.statusCode, 200);
+    const all = captured.join('');
+    assert.ok(all.includes('/v1/_default-probe') || all.includes('default stream line'), 'expected default logger output');
+    assert.ok(!all.includes('默认日志流里的提示词'), 'prompt text leaked to default stdout stream');
+    assert.ok(!all.includes('stdout-secret'), 'bearer token leaked to default stdout stream');
+  } finally {
+    process.stdout.write = originalWrite;
+    await app.close();
+  }
+});
+
 test('log scrubbing removes bearer tokens, api keys, signed URLs and prompt fields', () => {
   assert.equal(scrubText('Authorization: Bearer abc.def-123'), 'Authorization: Bearer [redacted]');
   assert.equal(scrubText('key sk-abcdefghijklmnopqrstuvwxyz'), 'key [redacted-key]');
