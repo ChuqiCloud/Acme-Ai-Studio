@@ -480,6 +480,332 @@ export function buildOpenApi(version: string) {
           },
         },
       },
+      '/v1/projects/{projectId}/episodes': {
+        get: {
+          operationId: 'listEpisodes',
+          summary: 'List episodes of a project ordered by episode number.',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'Episode list', content: json('EpisodeList') },
+            '403': { description: 'Project read permission required', content: json('ErrorEnvelope') },
+          },
+        },
+        post: {
+          operationId: 'createEpisode',
+          summary: 'Create an episode. episodeNo defaults to the next free number in the project.',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          requestBody: { required: true, content: json('CreateEpisodeRequest') },
+          responses: {
+            '201': { description: 'Episode created', content: json('Episode') },
+            '400': { description: 'Validation failed', content: json('ErrorEnvelope') },
+            '409': { description: 'Episode number already exists', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/episodes/{episodeId}': {
+        get: {
+          operationId: 'getEpisode',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'episodeId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          responses: {
+            '200': { description: 'Episode', content: json('Episode') },
+            '404': { description: 'Episode not found in this project', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/scenes': {
+        get: {
+          operationId: 'listScenes',
+          summary: 'List scenes of a project, optionally filtered by episodeId.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'episodeId', in: 'query', required: false, schema: { type: 'string' } },
+          ],
+          responses: {
+            '200': { description: 'Scene list', content: json('SceneList') },
+          },
+        },
+        post: {
+          operationId: 'createScene',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          requestBody: { required: true, content: json('CreateSceneRequest') },
+          responses: {
+            '201': { description: 'Scene created', content: json('Scene') },
+            '400': { description: 'Validation failed', content: json('ErrorEnvelope') },
+            '409': { description: 'Scene number already exists in this episode', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/scenes/{sceneId}': {
+        get: {
+          operationId: 'getScene',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'sceneId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          responses: {
+            '200': { description: 'Scene', content: json('Scene') },
+            '404': { description: 'Scene not found in this project', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/script-revisions': {
+        get: {
+          operationId: 'listScriptRevisions',
+          summary: 'List immutable script revisions with their paragraphs, optionally filtered by episodeId.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'episodeId', in: 'query', required: false, schema: { type: 'string' } },
+          ],
+          responses: {
+            '200': { description: 'Script revision list', content: json('ScriptRevisionList') },
+          },
+        },
+        post: {
+          operationId: 'createScriptRevision',
+          summary: 'Append a new immutable script revision with ordered paragraphs. Rewrites keep the old revision.',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          requestBody: { required: true, content: json('CreateScriptRevisionRequest') },
+          responses: {
+            '201': { description: 'Script revision created', content: json('ScriptRevision') },
+            '400': { description: 'Validation failed', content: json('ErrorEnvelope') },
+            '404': { description: 'Episode or parent revision not found', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/script-revisions/{revisionId}': {
+        get: {
+          operationId: 'getScriptRevision',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'revisionId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          responses: {
+            '200': { description: 'Script revision with paragraphs', content: json('ScriptRevision') },
+            '404': { description: 'Revision not found in this project', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/script-revisions/{revisionId}/paragraphs/{paragraphId}/usages': {
+        get: {
+          operationId: 'listParagraphUsages',
+          summary: 'Reverse lookup: shots that cite this paragraph of the script revision.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'revisionId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'paragraphId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          responses: {
+            '200': { description: 'Paragraph text and citing shots', content: json('ParagraphUsages') },
+            '404': { description: 'Paragraph not found in this project revision', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/media-objects': {
+        get: {
+          operationId: 'listMediaObjects',
+          summary: 'List immutable media objects (metadata only; bytes stay private behind the file download route).',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'Media object list', content: json('MediaObjectList') },
+          },
+        },
+        post: {
+          operationId: 'createMediaObject',
+          summary: 'Register an immutable media object for an already stored project file (checksum and size are copied from the file).',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          requestBody: { required: true, content: json('CreateMediaObjectRequest') },
+          responses: {
+            '201': { description: 'Media object created', content: json('MediaObject') },
+            '400': { description: 'Validation failed', content: json('ErrorEnvelope') },
+            '409': { description: 'A media object already exists for this file', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/media-objects/{mediaObjectId}': {
+        get: {
+          operationId: 'getMediaObject',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'mediaObjectId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          responses: {
+            '200': { description: 'Media object', content: json('MediaObject') },
+            '404': { description: 'Media object not found in this project', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/assets': {
+        get: {
+          operationId: 'listAssets',
+          summary: 'List the asset library with every immutable revision, optionally filtered by kind.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'kind', in: 'query', required: false, schema: { $ref: '#/components/schemas/AssetKind' } },
+          ],
+          responses: {
+            '200': { description: 'Asset list', content: json('AssetList') },
+          },
+        },
+        post: {
+          operationId: 'createAsset',
+          summary: 'Create an asset with its first immutable revision.',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          requestBody: { required: true, content: json('CreateAssetRequest') },
+          responses: {
+            '201': { description: 'Asset created', content: json('Asset') },
+            '400': { description: 'Validation failed', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/assets/{assetId}': {
+        get: {
+          operationId: 'getAsset',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'assetId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          responses: {
+            '200': { description: 'Asset with revisions', content: json('Asset') },
+            '404': { description: 'Asset not found in this project', content: json('ErrorEnvelope') },
+          },
+        },
+        patch: {
+          operationId: 'updateAsset',
+          summary: 'Rename or redescribe the asset library entry. Existing revisions are never altered.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'assetId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          requestBody: { required: true, content: json('UpdateAssetRequest') },
+          responses: {
+            '200': { description: 'Asset updated', content: json('Asset') },
+            '404': { description: 'Asset not found in this project', content: json('ErrorEnvelope') },
+          },
+        },
+        delete: {
+          operationId: 'deleteAsset',
+          summary: 'Delete an asset only when no shot binds any of its revisions; otherwise 409 with the referencing shots.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'assetId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          responses: {
+            '200': { description: 'Asset deleted' },
+            '404': { description: 'Asset not found in this project', content: json('ErrorEnvelope') },
+            '409': { description: 'Asset is referenced by shots (ASSET_IN_USE)', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/assets/{assetId}/revisions': {
+        get: {
+          operationId: 'listAssetRevisions',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'assetId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          responses: {
+            '200': { description: 'Asset revision list', content: json('AssetRevisionList') },
+          },
+        },
+        post: {
+          operationId: 'createAssetRevision',
+          summary: 'Append an immutable asset revision referencing immutable media objects.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'assetId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          requestBody: { required: true, content: json('CreateAssetRevisionRequest') },
+          responses: {
+            '201': { description: 'Asset revision created', content: json('AssetRevision') },
+            '400': { description: 'Validation failed', content: json('ErrorEnvelope') },
+            '404': { description: 'Asset or media object not found', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/asset-revisions/{revisionId}': {
+        get: {
+          operationId: 'getAssetRevision',
+          summary: 'Read one asset revision together with the shots that bind it.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'revisionId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          responses: {
+            '200': { description: 'Asset revision with referencedByShots', content: json('AssetRevisionDetail') },
+            '404': { description: 'Asset revision not found in this project', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/shots': {
+        get: {
+          operationId: 'listShots',
+          summary: 'List shots ordered by stable shot number, optionally filtered by sceneId, episodeId or status.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'sceneId', in: 'query', required: false, schema: { type: 'string' } },
+            { name: 'episodeId', in: 'query', required: false, schema: { type: 'string' } },
+            { name: 'status', in: 'query', required: false, schema: { $ref: '#/components/schemas/ShotStatus' } },
+          ],
+          responses: {
+            '200': { description: 'Shot list', content: json('ShotList') },
+          },
+        },
+        post: {
+          operationId: 'createShot',
+          summary: 'Create a shot with a stable id and readable shotNo (auto-assigned when omitted), optional source spans and asset bindings.',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          requestBody: { required: true, content: json('CreateShotRequest') },
+          responses: {
+            '201': { description: 'Shot created', content: json('Shot') },
+            '400': { description: 'Validation failed', content: json('ErrorEnvelope') },
+            '409': { description: 'Shot number already exists', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/shots/{shotId}': {
+        get: {
+          operationId: 'getShot',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'shotId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          responses: {
+            '200': { description: 'Shot with source spans and bindings', content: json('Shot') },
+            '404': { description: 'Shot not found in this project', content: json('ErrorEnvelope') },
+          },
+        },
+        patch: {
+          operationId: 'updateShot',
+          summary: 'Optimistic edit: requires expectedLockVersion. A stale version returns 409 with changedFields and currentValues.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'shotId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          requestBody: { required: true, content: json('UpdateShotRequest') },
+          responses: {
+            '200': { description: 'Shot updated and a revision appended', content: json('Shot') },
+            '400': { description: 'Validation failed', content: json('ErrorEnvelope') },
+            '404': { description: 'Shot not found in this project', content: json('ErrorEnvelope') },
+            '409': { description: 'Version conflict with changed fields (VERSION_CONFLICT)', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/shots/{shotId}/revisions': {
+        get: {
+          operationId: 'listShotRevisions',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'shotId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          responses: {
+            '200': { description: 'Immutable shot revisions', content: json('ShotRevisionList') },
+            '404': { description: 'Shot not found in this project', content: json('ErrorEnvelope') },
+          },
+        },
+      },
     },
     components: {
       schemas: {
@@ -1066,6 +1392,298 @@ export function buildOpenApi(version: string) {
             contentType: { type: 'string' },
             contentBase64: { type: 'string' },
           },
+        },
+        ShotStatus: { type: 'string', enum: ['planned', 'review', 'approved', 'archived'] },
+        AssetKind: { type: 'string', enum: ['character', 'costume', 'scene', 'prop'] },
+        BindingRole: { type: 'string', enum: ['character', 'costume', 'scene', 'prop'] },
+        MediaRole: { type: 'string', enum: ['original', 'reference', 'proxy'] },
+        Episode: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id', 'projectId', 'episodeNo', 'title', 'createdAt', 'updatedAt'],
+          properties: {
+            id: { type: 'string' }, projectId: { type: 'string' }, episodeNo: { type: 'integer' }, title: { type: 'string' },
+            createdAt: { type: 'string' }, updatedAt: { type: 'string' },
+          },
+        },
+        EpisodeList: {
+          type: 'object', additionalProperties: false, required: ['episodes'],
+          properties: { episodes: { type: 'array', items: { $ref: '#/components/schemas/Episode' } } },
+        },
+        CreateEpisodeRequest: {
+          type: 'object', additionalProperties: false, required: ['title'],
+          properties: { title: { type: 'string', maxLength: 200 }, episodeNo: { type: 'integer', minimum: 1 } },
+        },
+        Scene: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id', 'projectId', 'episodeId', 'sceneNo', 'title', 'location', 'timeOfDay', 'description', 'createdAt', 'updatedAt'],
+          properties: {
+            id: { type: 'string' }, projectId: { type: 'string' }, episodeId: { type: 'string' }, sceneNo: { type: 'integer' },
+            title: { type: 'string' }, location: { type: 'string' }, timeOfDay: { type: 'string' }, description: { type: 'string' },
+            createdAt: { type: 'string' }, updatedAt: { type: 'string' },
+          },
+        },
+        SceneList: {
+          type: 'object', additionalProperties: false, required: ['scenes'],
+          properties: { scenes: { type: 'array', items: { $ref: '#/components/schemas/Scene' } } },
+        },
+        CreateSceneRequest: {
+          type: 'object', additionalProperties: false, required: ['episodeId', 'title'],
+          properties: {
+            episodeId: { type: 'string' }, sceneNo: { type: 'integer', minimum: 1 }, title: { type: 'string', maxLength: 200 },
+            location: { type: 'string' }, timeOfDay: { type: 'string' }, description: { type: 'string' },
+          },
+        },
+        ScriptParagraph: {
+          type: 'object', additionalProperties: false, required: ['paragraphId', 'ordinal', 'text', 'textHash'],
+          properties: {
+            paragraphId: { type: 'string' }, ordinal: { type: 'integer' }, text: { type: 'string' },
+            textHash: { type: 'string', pattern: '^[0-9a-f]{64}$' },
+          },
+        },
+        ScriptRevision: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id', 'projectId', 'episodeId', 'revisionNo', 'parentRevisionId', 'title', 'summary', 'createdBy', 'createdAt', 'paragraphs'],
+          properties: {
+            id: { type: 'string' }, projectId: { type: 'string' }, episodeId: { type: 'string' }, revisionNo: { type: 'integer' },
+            parentRevisionId: { type: ['string', 'null'] }, title: { type: 'string' }, summary: { type: 'string' },
+            createdBy: { type: ['string', 'null'] }, createdAt: { type: 'string' },
+            paragraphs: { type: 'array', items: { $ref: '#/components/schemas/ScriptParagraph' } },
+          },
+        },
+        ScriptRevisionList: {
+          type: 'object', additionalProperties: false, required: ['revisions'],
+          properties: { revisions: { type: 'array', items: { $ref: '#/components/schemas/ScriptRevision' } } },
+        },
+        CreateScriptRevisionRequest: {
+          type: 'object', additionalProperties: false, required: ['episodeId', 'paragraphs'],
+          properties: {
+            episodeId: { type: 'string' }, parentRevisionId: { type: ['string', 'null'] }, title: { type: 'string' }, summary: { type: 'string' },
+            paragraphs: {
+              type: 'array', minItems: 1, maxItems: 500,
+              items: {
+                type: 'object', additionalProperties: false, required: ['text'],
+                properties: { paragraphId: { type: 'string' }, text: { type: 'string', minLength: 1, maxLength: 50000 } },
+              },
+            },
+          },
+        },
+        ParagraphUsages: {
+          type: 'object', additionalProperties: false, required: ['revisionId', 'paragraphId', 'text', 'shots'],
+          properties: {
+            revisionId: { type: 'string' }, paragraphId: { type: 'string' }, text: { type: 'string' },
+            shots: { type: 'array', items: { $ref: '#/components/schemas/ShotReference' } },
+          },
+        },
+        ShotReference: {
+          type: 'object', additionalProperties: false, required: ['shotId', 'shotNo', 'title'],
+          properties: {
+            shotId: { type: 'string' }, shotNo: { type: 'integer' }, title: { type: 'string' },
+            role: { $ref: '#/components/schemas/BindingRole' }, sortOrder: { type: 'integer' },
+            startOffset: { type: 'integer' }, endOffset: { type: 'integer' },
+          },
+        },
+        MediaObject: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id', 'projectId', 'fileId', 'mediaKind', 'kind', 'contentType', 'byteSize', 'checksum', 'width', 'height', 'durationMs', 'frameRate', 'createdBy', 'createdAt'],
+          properties: {
+            id: { type: 'string' }, projectId: { type: 'string' }, fileId: { type: 'string' },
+            mediaKind: { type: 'string', enum: ['original', 'proxy'] },
+            kind: { type: 'string', enum: ['image', 'video', 'audio', 'document'] },
+            contentType: { type: 'string' }, byteSize: { type: 'integer' }, checksum: { type: 'string' },
+            width: { type: ['integer', 'null'] }, height: { type: ['integer', 'null'] }, durationMs: { type: ['integer', 'null'] },
+            frameRate: {
+              type: ['object', 'null'], additionalProperties: false, required: ['num', 'den'],
+              properties: { num: { type: 'integer' }, den: { type: 'integer' } },
+            },
+            createdBy: { type: ['string', 'null'] }, createdAt: { type: 'string' },
+          },
+        },
+        MediaObjectList: {
+          type: 'object', additionalProperties: false, required: ['mediaObjects'],
+          properties: { mediaObjects: { type: 'array', items: { $ref: '#/components/schemas/MediaObject' } } },
+        },
+        CreateMediaObjectRequest: {
+          type: 'object', additionalProperties: false, required: ['fileId', 'kind'],
+          properties: {
+            fileId: { type: 'string' }, kind: { type: 'string', enum: ['image', 'video', 'audio', 'document'] },
+            mediaKind: { type: 'string', enum: ['original', 'proxy'] },
+            width: { type: ['integer', 'null'], minimum: 1 }, height: { type: ['integer', 'null'], minimum: 1 },
+            durationMs: { type: ['integer', 'null'], minimum: 0 },
+            frameRate: {
+              type: ['object', 'null'], additionalProperties: false, required: ['num', 'den'],
+              properties: { num: { type: 'integer', minimum: 1 }, den: { type: 'integer', minimum: 1 } },
+            },
+          },
+        },
+        AssetRevisionMedia: {
+          type: 'object', additionalProperties: false, required: ['mediaObjectId', 'role', 'sortOrder', 'media'],
+          properties: {
+            mediaObjectId: { type: 'string' }, role: { $ref: '#/components/schemas/MediaRole' }, sortOrder: { type: 'integer' },
+            media: { anyOf: [{ $ref: '#/components/schemas/MediaObject' }, { type: 'null' }] },
+          },
+        },
+        AssetRevision: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id', 'assetId', 'projectId', 'revisionNo', 'label', 'description', 'attributes', 'createdBy', 'createdAt', 'media'],
+          properties: {
+            id: { type: 'string' }, assetId: { type: 'string' }, projectId: { type: 'string' }, revisionNo: { type: 'integer' },
+            label: { type: 'string' }, description: { type: 'string' }, attributes: { type: 'object' },
+            createdBy: { type: ['string', 'null'] }, createdAt: { type: 'string' },
+            media: { type: 'array', items: { $ref: '#/components/schemas/AssetRevisionMedia' } },
+          },
+        },
+        AssetRevisionDetail: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id', 'assetId', 'projectId', 'revisionNo', 'label', 'description', 'attributes', 'createdBy', 'createdAt', 'media', 'referencedByShots'],
+          properties: {
+            id: { type: 'string' }, assetId: { type: 'string' }, projectId: { type: 'string' }, revisionNo: { type: 'integer' },
+            label: { type: 'string' }, description: { type: 'string' }, attributes: { type: 'object' },
+            createdBy: { type: ['string', 'null'] }, createdAt: { type: 'string' },
+            media: { type: 'array', items: { $ref: '#/components/schemas/AssetRevisionMedia' } },
+            referencedByShots: { type: 'array', items: { $ref: '#/components/schemas/ShotReference' } },
+          },
+        },
+        AssetRevisionList: {
+          type: 'object', additionalProperties: false, required: ['revisions'],
+          properties: { revisions: { type: 'array', items: { $ref: '#/components/schemas/AssetRevision' } } },
+        },
+        Asset: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id', 'projectId', 'kind', 'name', 'description', 'createdBy', 'createdAt', 'updatedAt'],
+          properties: {
+            id: { type: 'string' }, projectId: { type: 'string' }, kind: { $ref: '#/components/schemas/AssetKind' },
+            name: { type: 'string' }, description: { type: 'string' }, createdBy: { type: ['string', 'null'] },
+            createdAt: { type: 'string' }, updatedAt: { type: 'string' },
+            revisions: { type: 'array', items: { $ref: '#/components/schemas/AssetRevision' } },
+          },
+        },
+        AssetList: {
+          type: 'object', additionalProperties: false, required: ['assets'],
+          properties: { assets: { type: 'array', items: { $ref: '#/components/schemas/Asset' } } },
+        },
+        CreateAssetRequest: {
+          type: 'object', additionalProperties: false, required: ['kind', 'name'],
+          properties: {
+            kind: { $ref: '#/components/schemas/AssetKind' }, name: { type: 'string', maxLength: 200 }, description: { type: 'string' },
+            revision: {
+              type: 'object', additionalProperties: false,
+              properties: {
+                label: { type: 'string' }, description: { type: 'string' }, attributes: { type: 'object' },
+                media: { type: 'array', items: { $ref: '#/components/schemas/AssetMediaLink' } },
+              },
+            },
+          },
+        },
+        UpdateAssetRequest: {
+          type: 'object', additionalProperties: false,
+          properties: { name: { type: 'string', maxLength: 200 }, description: { type: 'string' } },
+        },
+        AssetMediaLink: {
+          type: 'object', additionalProperties: false, required: ['mediaObjectId'],
+          properties: {
+            mediaObjectId: { type: 'string' }, role: { $ref: '#/components/schemas/MediaRole' }, sortOrder: { type: 'integer', minimum: 0 },
+          },
+        },
+        CreateAssetRevisionRequest: {
+          type: 'object', additionalProperties: false, required: ['label'],
+          properties: {
+            label: { type: 'string', maxLength: 100 }, description: { type: 'string' }, attributes: { type: 'object' },
+            media: { type: 'array', items: { $ref: '#/components/schemas/AssetMediaLink' } },
+          },
+        },
+        SourceSpan: {
+          type: 'object', additionalProperties: false, required: ['revisionId', 'paragraphId', 'startOffset', 'endOffset'],
+          properties: {
+            revisionId: { type: 'string' }, paragraphId: { type: 'string' },
+            startOffset: { type: 'integer', minimum: 0 }, endOffset: { type: 'integer', minimum: 1 },
+          },
+        },
+        SourceSpanRecord: {
+          type: 'object', additionalProperties: false, required: ['revisionId', 'paragraphId', 'startOffset', 'endOffset', 'excerpt'],
+          properties: {
+            revisionId: { type: 'string' }, paragraphId: { type: 'string' },
+            startOffset: { type: 'integer', minimum: 0 }, endOffset: { type: 'integer', minimum: 1 }, excerpt: { type: 'string' },
+          },
+        },
+        ShotBinding: {
+          type: 'object', additionalProperties: false, required: ['assetRevisionId'],
+          properties: {
+            assetRevisionId: { type: 'string' }, role: { $ref: '#/components/schemas/BindingRole' }, sortOrder: { type: 'integer', minimum: 0 },
+          },
+        },
+        ShotBindingRecord: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['assetRevisionId', 'role', 'sortOrder', 'assetId', 'assetKind', 'assetName', 'revisionNo', 'label'],
+          properties: {
+            assetRevisionId: { type: 'string' }, role: { $ref: '#/components/schemas/BindingRole' }, sortOrder: { type: 'integer' },
+            assetId: { type: 'string' }, assetKind: { $ref: '#/components/schemas/AssetKind' }, assetName: { type: 'string' },
+            revisionNo: { type: 'integer' }, label: { type: 'string' },
+          },
+        },
+        Shot: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id', 'projectId', 'episodeId', 'sceneId', 'shotNo', 'title', 'description', 'shotSize', 'cameraMove', 'durationFrames', 'status', 'lockVersion', 'updatedBy', 'createdAt', 'updatedAt', 'sourceSpans', 'bindings'],
+          properties: {
+            id: { type: 'string' }, projectId: { type: 'string' }, episodeId: { type: ['string', 'null'] }, sceneId: { type: ['string', 'null'] },
+            shotNo: { type: 'integer' }, title: { type: 'string' }, description: { type: 'string' },
+            shotSize: { type: ['string', 'null'] }, cameraMove: { type: ['string', 'null'] },
+            durationFrames: { type: 'integer' }, status: { $ref: '#/components/schemas/ShotStatus' },
+            lockVersion: { type: 'integer' }, updatedBy: { type: ['string', 'null'] },
+            createdAt: { type: 'string' }, updatedAt: { type: 'string' },
+            sourceSpans: { type: 'array', items: { $ref: '#/components/schemas/SourceSpanRecord' } },
+            bindings: { type: 'array', items: { $ref: '#/components/schemas/ShotBindingRecord' } },
+          },
+        },
+        ShotList: {
+          type: 'object', additionalProperties: false, required: ['shots'],
+          properties: { shots: { type: 'array', items: { $ref: '#/components/schemas/Shot' } } },
+        },
+        CreateShotRequest: {
+          type: 'object', additionalProperties: false, required: ['title'],
+          properties: {
+            shotNo: { type: 'integer', minimum: 1 }, title: { type: 'string', maxLength: 200 }, description: { type: 'string' },
+            shotSize: { type: ['string', 'null'] }, cameraMove: { type: ['string', 'null'] },
+            durationFrames: { type: 'integer', minimum: 1 }, status: { $ref: '#/components/schemas/ShotStatus' },
+            episodeId: { type: ['string', 'null'] }, sceneId: { type: ['string', 'null'] },
+            sourceSpans: { type: 'array', items: { $ref: '#/components/schemas/SourceSpan' } },
+            bindings: { type: 'array', items: { $ref: '#/components/schemas/ShotBinding' } },
+          },
+        },
+        UpdateShotRequest: {
+          type: 'object', additionalProperties: false, required: ['expectedLockVersion'],
+          properties: {
+            expectedLockVersion: { type: 'integer', minimum: 1 },
+            title: { type: 'string', maxLength: 200 }, description: { type: 'string' },
+            shotSize: { type: ['string', 'null'] }, cameraMove: { type: ['string', 'null'] },
+            durationFrames: { type: 'integer', minimum: 1 }, status: { $ref: '#/components/schemas/ShotStatus' },
+            episodeId: { type: ['string', 'null'] }, sceneId: { type: ['string', 'null'] },
+            sourceSpans: { type: 'array', items: { $ref: '#/components/schemas/SourceSpan' } },
+            bindings: { type: 'array', items: { $ref: '#/components/schemas/ShotBinding' } },
+            changeSummary: { type: 'string', maxLength: 500 },
+          },
+        },
+        ShotRevision: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id', 'shotId', 'projectId', 'revisionNo', 'snapshot', 'changedFields', 'changeSummary', 'createdBy', 'createdAt'],
+          properties: {
+            id: { type: 'string' }, shotId: { type: 'string' }, projectId: { type: 'string' }, revisionNo: { type: 'integer' },
+            snapshot: { type: 'object' }, changedFields: { type: 'array', items: { type: 'string' } },
+            changeSummary: { type: 'string' }, createdBy: { type: ['string', 'null'] }, createdAt: { type: 'string' },
+          },
+        },
+        ShotRevisionList: {
+          type: 'object', additionalProperties: false, required: ['revisions'],
+          properties: { revisions: { type: 'array', items: { $ref: '#/components/schemas/ShotRevision' } } },
         },
         ErrorEnvelope: {
           type: 'object',

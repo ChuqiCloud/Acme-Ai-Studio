@@ -101,6 +101,22 @@ test('openapi document is 3.1 and lists probes plus the error schema', async () 
     assert.ok(doc.paths['/v1/projects/{projectId}/events']);
     assert.ok(doc.paths['/v1/projects/{projectId}/files']);
     assert.ok(doc.paths['/v1/projects/{projectId}/files/{fileId}/content']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/episodes']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/episodes/{episodeId}']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/scenes']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/scenes/{sceneId}']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/script-revisions']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/script-revisions/{revisionId}']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/script-revisions/{revisionId}/paragraphs/{paragraphId}/usages']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/media-objects']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/media-objects/{mediaObjectId}']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/assets']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/assets/{assetId}']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/assets/{assetId}/revisions']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/asset-revisions/{revisionId}']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/shots']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/shots/{shotId}']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/shots/{shotId}/revisions']);
     assert.ok(doc.components.schemas.ErrorEnvelope);
     assert.ok(doc.components.schemas.User);
     assert.ok(doc.components.schemas.AuthResult);
@@ -112,6 +128,18 @@ test('openapi document is 3.1 and lists probes plus the error schema', async () 
     assert.ok(doc.components.schemas.Job);
     assert.ok(doc.components.schemas.JobWithAttempts);
     assert.ok(doc.components.schemas.OutboxMessage);
+    assert.ok(doc.components.schemas.Episode);
+    assert.ok(doc.components.schemas.Scene);
+    assert.ok(doc.components.schemas.ScriptRevision);
+    assert.ok(doc.components.schemas.ScriptParagraph);
+    assert.ok(doc.components.schemas.MediaObject);
+    assert.ok(doc.components.schemas.Asset);
+    assert.ok(doc.components.schemas.AssetRevision);
+    assert.ok(doc.components.schemas.AssetRevisionDetail);
+    assert.ok(doc.components.schemas.Shot);
+    assert.ok(doc.components.schemas.ShotRevision);
+    assert.ok(doc.components.schemas.ShotReference);
+    assert.ok(doc.components.schemas.SourceSpan);
   } finally {
     await app.close();
   }

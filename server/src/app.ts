@@ -5,7 +5,7 @@ import { ApiError, errorBody, statusFor } from './errors.js';
 import { DomainError } from './domain/errors.js';
 import { REDACT_PATHS, scrub, scrubText } from './logging.js';
 import { buildOpenApi } from './openapi.js';
-import { registerBudgetRoutes, registerIdentityRoutes, registerJobRoutes, registerProjectRoutes } from './routes/index.js';
+import { registerBudgetRoutes, registerContentRoutes, registerIdentityRoutes, registerJobRoutes, registerProjectRoutes } from './routes/index.js';
 import { registerAuthHook } from './auth.js';
 
 export type DatabaseCheck = () => Promise<'ok' | 'unavailable'>;
@@ -118,6 +118,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     registerAuthHook(app, options.database);
     registerIdentityRoutes(app, options.database);
     registerProjectRoutes(app, options.database);
+    registerContentRoutes(app, options.database);
     registerBudgetRoutes(app, options.database);
     registerJobRoutes(app, options.database);
   }

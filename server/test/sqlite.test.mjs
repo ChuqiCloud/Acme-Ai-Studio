@@ -21,11 +21,11 @@ test('sqlite: migrations apply once, are idempotent, and create skeleton tables'
     const db = createSqliteDatabase(join(dir, 'local.sqlite'));
     try {
       const first = await db.migrate();
-      assert.deepEqual(first.applied, ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity']);
+      assert.deepEqual(first.applied, ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity', '0005_p1_content']);
       assert.deepEqual(first.skipped, []);
       const second = await db.migrate();
       assert.deepEqual(second.applied, []);
-      assert.deepEqual(second.skipped, ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity']);
+      assert.deepEqual(second.skipped, ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity', '0005_p1_content']);
 
       const tables = await db.query("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name");
       const names = tables.rows.map((row) => row.name);
@@ -38,8 +38,11 @@ test('sqlite: migrations apply once, are idempotent, and create skeleton tables'
       assert.ok(names.includes('project_member'));
       assert.ok(names.includes('project_event'));
       assert.ok(names.includes('project_file'));
+      for (const table of ['episode', 'scene', 'script_revision', 'script_paragraph', 'shot_revision', 'shot_source_span', 'shot_binding', 'asset', 'asset_revision', 'asset_revision_media', 'media_object']) {
+        assert.ok(names.includes(table), 'missing P1-03 table ' + table);
+      }
       const versions = await db.query('SELECT version FROM schema_migrations ORDER BY version');
-      assert.deepEqual(versions.rows.map((row) => row.version), ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity']);
+      assert.deepEqual(versions.rows.map((row) => row.version), ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity', '0005_p1_content']);
     } finally {
       await db.close();
     }
@@ -97,7 +100,7 @@ test('sqlite: the database file is created on disk and survives reopen', async (
     try {
       assert.equal(await reopened.ping(), 'ok');
       const row = await reopened.query('SELECT COUNT(*) AS n FROM schema_migrations');
-      assert.equal(Number(row.rows[0].n), 4);
+      assert.equal(Number(row.rows[0].n), 5);
     } finally {
       await reopened.close();
     }

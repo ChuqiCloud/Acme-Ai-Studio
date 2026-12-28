@@ -81,6 +81,21 @@ Routes (shared error envelope):
 
 Routes: `POST /v1/auth/bootstrap`, `POST /v1/auth/login`, `POST /v1/auth/logout`, `GET /v1/auth/me`; `GET/POST /v1/admin/users`, `GET/PATCH /v1/admin/users/{userId}`, `GET /v1/admin/users/{userId}/sessions`, `POST /v1/admin/users/{userId}/revoke-sessions`, `POST /v1/admin/sessions/{sessionId}/revoke`; `GET/POST /v1/projects`, `GET/PUT/DELETE /v1/projects/{projectId}/members(/{userId})`, `GET /v1/projects/{projectId}/events?after=&limit=`, `GET/POST /v1/projects/{projectId}/files`, `GET /v1/projects/{projectId}/files/{fileId}/content`.
 
+## Project content model (P1-03)
+
+`0005_p1_content` adds `episode`, `scene`, `script_revision`, `script_paragraph`, `shot_revision`, `shot_source_span`, `shot_binding`, `asset`, `asset_revision`, `asset_revision_media` and `media_object` on both drivers, and extends `shot` with `episode_id`, `scene_id`, `lock_version` and `updated_by`.
+
+- **Stable shots.** A shot's `id`, `project_id` and readable `shot_no` can never change (trigger `shot_identity_stable`); `shot_no` is unique per project and auto-assigned when omitted.
+- **Optimistic concurrency.** `PATCH /v1/projects/{projectId}/shots/{shotId}` requires `expectedLockVersion`. A successful edit bumps `lockVersion` and appends an immutable `shot_revision` snapshot with the changed fields. A stale version returns `409 CONFLICT` with `details.code = VERSION_CONFLICT`, `currentLockVersion`, the fields changed since the caller's version (`changedFields`), their current values and who last edited. A no-op edit does not bump the version.
+- **Immutable revisions and media.** `script_revision`, `script_paragraph`, `shot_revision`, `asset_revision`, `media_object` and `project_file` reject UPDATE and replacement INSERT via triggers on both drivers. Script revisions are append-only (rewrites keep the old revision and paragraphs). Media objects copy checksum and byte size from the stored private file; `kind` must match the file's `contentType`.
+- **Reverse lookups.** `GET .../script-revisions/{revisionId}/paragraphs/{paragraphId}/usages` returns the shots citing that paragraph (with offsets); `GET .../asset-revisions/{revisionId}` returns `referencedByShots`.
+- **Asset library.** Creating an asset creates revision 1; `POST .../assets/{assetId}/revisions` appends immutable revisions referencing media objects; `PATCH .../assets/{assetId}` renames only and never alters revisions; `DELETE .../assets/{assetId}` returns `409` with `details.code = ASSET_IN_USE` and the referencing shots while any shot binds one of its revisions.
+- **Permissions.** Content reads need project `read`; all writes need `content_write` (owner/editor). Cross-project ids resolve to `404`; non-members get `403`; anonymous gets `401`.
+
+Routes: `GET/POST /v1/projects/{projectId}/episodes`, `GET /v1/projects/{projectId}/episodes/{episodeId}`, `GET/POST /v1/projects/{projectId}/scenes`, `GET /v1/projects/{projectId}/scenes/{sceneId}`, `GET/POST /v1/projects/{projectId}/script-revisions`, `GET /v1/projects/{projectId}/script-revisions/{revisionId}`, `GET /v1/projects/{projectId}/script-revisions/{revisionId}/paragraphs/{paragraphId}/usages`, `GET/POST /v1/projects/{projectId}/media-objects`, `GET /v1/projects/{projectId}/media-objects/{mediaObjectId}`, `GET/POST /v1/projects/{projectId}/assets`, `GET/PATCH/DELETE /v1/projects/{projectId}/assets/{assetId}`, `GET/POST /v1/projects/{projectId}/assets/{assetId}/revisions`, `GET /v1/projects/{projectId}/asset-revisions/{revisionId}`, `GET/POST /v1/projects/{projectId}/shots`, `GET/PATCH /v1/projects/{projectId}/shots/{shotId}`, `GET /v1/projects/{projectId}/shots/{shotId}/revisions`.
+
+`test/content-domain.test.mjs` runs the same P1-03 contract on SQLite locally and PostgreSQL in CI; `test/content-api.test.mjs` covers the HTTP routes, permissions, isolation and 409 conflict payloads.
+
 ## Endpoints
 
 `GET /health/live`, `GET /health/ready` (`checks.database`: `ok` | `unavailable`; 503 when unavailable), `GET /openapi.json`.
@@ -94,4 +109,4 @@ discrepancy. Control endpoints: `POST /v1/admin/behavior`, `POST /v1/admin/jobs`
 `GET /v1/admin/usage/:id`, `POST /v1/admin/callbacks`, `POST /v1/admin/reset`. Run standalone with
 `npm run mock-vendor` (default `http://127.0.0.1:8799`).
 
-The mock vendor is a simulator only (no real provider calls). Identity, project roles, permission checks and session revocation (P1-02), budget and ledger persistence (P1-07) and durable jobs/worker recovery/outbox (P1-08) are implemented on both drivers.
+The mock vendor is a simulator only (no real provider calls). Identity, project roles, permission checks and session revocation (P1-02), project content model with script revisions, stable shots, assets and immutable media (P1-03), budget and ledger persistence (P1-07) and durable jobs/worker recovery/outbox (P1-08) are implemented on both drivers.
