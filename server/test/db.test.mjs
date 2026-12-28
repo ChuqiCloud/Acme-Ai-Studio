@@ -3,14 +3,29 @@ import assert from 'node:assert/strict';
 import { mkdtemp, copyFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { runMigrations, loadMigrations, defaultMigrationsDir } from '../dist/db/migrate.js';
 
 const url = process.env.DATABASE_URL;
 
-test('migrations apply once, are idempotent, and create the skeleton tables', { skip: !url }, async () => {
-  const pool = new pg.Pool({ connectionString: url });
+/** Each test runs in its own throwaway schema so shared CI databases never collide. */
+async function withSchema(fn) {
+  const schema = 'acme_test_' + randomUUID().replace(/-/g, '').slice(0, 12);
+  const admin = new pg.Pool({ connectionString: url });
+  await admin.query('CREATE SCHEMA ' + schema);
+  const pool = new pg.Pool({ connectionString: url, options: '-c search_path=' + schema });
   try {
+    await fn(pool);
+  } finally {
+    await pool.end();
+    await admin.query('DROP SCHEMA IF EXISTS ' + schema + ' CASCADE');
+    await admin.end();
+  }
+}
+
+test('migrations apply once, are idempotent, and create the skeleton tables', { skip: !url }, async () => {
+  await withSchema(async (pool) => {
     const first = await runMigrations(pool);
     assert.deepEqual(first.applied, ['0001_init']);
     assert.deepEqual(first.skipped, []);
@@ -19,7 +34,7 @@ test('migrations apply once, are idempotent, and create the skeleton tables', { 
     assert.deepEqual(second.skipped, ['0001_init']);
 
     const tables = await pool.query(
-      "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name",
+      "SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() ORDER BY table_name",
     );
     const names = tables.rows.map((row) => row.table_name);
     assert.ok(names.includes('schema_migrations'));
@@ -27,26 +42,36 @@ test('migrations apply once, are idempotent, and create the skeleton tables', { 
 
     const applied = await pool.query('SELECT version FROM schema_migrations');
     assert.deepEqual(applied.rows.map((row) => row.version), ['0001_init']);
-  } finally {
-    await pool.end();
-  }
+  });
 });
 
-test('a modified migration checksum aborts startup without re-applying', { skip: !url }, async () => {
-  const pool = new pg.Pool({ connectionString: url });
-  const dir = await mkdtemp(join(tmpdir(), 'acme-migrations-'));
-  try {
-    await copyFile(join(defaultMigrationsDir(), '0001_init.sql'), join(dir, '0001_init.sql'));
-    await writeFile(join(dir, '0002_extra.sql'), 'CREATE TABLE extra_probe (id int);\n');
-    const report = await runMigrations(pool, dir);
-    assert.deepEqual(report.applied, ['0002_extra']);
+test('an upgrade keeps existing data and a changed checksum aborts startup', { skip: !url }, async () => {
+  await withSchema(async (pool) => {
+    const dir = await mkdtemp(join(tmpdir(), 'acme-migrations-'));
+    try {
+      await copyFile(join(defaultMigrationsDir(), '0001_init.sql'), join(dir, '0001_init.sql'));
+      await writeFile(join(dir, '0002_extra.sql'), 'CREATE TABLE extra_probe (id int);\n');
+      const first = await runMigrations(pool, dir);
+      assert.deepEqual(first.applied, ['0001_init', '0002_extra']);
+      await pool.query("INSERT INTO outbox (topic, payload) VALUES ('demo', '{\"n\":1}'::jsonb)");
 
-    await writeFile(join(dir, '0002_extra.sql'), 'CREATE TABLE extra_probe (id int); -- tampered\n');
-    const loaded = await loadMigrations(dir);
-    assert.equal(loaded.length, 2);
-    await assert.rejects(() => runMigrations(pool, dir), /checksum changed/);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-    await pool.end();
-  }
+      // Upgrading adds a new migration without touching existing rows.
+      await writeFile(join(dir, '0003_more.sql'), 'ALTER TABLE extra_probe ADD COLUMN label text;\n');
+      const upgrade = await runMigrations(pool, dir);
+      assert.deepEqual(upgrade.applied, ['0003_more']);
+      assert.deepEqual(upgrade.skipped, ['0001_init', '0002_extra']);
+      const rows = await pool.query('SELECT topic FROM outbox');
+      assert.deepEqual(rows.rows.map((row) => row.topic), ['demo']);
+
+      // Tampering with an already applied migration must fail before any new migration runs.
+      await writeFile(join(dir, '0002_extra.sql'), 'CREATE TABLE extra_probe (id int); -- tampered\n');
+      await assert.rejects(() => runMigrations(pool, dir), /checksum changed/);
+      const loaded = await loadMigrations(dir);
+      assert.equal(loaded.length, 3);
+      const versions = await pool.query('SELECT version FROM schema_migrations ORDER BY version');
+      assert.deepEqual(versions.rows.map((row) => row.version), ['0001_init', '0002_extra', '0003_more']);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });

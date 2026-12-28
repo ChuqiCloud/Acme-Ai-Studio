@@ -91,6 +91,12 @@ test('expired result URL returns 410 and media becomes unavailable', async () =>
     const body = await poll.json();
     assert.equal(body.status, 'expired');
     assert.equal(body.error.code, 'RESULT_EXPIRED');
+    const jobs = await (await fetch(url + '/v1/admin/jobs')).json();
+    assert.equal(jobs[0].state, 'expired');
+    // Direct download of the derived signed URL must also fail once expired.
+    const token = createHash('sha256').update('media:' + created.request_id).digest('hex').slice(0, 24);
+    const media = await fetch(url + '/media/' + token);
+    assert.equal(media.status, 410);
   } finally {
     await app.close();
   }
@@ -126,7 +132,7 @@ test('duplicate callbacks repeat the same event id so receivers can deduplicate'
   const receiver = http.createServer((req, res) => {
     let raw = '';
     req.on('data', (chunk) => { raw += chunk; });
-    req.on('end', () => { received.push({ header: req.headers['x-mock-event'], body: JSON.parse(raw) }); res.end('ok'); });
+    req.on('end', () => { received.push({ header: req.headers['x-mock-event'], signature: req.headers['x-mock-signature'], body: JSON.parse(raw) }); res.end('ok'); });
   });
   await new Promise((resolve) => receiver.listen(0, '127.0.0.1', resolve));
   const port = receiver.address().port;
@@ -134,18 +140,103 @@ test('duplicate callbacks repeat the same event id so receivers can deduplicate'
   try {
     await fetch(url + '/v1/admin/callbacks', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ url: 'http://127.0.0.1:' + port + '/cb', secret: 's', duplicate: true }),
+      body: JSON.stringify({ url: 'http://127.0.0.1:' + port + '/cb', secret: 'ci-secret-value', duplicate: true }),
     });
     const created = await (await submit(url, { model: 'm', prompt: 'p' })).json();
     for (let i = 0; i < 2; i += 1) await fetch(url + '/v1/videos/' + created.request_id);
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    const deadline = Date.now() + 3000;
+    while (Date.now() < deadline) {
+      if (received.filter((item) => item.body.status === 'done').length >= 2) break;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
     const doneEvents = received.filter((item) => item.body.status === 'done');
     assert.equal(doneEvents.length, 2);
     assert.equal(doneEvents[0].header, doneEvents[1].header);
     assert.equal(doneEvents[0].body.eventId, doneEvents[1].body.eventId);
-    assert.equal(doneEvents[0].body.signature, 's');
+    // The shared secret is never echoed; only an HMAC signature header is sent.
+    assert.equal(doneEvents[0].body.signature, undefined);
+    assert.match(doneEvents[0].signature, /^[0-9a-f]{64}$/);
+    assert.equal(doneEvents[0].signature, doneEvents[1].signature);
   } finally {
     await app.close();
     await new Promise((resolve) => receiver.close(resolve));
+  }
+});
+
+test('generation failure after acceptance reports failed with error code and never exposes media', async () => {
+  const { app, url } = await start();
+  try {
+    const res = await fetch(url + '/v1/admin/behavior', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode: 'generation_failed' }),
+    });
+    assert.equal((await res.json()).behavior.mode, 'generation_failed');
+    const created = await (await submit(url, { model: 'm', prompt: 'p', durationSeconds: 5 })).json();
+    let poll;
+    for (let i = 0; i < 5; i += 1) {
+      poll = await (await fetch(url + '/v1/videos/' + created.request_id)).json();
+      if (poll.status === 'failed') break;
+    }
+    assert.equal(poll.status, 'failed');
+    assert.equal(poll.error.code, 'GENERATION_FAILED');
+    assert.equal(poll.result, undefined);
+  } finally {
+    await app.close();
+  }
+});
+
+test('billed seconds can differ from requested seconds and are reported as usage', async () => {
+  const { app, url } = await start();
+  try {
+    await fetch(url + '/v1/admin/behavior', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ billedSecondsOverride: 8 }),
+    });
+    const created = await (await submit(url, { model: 'm', prompt: 'p', durationSeconds: 5 })).json();
+    const first = await (await fetch(url + '/v1/videos/' + created.request_id)).json();
+    assert.equal(first.status, 'running');
+    const second = await (await fetch(url + '/v1/videos/' + created.request_id)).json();
+    assert.equal(second.status, 'done');
+    assert.deepEqual(second.usage, { request_id: created.request_id, requested_seconds: 5, billed_seconds: 8 });
+    const usage = await (await fetch(url + '/v1/admin/usage/' + created.request_id)).json();
+    assert.equal(usage.billed_seconds, 8);
+  } finally {
+    await app.close();
+  }
+});
+
+test('a stale running read after done cannot make the caller regress the job', async () => {
+  const { app, url } = await start();
+  try {
+    await fetch(url + '/v1/admin/behavior', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ staleRunningOnce: true }),
+    });
+    const created = await (await submit(url, { model: 'm', prompt: 'p' })).json();
+    const statuses = [];
+    for (let i = 0; i < 4; i += 1) {
+      statuses.push((await (await fetch(url + '/v1/videos/' + created.request_id)).json()).status);
+    }
+    // Default two pending polls: running, done, then one scripted stale running, then done again.
+    assert.deepEqual(statuses, ['running', 'done', 'running', 'done']);
+  } finally {
+    await app.close();
+  }
+});
+
+test('callbacks are refused for non-loopback destinations and short secrets', async () => {
+  const { app, url } = await start();
+  try {
+    const remote = await fetch(url + '/v1/admin/callbacks', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ url: 'http://203.0.113.5/cb', secret: 'long-enough-secret', duplicate: true }),
+    });
+    assert.equal(remote.status, 400);
+    assert.match((await remote.json()).error, /loopback/);
+
+    const short = await fetch(url + '/v1/admin/callbacks', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ url: 'http://127.0.0.1:9/cb', secret: 's', duplicate: true }),
+    });
+    assert.equal(short.status, 400);
+  } finally {
+    await app.close();
   }
 });

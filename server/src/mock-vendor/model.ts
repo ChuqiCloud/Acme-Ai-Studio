@@ -1,7 +1,7 @@
 import { randomUUID, createHash } from 'node:crypto';
 
-export type SubmitMode = 'accept' | 'rate_limited' | 'reject' | 'timeout' | 'lost_acceptance';
-export type JobState = 'queued' | 'running' | 'done' | 'cancelled' | 'expired';
+export type SubmitMode = 'accept' | 'rate_limited' | 'reject' | 'timeout' | 'lost_acceptance' | 'generation_failed';
+export type JobState = 'queued' | 'running' | 'done' | 'failed' | 'cancelled' | 'expired';
 
 export interface SubmitRequest {
   model: string;
@@ -20,22 +20,31 @@ export interface MockBehavior {
   pollsUntilDone: number;
   /** Lifetime of the signed result URL. */
   resultTtlMs: number;
+  /** Scripted provider-side billed seconds; null means bill the requested duration. */
+  billedSecondsOverride: number | null;
+  /** After 'done', serve one stale 'running' response to simulate out-of-order state reads. */
+  staleRunningOnce: boolean;
 }
 
 export interface MockJob {
   requestId: string;
   state: JobState;
-  checkpoints: number;
   createdAt: number;
   completedAt?: number;
   expiresAt?: number;
   mediaToken?: string;
   cancelledAt?: number;
+  errorCode?: string;
+  billedSeconds?: number;
   request: SubmitRequest;
   pollCount: number;
+  /** Set when the job was accepted but generation must fail before producing media. */
+  failOnComplete: boolean;
+  /** Set when the job already served one stale 'running' poll after 'done'. */
+  staleServed: boolean;
 }
 
-export interface QueuedEntry {
+interface QueuedEntry {
   behavior: MockBehavior;
   request: SubmitRequest;
   remainingPolls: number;
@@ -52,6 +61,8 @@ export const DEFAULT_BEHAVIOR: MockBehavior = {
   delayMs: 0,
   pollsUntilDone: 2,
   resultTtlMs: 60_000,
+  billedSecondsOverride: null,
+  staleRunningOnce: false,
 };
 
 export class MockVendorCore {
@@ -90,36 +101,64 @@ export class MockVendorCore {
     this.callLog.push({ at: this.now(), op, ...(id ? { id } : {}), outcome });
   }
 
-  /** Create a job that is already accepted upstream, used for the "response lost after acceptance" branch. */
+  /** Create a job already accepted upstream, used for the "response lost after acceptance" branch. */
   seedAccepted(request: SubmitRequest, overrides: Partial<MockBehavior> = {}): MockJob {
-    const behavior = { ...this.defaults, ...overrides, mode: 'accept' as const };
+    const { mode: _ignoredMode, ...rest } = { ...this.defaults, ...overrides };
+    const behavior: MockBehavior = { ...rest, mode: 'accept' };
     const job: MockJob = {
       requestId: 'req_' + randomUUID(),
       state: 'running',
-      checkpoints: 0,
       createdAt: this.now(),
       request,
       pollCount: 0,
+      failOnComplete: false,
+      staleServed: false,
     };
     this.jobs.set(job.requestId, job);
-    this.queuedOrDone(job, behavior);
+    this.schedule(job, behavior, overrides.mode === 'generation_failed');
     return job;
   }
 
-  private queuedOrDone(job: MockJob, behavior: MockBehavior): void {
+  private schedule(job: MockJob, behavior: MockBehavior, failOnComplete: boolean): void {
+    job.failOnComplete = failOnComplete;
     if (behavior.pollsUntilDone <= 0) {
-      this.complete(job, behavior.resultTtlMs);
+      this.finish(job, behavior);
     } else {
       this.queue.set(job.requestId, { behavior, request: job.request, remainingPolls: behavior.pollsUntilDone });
     }
   }
 
-  private complete(job: MockJob, resultTtlMs: number): void {
+  private finish(job: MockJob, behavior: MockBehavior): 'done' | 'failed' {
     const at = this.now();
+    if (job.failOnComplete) {
+      job.state = 'failed';
+      job.errorCode = 'GENERATION_FAILED';
+      job.completedAt = at;
+      job.billedSeconds = behavior.billedSecondsOverride ?? 0;
+      this.record('finish', 'failed', job.requestId);
+      return 'failed';
+    }
     job.state = 'done';
     job.completedAt = at;
-    job.expiresAt = at + resultTtlMs;
+    job.expiresAt = at + behavior.resultTtlMs;
     job.mediaToken = createHash('sha256').update('media:' + job.requestId).digest('hex').slice(0, 24);
+    job.billedSeconds = behavior.billedSecondsOverride ?? job.request.durationSeconds ?? 5;
+    this.record('finish', 'done', job.requestId);
+    return 'done';
+  }
+
+  private doneBody(job: MockJob): Record<string, unknown> {
+    return {
+      request_id: job.requestId,
+      status: 'done',
+      result: {
+        media_url: this.publicBaseUrl + '/media/' + job.mediaToken,
+        expires_at: new Date(job.expiresAt ?? 0).toISOString(),
+        checksum: createHash('sha256').update('MEDIA:' + job.requestId).digest('hex'),
+        bytes: ('MEDIA:' + job.requestId).length,
+      },
+      usage: this.usage(job.requestId),
+    };
   }
 
   submit(request: SubmitRequest): { status: number; body: unknown } {
@@ -129,39 +168,48 @@ export class MockVendorCore {
       return { status: 400, body: { error: { code: 'INVALID_INPUT', message: 'model and prompt are required' } } };
     }
     switch (behavior.mode) {
-      case 'rate_limited': {
+      case 'rate_limited':
         this.record('submit', 'rate_limited');
-        return {
-          status: 429,
-          body: { error: { code: 'RATE_LIMITED', message: 'too many requests', retry_after_ms: 1000 } },
-        };
-      }
-      case 'reject': {
+        return { status: 429, body: { error: { code: 'RATE_LIMITED', message: 'too many requests', retry_after_ms: 1000 } } };
+      case 'reject':
         this.record('submit', 'rejected');
         return { status: 422, body: { error: { code: 'CONTENT_REJECTED', message: 'request rejected by policy' } } };
-      }
-      case 'timeout': {
+      case 'timeout':
         this.record('submit', 'timeout');
         return { status: 504, body: { error: { code: 'GATEWAY_TIMEOUT', message: 'upstream did not respond' } } };
-      }
-      case 'lost_acceptance': {
+      case 'lost_acceptance':
         // Upstream accepts the job, but the caller only observes a gateway timeout.
         this.seedAccepted(request);
         this.record('submit', 'accepted_response_lost');
         return { status: 504, body: { error: { code: 'GATEWAY_TIMEOUT', message: 'upstream did not respond' } } };
+      case 'generation_failed': {
+        const job: MockJob = {
+          requestId: 'req_' + randomUUID(),
+          state: 'queued',
+          createdAt: this.now(),
+          request,
+          pollCount: 0,
+          failOnComplete: false,
+          staleServed: false,
+        };
+        this.jobs.set(job.requestId, job);
+        this.schedule(job, behavior, true);
+        this.record('submit', 'accepted', job.requestId);
+        return { status: 202, body: { request_id: job.requestId, status: 'queued' } };
       }
       case 'accept':
       default: {
         const job: MockJob = {
           requestId: 'req_' + randomUUID(),
           state: 'queued',
-          checkpoints: 0,
           createdAt: this.now(),
           request,
           pollCount: 0,
+          failOnComplete: false,
+          staleServed: false,
         };
         this.jobs.set(job.requestId, job);
-        this.queuedOrDone(job, behavior);
+        this.schedule(job, behavior, false);
         this.record('submit', 'accepted', job.requestId);
         return { status: 202, body: { request_id: job.requestId, status: 'queued' } };
       }
@@ -175,52 +223,48 @@ export class MockVendorCore {
       return { status: 404, body: { error: { code: 'NOT_FOUND', message: 'unknown request_id' } } };
     }
     job.pollCount += 1;
+    const behavior = { ...this.defaults };
     if (job.state === 'cancelled') {
       this.record('poll', 'cancelled', requestId);
       return { status: 200, body: { request_id: requestId, status: 'cancelled' } };
     }
+    if (job.state === 'failed') {
+      this.record('poll', 'failed', requestId);
+      return {
+        status: 200,
+        body: { request_id: requestId, status: 'failed', error: { code: job.errorCode ?? 'GENERATION_FAILED', message: 'generation failed after acceptance' }, usage: this.usage(requestId) },
+      };
+    }
     if (job.state === 'done') {
-      const expired = (job.expiresAt ?? 0) <= this.now();
-      if (expired) {
+      if ((job.expiresAt ?? 0) <= this.now()) {
         job.state = 'expired';
         this.record('poll', 'expired', requestId);
         return { status: 410, body: { error: { code: 'RESULT_EXPIRED', message: 'result URL expired' }, request_id: requestId, status: 'expired' } };
       }
+      if (behavior.staleRunningOnce && !job.staleServed) {
+        // Simulate an out-of-order/stale read: one 'running' after the job already completed.
+        job.staleServed = true;
+        this.record('poll', 'stale_running', requestId);
+        return { status: 200, body: { request_id: requestId, status: 'running' } };
+      }
       this.record('poll', 'done', requestId);
-      return {
-        status: 200,
-        body: {
-          request_id: requestId,
-          status: 'done',
-          result: {
-            media_url: this.publicBaseUrl + '/media/' + job.mediaToken,
-            expires_at: new Date(job.expiresAt ?? 0).toISOString(),
-            checksum: createHash('sha256').update('MEDIA:' + job.requestId).digest('hex'),
-            bytes: ('MEDIA:' + job.requestId).length,
-          },
-        },
-      };
+      return { status: 200, body: this.doneBody(job) };
     }
     const queued = this.queue.get(requestId);
     if (queued) {
       queued.remainingPolls -= 1;
       if (queued.remainingPolls <= 0) {
         this.queue.delete(requestId);
-        this.complete(job, queued.behavior.resultTtlMs);
+        const outcome = this.finish(job, queued.behavior);
+        if (outcome === 'failed') {
+          this.record('poll', 'failed', requestId);
+          return {
+            status: 200,
+            body: { request_id: requestId, status: 'failed', error: { code: job.errorCode ?? 'GENERATION_FAILED', message: 'generation failed after acceptance' }, usage: this.usage(requestId) },
+          };
+        }
         this.record('poll', 'done', requestId);
-        return {
-          status: 200,
-          body: {
-            request_id: requestId,
-            status: 'done',
-            result: {
-              media_url: this.publicBaseUrl + '/media/' + job.mediaToken,
-              expires_at: new Date(job.expiresAt ?? 0).toISOString(),
-              checksum: createHash('sha256').update('MEDIA:' + requestId).digest('hex'),
-              bytes: ('MEDIA:' + requestId).length,
-            },
-          },
-        };
+        return { status: 200, body: this.doneBody(job) };
       }
     }
     this.record('poll', 'running', requestId);
@@ -251,10 +295,22 @@ export class MockVendorCore {
     }
     this.record('media', 'served', job.requestId);
     const payload = Buffer.from('MEDIA:' + job.requestId);
-    return { status: 200, body: payload, headers: { 'content-type': 'application/octet-stream', 'content-length': String(payload.length) } };
+    return {
+      status: 200,
+      body: payload,
+      headers: { 'content-type': 'application/octet-stream', 'content-length': String(payload.length) },
+    };
   }
 
   jobsSnapshot(): MockJob[] {
     return [...this.jobs.values()];
+  }
+
+  /** Scripted billing record: billed_seconds differs from requested when billedSecondsOverride is set. */
+  usage(requestId: string): { request_id: string; requested_seconds: number; billed_seconds: number } | null {
+    const job = this.jobs.get(requestId);
+    if (!job) return null;
+    const requested = job.request.durationSeconds ?? 5;
+    return { request_id: requestId, requested_seconds: requested, billed_seconds: job.billedSeconds ?? requested };
   }
 }

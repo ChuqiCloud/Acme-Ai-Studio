@@ -86,6 +86,35 @@ test('openapi document is 3.1 and lists probes plus the error schema', async () 
   }
 });
 
+test('actual request logs are scrubbed: no bearer token, api key or prompt text reaches the sink', async () => {
+  const lines = [];
+  const app = buildApp({ logger: true, logLevel: 'info', logSink: { write(line) { lines.push(line); } } });
+  app.get('/v1/_probe', async (request) => {
+    request.log.info(
+      { headers: request.headers, prompt: '完整提示词正文', signedUrl: 'https://cdn.example.com/a.mp4?X-Amz-Signature=deadbeef' },
+      'probe log line',
+    );
+    return { ok: true };
+  });
+  try {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/v1/_probe?token=querysecret&sig=querysig',
+      headers: { authorization: 'Bearer super-secret-token', 'x-api-key': 'sk-abcdefghijklmnopqrstuvwxyz' },
+    });
+    assert.equal(res.statusCode, 200);
+    assert.ok(lines.length >= 2, 'expected request completion and probe log lines');
+    const all = lines.join('\n');
+    assert.ok(!all.includes('super-secret-token'), 'bearer token leaked into logs');
+    assert.ok(!all.includes('sk-abcdefghijklmnopqrstuvwxyz'), 'api key leaked into logs');
+    assert.ok(!all.includes('完整提示词正文'), 'prompt text leaked into logs');
+    assert.ok(!all.includes('deadbeef') && !all.includes('querysecret') && !all.includes('querysig'), 'signed URL secrets leaked into logs');
+    assert.ok(all.includes('/v1/_probe'), 'expected route in log');
+  } finally {
+    await app.close();
+  }
+});
+
 test('log scrubbing removes bearer tokens, api keys, signed URLs and prompt fields', () => {
   assert.equal(scrubText('Authorization: Bearer abc.def-123'), 'Authorization: Bearer [redacted]');
   assert.equal(scrubText('key sk-abcdefghijklmnopqrstuvwxyz'), 'key [redacted-key]');

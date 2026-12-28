@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { MockVendorCore, type MockBehavior, type MockVendorOptions, type SubmitRequest } from './model.js';
 
@@ -12,6 +13,18 @@ interface CallbackTarget {
   duplicate: boolean;
 }
 
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+
+/** Callbacks are only delivered to loopback addresses: this mock is a CI/offline test asset. */
+export function isLoopbackUrl(raw: string): boolean {
+  try {
+    const url = new URL(raw);
+    return (url.protocol === 'http:' || url.protocol === 'https:') && LOOPBACK_HOSTS.has(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Deterministic mock of a video/queue vendor: submit -> request_id -> poll -> signed media URL.
  * It never calls real providers and is safe to run inside CI.
@@ -22,17 +35,23 @@ export function createMockVendorApp(options: MockVendorOptions = {}): MockVendor
   const callbacks: CallbackTarget[] = [];
   const deliveredCallbacks: Array<{ eventId: string; requestId: string; status: string; attempt: number }> = [];
 
+  const sign = (secret: string, payload: string) => createHmac('sha256', secret).update(payload).digest('hex');
+
   const deliver = async (event: { eventId: string; requestId: string; status: string }) => {
     for (const target of callbacks) {
+      const payload = JSON.stringify({ eventId: event.eventId, requestId: event.requestId, status: event.status });
       const attempts = target.duplicate ? 2 : 1;
       for (let attempt = 1; attempt <= attempts; attempt += 1) {
-        const body = JSON.stringify({ ...event, signature: target.secret });
         deliveredCallbacks.push({ ...event, attempt });
         try {
           await fetch(target.url, {
             method: 'POST',
-            headers: { 'content-type': 'application/json', 'x-mock-event': event.eventId },
-            body,
+            headers: {
+              'content-type': 'application/json',
+              'x-mock-event': event.eventId,
+              'x-mock-signature': sign(target.secret, payload),
+            },
+            body: payload,
             signal: AbortSignal.timeout(2000),
           });
         } catch {
@@ -44,8 +63,7 @@ export function createMockVendorApp(options: MockVendorOptions = {}): MockVendor
 
   const notifyIfCallback = (requestId: string, status: string) => {
     if (callbacks.length === 0) return;
-    const eventId = 'evt_' + requestId + '_' + status;
-    void deliver({ eventId, requestId, status });
+    void deliver({ eventId: 'evt_' + requestId + '_' + status, requestId, status });
   };
 
   app.get('/health', async () => ({ ok: true }));
@@ -53,14 +71,21 @@ export function createMockVendorApp(options: MockVendorOptions = {}): MockVendor
   app.post('/v1/admin/behavior', async (req) => {
     const patch = (req.body ?? {}) as Partial<MockBehavior>;
     core.setBehavior(patch);
-    return { behavior: patch };
+    return { behavior: core.currentBehavior() };
   });
 
-  // Test-only control surface to script the mock.
-  app.post('/v1/admin/callbacks', async (req) => {
-    const target = req.body as CallbackTarget;
-    if (!target || typeof target.url !== 'string' || typeof target.secret !== 'string') {
-      return { ok: false };
+  app.get('/v1/admin/behavior', async () => core.currentBehavior());
+
+  // Test-only control surface to script the mock. Non-loopback destinations are rejected.
+  app.post('/v1/admin/callbacks', async (req, reply) => {
+    const target = req.body as Partial<CallbackTarget>;
+    if (!target || typeof target.url !== 'string' || typeof target.secret !== 'string' || target.secret.length < 8) {
+      reply.code(400);
+      return { error: 'url, secret (>=8 chars) and duplicate are required' };
+    }
+    if (!isLoopbackUrl(target.url)) {
+      reply.code(400);
+      return { error: 'callback target must be a loopback http(s) URL' };
     }
     callbacks.push({ url: target.url, secret: target.secret, duplicate: target.duplicate === true });
     return { ok: true, count: callbacks.length };
@@ -72,15 +97,16 @@ export function createMockVendorApp(options: MockVendorOptions = {}): MockVendor
     core.reset();
     callbacks.length = 0;
     deliveredCallbacks.length = 0;
-    core.setBehavior({ mode: 'accept', delayMs: 0, pollsUntilDone: 2, resultTtlMs: 60_000 });
+    core.setBehavior({ mode: 'accept', delayMs: 0, pollsUntilDone: 2, resultTtlMs: 60_000, billedSecondsOverride: null, staleRunningOnce: false });
     return { ok: true };
   });
 
   app.post('/v1/admin/jobs', async (req) => {
-    const body = (req.body ?? {}) as { request: SubmitRequest; pollsUntilDone?: number; resultTtlMs?: number };
+    const body = (req.body ?? {}) as { request: SubmitRequest; pollsUntilDone?: number; resultTtlMs?: number; mode?: MockBehavior['mode'] };
     const job = core.seedAccepted(body.request, {
       ...(typeof body.pollsUntilDone === 'number' ? { pollsUntilDone: body.pollsUntilDone } : {}),
       ...(typeof body.resultTtlMs === 'number' ? { resultTtlMs: body.resultTtlMs } : {}),
+      ...(body.mode === 'generation_failed' ? { mode: 'generation_failed' } : {}),
     });
     return { request_id: job.requestId, state: job.state };
   });
@@ -90,7 +116,18 @@ export function createMockVendorApp(options: MockVendorOptions = {}): MockVendor
     state: job.state,
     poll_count: job.pollCount,
     created_at: job.createdAt,
+    billed_seconds: job.billedSeconds ?? null,
   })));
+
+  app.get('/v1/admin/usage/:requestId', async (req, reply) => {
+    const { requestId } = req.params as { requestId: string };
+    const usage = core.usage(requestId);
+    if (!usage) {
+      reply.code(404);
+      return { error: 'unknown request_id' };
+    }
+    return usage;
+  });
 
   app.get('/v1/admin/calls', async () => core.log());
 
@@ -111,6 +148,7 @@ export function createMockVendorApp(options: MockVendorOptions = {}): MockVendor
     reply.code(result.status).send(result.body);
     const status = (result.body as { status?: string }).status;
     if (status === 'done') notifyIfCallback(requestId, 'done');
+    if (status === 'failed') notifyIfCallback(requestId, 'failed');
     return reply;
   });
 

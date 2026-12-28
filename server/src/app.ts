@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
 import { ApiError, errorBody } from './errors.js';
-import { REDACT_PATHS } from './logging.js';
+import { REDACT_PATHS, scrub, scrubText } from './logging.js';
 import { buildOpenApi } from './openapi.js';
 
 export type DatabaseCheck = () => Promise<'ok' | 'unavailable'>;
@@ -12,15 +12,31 @@ export interface AppOptions {
   /** When omitted, /health/ready reports database: 'not_configured' and the API still starts. */
   checkDatabase?: DatabaseCheck;
   logger?: boolean;
+  /** Test hook: receives every already-scrubbed log line written by the logger. */
+  logSink?: { write(line: string): void };
 }
 
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
 
 export function buildApp(options: AppOptions = {}): FastifyInstance {
   const version = options.version ?? '0.1.0';
+  const sink = options.logSink;
   const loggerOptions = {
     level: options.logLevel ?? 'info',
     redact: { paths: REDACT_PATHS, censor: '[redacted]' },
+    ...(sink
+      ? {
+          stream: {
+            write(line: string) {
+              try {
+                sink.write(JSON.stringify(scrub(JSON.parse(line))) + '\n');
+              } catch {
+                sink.write(scrubText(line));
+              }
+            },
+          },
+        }
+      : {}),
   };
   const serverOptions: FastifyServerOptions = {
     logger: options.logger === false ? false : loggerOptions,
