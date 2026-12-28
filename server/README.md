@@ -220,6 +220,21 @@ Routes: `POST /v1/projects/{projectId}/skill-plans`.
 
 `test/skill-compile-api.test.mjs` checks the reversed selection producing an identical digest, one shared character sheet across two shots, a separately priced costume change, an empty shot carrying no character edge, dependency ordinals, located `INPUT_MISSING` / `SKILL_CONFLICT` / `SKILL_CYCLE`, asset reuse, an empty shot range and a revoked grant; `test/skill-compile-agent.test.mjs` drives the tool through a real planning turn.
 
+## Frozen quotes (P2-04)
+
+`src/domain/frozen-quote.ts` turns a compiled skill graph into a frozen quote. The client names only the project and the packages: the server re-compiles, resolves every route and price from the published rate card, and stores the whole graph in one transaction. Migration `0013` adds the nullable owner columns on `quote` / `quote_item` plus the append-only `quote_node` and `quote_input` tables (PostgreSQL and the SQLite mirror).
+
+- **Server-priced, never client-priced.** Each node's declared operation selects its billing unit (`image.reference` → image, `video.firstFrame` → second, `text.generate` → token in 1,000-token blocks, `derive.local` → request); the server picks an allowed, classified route for the project, loads that channel's applied rate version, and takes the matching rate item. Quantity comes from the node's declared units, capped by its manifest step limits.
+- **Minimum charge lifts the unit price.** `quote_item` enforces `amount = quantity * unitAmount`, so a minimum charge raises the effective unit price for that line instead of inventing units the supplier never produced.
+- **A quote is never partial.** Any node with no allowed route, no published rate version or no matching rate item fails the whole request (`QUOTE_NOT_PRICED` with the located node, operation and candidate reasons), and an unconfirmable plan is refused with `REQUOTE_REQUIRED` / `PLAN_NOT_CONFIRMABLE` and its issues. A failed quote leaves no row behind, so a partial quote can never reserve too little budget.
+- **Frozen evidence.** The quote binds `skill_plan_digest`, `skill_compile_version`, the project policy version, the actor's permission version, the egress policy, the budget limit and committed amount at quote time, and the sorted set of applied rate versions. Each node keeps the compiler's ordinal, reuse key, output slot, limits and per-step ceiling (`max_step_amount` = the node's item amount); each input edge keeps its source kind and licence state, an asset edge pointing at the exact approved revision and its content hash, a skill edge at the producing node.
+- **Append-only graph, immutable money.** Both drivers reject `UPDATE` / `DELETE` on `quote_node` and `quote_input` and re-inserting the same key; a trigger also refuses to change a frozen quote's digest, amounts, rate version, policy version or compile version, while `status` stays updatable for confirmation.
+- **Freshness is reported, not guessed.** `checkFrozenQuoteFreshness` (task P2-06 input) returns a located difference for each moved binding: expiry, non-open status, policy or egress change, permission change, budget shortfall, a route that is no longer allowed, a rate version that moved, or a package whose release was revoked or switched.
+
+Routes: `POST /v1/projects/{projectId}/skill-quotes`, `GET /v1/projects/{projectId}/skill-quotes/{quoteId}`, `GET /v1/projects/{projectId}/skill-quotes/{quoteId}/freshness`.
+
+`test/frozen-quote-api.test.mjs` checks server-side pricing of a full six-skill chain, tick-order independence, per-skill quantities and minimum charge, the reserve buffer, every authority refusal, that freezing reserves nothing, the unpriced / unresolved / over-budget atomic failures, asset-revision edges, revoked-grant and disabled-release refusals and each freshness difference; `test/frozen-quote-domain.test.mjs` covers the append-only and immutable triggers on SQLite, with the PostgreSQL mirror verified in CI.
+
 ## Endpoints
 
 `GET /health/live`, `GET /health/ready` (`checks.database`: `ok` | `unavailable`; 503 when unavailable), `GET /openapi.json`.
