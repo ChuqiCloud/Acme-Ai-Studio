@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState, type JSX } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../lib/api';
-import { shortTime } from '../lib/format';
+import { money, shortTime } from '../lib/format';
+import { MediaThumb } from './MediaThumb';
 import {
-  affectedShotIds, effectiveLock, impactSummary, lockActionLabel, lockRefusalMessage, nodeKeyLabel,
+  affectedShotIds, batchStateText, effectiveLock, impactSummary, lockActionLabel, lockRefusalMessage, nodeKeyLabel,
   planSummary, repairActionLabel, selectableNodeKeys, shotBindingLabel, slotLabel, versionLabel,
 } from '../lib/continuity';
 import { useStudio } from '../state/store';
@@ -27,6 +28,7 @@ function errText(error: unknown): string {
     if (error.detailCode === 'REPAIR_BASE_MISSING') return '该改动还没有已派发的批次，先完成一次生成';
     if (error.detailCode === 'REPAIR_QUOTE_MISMATCH') return '基准报价与批次不一致，请刷新后重试';
     if (error.detailCode === 'REPAIR_SOURCE_ARTIFACT_MISSING') return '缺少沿用的上游产物，无法创建返修报价';
+    if (error.detailCode === 'QUOTE_ALREADY_CONFIRMED' || error.detailCode === 'QUOTE_NOT_OPEN') return '该返修报价已确认或已失效，刷新后查看批次进度';
     return error.message;
   }
   return '请求失败，请稍后重试';
@@ -45,6 +47,7 @@ export function ContinuityPanel({ projectId }: { projectId: string }): JSX.Eleme
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [versionsNodeKey, setVersionsNodeKey] = useState<string | null>(null);
+  const [repairBusy, setRepairBusy] = useState<string | null>(null);
 
   const selected = assetList.find((asset) => asset.id === selectedAssetId) ?? assetList[0];
 
@@ -81,6 +84,25 @@ export function ContinuityPanel({ projectId }: { projectId: string }): JSX.Eleme
     queryKey: ['artifact-versions', projectId, versionsNodeKey],
     queryFn: async () => api.artifactVersions(projectId, versionsNodeKey === null ? {} : { nodeKey: versionsNodeKey }),
   });
+  const versionsAll = useQuery({
+    queryKey: ['artifact-versions', projectId, null],
+    queryFn: async () => api.artifactVersions(projectId, {}),
+  });
+  const batches = useQuery({
+    queryKey: ['batches', projectId],
+    queryFn: async () => api.batches(projectId),
+    refetchInterval: (query) => (query.state.data?.batches ?? []).some((b) => !['completed', 'partial', 'failed', 'cancelled'].includes(b.status)) ? 3000 : false,
+  });
+  const fileByArtifact = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const version of versionsAll.data?.versions ?? []) if (version.fileId !== null) map.set(version.artifactId, version.fileId);
+    return map;
+  }, [versionsAll.data]);
+  const batchByQuote = useMemo(() => {
+    const map = new Map<string, { batchId: string; status: string; produced: number; total: number; failed: number }>();
+    for (const batch of batches.data?.batches ?? []) map.set(batch.quoteId, batch);
+    return map;
+  }, [batches.data]);
 
   const preview: ImpactPreview | undefined = impact.data;
   const lockState = cardData === undefined ? { locked: false, label: '未锁定' } : effectiveLock(cardData);
@@ -153,6 +175,32 @@ export function ContinuityPanel({ projectId }: { projectId: string }): JSX.Eleme
       setError(errText(caught));
     } finally {
       setBusy(null);
+    }
+  }
+
+  /**
+   * Confirms and dispatches the repair quote a plan froze (one click, same as the main quote card).
+   * The idempotency key is per plan, so a retry after a failed dispatch replays the same
+   * reservation instead of reserving twice; the server only runs the ticked redo nodes.
+   */
+  async function confirmRepair(plan: RepairPlan): Promise<void> {
+    if (plan.repairQuoteId === null) return;
+    setRepairBusy(plan.id);
+    setError(null);
+    try {
+      await api.confirm(projectId, plan.repairQuoteId, 'web-repair-' + plan.id);
+      const batch = await api.dispatchBatch(projectId, plan.repairQuoteId);
+      setNotice('返修已确认并派发：仅重做 ' + plan.selectedNodeKeys.length + ' 项，沿用项不重复生成；批次进度可在报价卡下方查看');
+      await Promise.all([
+        refresh(),
+        queryClient.invalidateQueries({ queryKey: ['batches', projectId] }),
+        queryClient.invalidateQueries({ queryKey: ['budget', projectId] }),
+      ]);
+      void batch;
+    } catch (caught) {
+      setError(errText(caught));
+    } finally {
+      setRepairBusy(null);
     }
   }
 
@@ -278,6 +326,16 @@ export function ContinuityPanel({ projectId }: { projectId: string }): JSX.Eleme
                         <li key={shot.shotId + ':' + shot.role}>
                           <b>第 {shot.shotNo} 镜 {shot.title} · {shot.role}{shot.inCut ? ' · 已入剪' : ''}</b>
                           <small className="muted">分镜图 {shot.boardArtifactIds.length} · 视频 {shot.videoArtifactIds.length}</small>
+                          {shot.boardArtifactIds.length === 0 && shot.videoArtifactIds.length === 0 ? null : (
+                            <div className="impactthumbs" aria-label="受影响产物对比">
+                              {[...shot.boardArtifactIds, ...shot.videoArtifactIds].slice(-4).map((artifactId, index) => (
+                                <div key={artifactId} className="impactthumb">
+                                  <MediaThumb projectId={projectId} fileId={fileByArtifact.get(artifactId) ?? null} alt={(index < shot.boardArtifactIds.length ? '分镜图' : '视频') + ' ' + artifactId.slice(0, 8)} />
+                                  <small className="muted">{(index < shot.boardArtifactIds.length ? '分镜图' : '视频')} {artifactId.slice(0, 8)}</small>
+                                </div>
+                              ))}
+                            </div>
+                          )}
                           <div className="arevactions">
                             {shot.affectedNodeKeys.map((key) => (
                               <label key={key} className="tick">
@@ -343,6 +401,21 @@ export function ContinuityPanel({ projectId }: { projectId: string }): JSX.Eleme
                       <small className="muted">
                         {shortTime(plan.createdAt)} · {plan.nodes.map((node) => nodeKeyLabel(node.nodeKey) + ' ' + repairActionLabel(node.action)).join(' / ')}
                       </small>
+                      {plan.repairQuoteId === null ? null : (() => {
+                        const bat = batchByQuote.get(plan.repairQuoteId);
+                        const total = money(plan.totalAmount, plan.currency);
+                        return (
+                          <div className="arevactions">
+                            {bat === undefined ? (
+                              <button type="button" className="solid" disabled={repairBusy !== null} onClick={() => void confirmRepair(plan)}>
+                                {repairBusy === plan.id ? '确认并派发中…' : '确认并派发返修 · ' + total}
+                              </button>
+                            ) : (
+                              <small className="muted">返修批次 {bat.batchId.slice(0, 8)} · {batchStateText(bat.status)} · {bat.produced}/{bat.total} 产出</small>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </li>
                   ))}
                 </ul>
@@ -361,8 +434,15 @@ export function ContinuityPanel({ projectId }: { projectId: string }): JSX.Eleme
                   {versions.data.versions.map((version) => (
                     <li key={version.artifactId} className={version.nodeKey === versionsNodeKey ? 'on' : ''}>
                       <span>{versionLabel(version)} · {nodeKeyLabel(version.nodeKey)}</span>
+                      {version.fileId === null ? null : (
+                        <div className="impactthumbs">
+                          <div className="impactthumb">
+                            <MediaThumb projectId={projectId} fileId={version.fileId} alt={'版本 ' + (version.unitIndex + 1) + ' ' + nodeKeyLabel(version.nodeKey)} />
+                          </div>
+                        </div>
+                      )}
                       <small className="muted">
-                        {shortTime(version.createdAt)} · {slotLabel(version.outputSlot)} · 支票 {version.quoteId.slice(0, 8)} · 校验 {version.checksum.slice(0, 8)}
+                        {shortTime(version.createdAt)} · {slotLabel(version.outputSlot)} · 报价 {version.quoteId.slice(0, 8)} · 校验 {version.checksum.slice(0, 8)}
                         {version.adoptedRevisionId === null ? ' · 未采纳' : ' · 已采纳为设定版本'}
                       </small>
                     </li>

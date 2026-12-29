@@ -208,6 +208,17 @@ test('P3-13 full flow: setting card, impact preview, locked asset, partial repai
     assert.equal(versions[0].batchId, batch.batchId);
     assert.equal(versions[1].batchId, repairBatch.batchId);
     assert.equal(versions[1].quoteId, plan.repairQuoteId);
+    assert.ok(typeof versions[1].fileId === 'string' && versions[1].fileId.length > 0, 'a produced version exposes its file for the comparison preview');
+
+    // 8b. The impact preview and the repair plan share one base batch: the newest batch covering s1.
+    //     After the partial repair only the board node was re-run, so only board:s1 is offered.
+    const impactAfter = (await app.inject({ method: 'GET', url: '/v1/projects/' + projectId + '/assets/a1/impact?revisionId=ar2', headers: auth })).json();
+    assert.deepEqual(impactAfter.affectedShots.map((s) => s.shotId), ['s1']);
+    assert.deepEqual(impactAfter.affectedShots[0].affectedNodeKeys, [boardKey], 'only nodes of the newest base batch are offered');
+    // A revision that belongs to another asset is refused rather than silently previewed.
+    const wrongRevision = await app.inject({ method: 'GET', url: '/v1/projects/' + projectId + '/assets/a1/impact?revisionId=sr1', headers: auth });
+    assert.equal(wrongRevision.statusCode, 404, wrongRevision.body);
+    assert.equal(wrongRevision.json().error.code, 'NOT_FOUND');
 
     // 9. Old cut revision still replays: create a cut, then read it back unchanged after the repair.
     const cutRes = await app.inject({

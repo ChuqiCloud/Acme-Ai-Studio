@@ -78,6 +78,15 @@ export function planSummary(plan: Pick<RepairPlan, 'nodes' | 'totalAmount' | 'se
   return '重做 ' + redo + ' 项 · 沿用 ' + reuse + ' 项 · 返修报价 ' + plan.totalAmount + ' 分';
 }
 
+/** Human label for a batch status chip (same vocabulary as the batch panel). */
+export function batchStateText(status: string): string {
+  if (status === 'completed') return '已完成';
+  if (status === 'partial') return '部分成功';
+  if (status === 'failed') return '失败';
+  if (status === 'cancelled') return '已取消';
+  return '执行中';
+}
+
 export function lockRefusalMessage(detailCode: string | null): string | null {
   if (detailCode === 'ASSET_LOCKED') return '该资产已锁定到其他版本，先解锁或改回锁定版本后再试';
   if (detailCode === 'ASSET_NOT_LOCKED') return '该资产当前没有锁定';

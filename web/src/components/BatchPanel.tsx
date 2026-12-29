@@ -20,7 +20,9 @@ export function BatchPanel({ projectId }: BatchPanelProps): JSX.Element | null {
   const setNotice = useStudio((state) => state.setNotice);
   const [confirmCancel, setConfirmCancel] = useState(false);
 
-  const active = batch !== null && !['completed', 'failed', 'cancelled'].includes(batch.status);
+  // A partial batch has already settled every node (produced + failed): it must stop polling
+  // like completed/failed/cancelled, otherwise a terminal batch keeps hitting the API forever.
+  const active = batch !== null && !['completed', 'partial', 'failed', 'cancelled'].includes(batch.status);
   const live = useQuery({
     queryKey: ['batch', projectId, batch?.batchId],
     queryFn: async () => api.batch(projectId, batch!.batchId),

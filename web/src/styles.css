@@ -438,9 +438,9 @@ table.lines { width: 100%; border-collapse: collapse; font-size: 12px; }
 .cutscreenframe { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 190px; border: 1px dashed var(--line); border-radius: 8px; background: var(--field); text-align: center; padding: 12px; }
 .cutscreenframe .cutshotno { position: absolute; top: 8px; left: 10px; font-size: 12px; color: var(--accent); letter-spacing: 0.06em; }
 .cutscreenframe .cutsubtitle { position: absolute; left: 8%; right: 8%; bottom: 10px; padding: 4px 8px; border-radius: 6px; background: rgba(0, 0, 0, 0.6); color: #fff; font-size: 13px; }
-.cutscrub { display: flex; align-items: center; gap: 10px; }
-.cutscrub input[type='range'] { flex: 1; padding: 0; border: 0; background: transparent; }
-.cutclock { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.cutscrub { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.cutscrub input[type='range'] { flex: 1 1 80px; min-width: 0; padding: 0; border: 0; background: transparent; }
+.cutclock { font-size: 12px; color: var(--muted); white-space: normal; overflow-wrap: anywhere; min-width: 0; }
 .cutstrip { display: flex; gap: 4px; min-width: 0; overflow-x: auto; padding-bottom: 2px; }
 .cutstripseg { flex: 1 1 80px; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 5px 7px; text-align: left; min-width: 72px; }
 .cutstripseg.on { border-color: var(--accent); background: #2a2418; }
@@ -593,4 +593,61 @@ table.lines { width: 100%; border-collapse: collapse; font-size: 12px; }
 .proskillpanel { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 10px; }
 @media (max-width: 640px) {
   .costsplit { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ---- P4-01 responsive accessibility, touch targets and reduced motion ---- */
+.impactthumbs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.impactthumb { display: flex; flex-direction: column; gap: 2px; align-items: flex-start; max-width: 132px; }
+.impactthumb small { font-size: 10px; overflow-wrap: anywhere; }
+.thumbbox { display: grid; place-items: center; width: 96px; height: 64px; border: 1px dashed var(--line); border-radius: 6px; background: var(--field); font-size: 10px; color: var(--muted); padding: 4px; text-align: center; overflow-wrap: anywhere; }
+.thumbimg { display: block; max-width: 132px; max-height: 88px; width: auto; height: auto; border: 1px solid var(--line); border-radius: 6px; background: #0d1116; object-fit: contain; }
+
+/* Touch: controls reach at least 40px on coarse pointers without changing desktop density. */
+@media (pointer: coarse) {
+  button, .modeswitch button, .presetbtn, .tick, .skillpick label, .projectlist li button, .convlist li button { min-height: 44px; }
+  button.link { min-height: 36px; padding: 6px 6px; }
+  input[type="checkbox"] { width: 20px; height: 20px; }
+  .proshotrow { min-height: 56px; }
+  .procand { min-height: 64px; }
+  .arevactions button, .cuthistoryctl .flat, .renderoutputctl .flat, .cutrowctl .flat { padding: 8px 10px; font-size: 12px; }
+  .thumbimg, .thumbbox { max-width: 160px; }
+  .thumbimg { max-height: 110px; }
+  .thumbbox { width: 120px; height: 80px; }
+}
+button, .modeswitch button, .presetbtn, input, select, textarea { touch-action: manipulation; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important; }
+}
+
+/* Narrow phones (320–359px): allow every grid cell to shrink instead of overflowing. */
+@media (max-width: 380px) {
+  .topbar { gap: 6px; padding: 0 8px; }
+  .brand { font-size: 11px; }
+  .modeswitch button { padding: 4px 7px; }
+  .workspace, .progrid, .cutgrid, .scgrid, .reviewpanel, .wizard { min-width: 0; }
+  .screenplay, .proworkspace, .cutworkspace { padding: 8px; }
+  .summary, .costsplit, .renderreport, .budgetgrid { grid-template-columns: minmax(0, 1fr); }
+  .proshotrow { grid-template-columns: 22px minmax(0, 1fr); }
+  .proshotrow .chip { grid-column: 2; justify-self: start; }
+  .quickform label { min-width: 0; flex-basis: 100%; }
+  .wizard { width: calc(100vw - 12px); padding: 12px; }
+  .wizardsteps { flex-direction: column; }
+  .wizardrow { flex-direction: column; align-items: stretch; }
+  th, td, .eventlist li { overflow-wrap: anywhere; }
+  .lines th, .lines td { padding: 3px 4px; }
+  .promonitorscreen, .promonitorframe { min-width: 0; }
+}
+
+/* Small screens: the topbar wraps and the panel tablist gets its own scrollable row, so tabs
+   never overlap the project name or the account buttons at 320px. */
+@media (max-width: 640px) {
+  .shell { grid-template-rows: auto auto minmax(0, 1fr); }
+  .topbar { flex-wrap: wrap; height: auto; min-height: 46px; row-gap: 6px; padding: 6px 8px; overflow-x: visible; }
+  .topbar .modeswitch { order: 10; flex: 1 1 100%; max-width: 100%; overflow-x: auto; }
+  .topbar .spacer { flex: 1 1 0; }
+  .project { min-width: 0; }
+}
+@media (max-width: 380px) {
+  .project small { display: none; }
 }

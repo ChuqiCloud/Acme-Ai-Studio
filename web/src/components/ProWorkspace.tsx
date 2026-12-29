@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../lib/api';
 import { shortTime } from '../lib/format';
+import { mediaCache } from '../lib/mediaCache';
+import { onTablistKeyDown } from '../lib/tablist';
 import {
   adoptBlockReason, adoptionHistoryRows, candidateChipLabel, candidateOf, candidateStateTone,
   candidateVersionLabel, filterProShots, framesToSeconds, hasPendingGenerations, inCutLabel, previewTitle, proSummary,
@@ -41,22 +43,23 @@ function useFileImage(projectId: string, fileId: string | null): { url: string |
       setState({ url: null, failed: false });
       return;
     }
-    const controller = new AbortController();
+    let alive = true;
     let objectUrl: string | null = null;
     setState({ url: null, failed: false });
-    api.fileBlob(projectId, fileId, controller.signal)
+    // Every preview image goes through one bounded LRU (task P4-01 "媒体请求有预算"): a repeated
+    // fileId is served from memory and concurrent mounts of the same picture share one request.
+    mediaCache.load(projectId + ':' + fileId, () => api.fileBlob(projectId, fileId))
       .then((blob) => {
-        if (controller.signal.aborted) return;
+        if (!alive) return;
         objectUrl = URL.createObjectURL(blob);
         setState({ url: objectUrl, failed: false });
       })
-      .catch((error: unknown) => {
-        if (controller.signal.aborted) return;
-        void error;
+      .catch(() => {
+        if (!alive) return;
         setState({ url: null, failed: true });
       });
     return () => {
-      controller.abort();
+      alive = false;
       if (objectUrl !== null) URL.revokeObjectURL(objectUrl);
     };
   }, [projectId, fileId]);
@@ -209,9 +212,9 @@ function ParamPanel({ projectId, shot, onDone }: { projectId: string; shot: ProS
   return (
     <section className="proparams" aria-label="生成参数">
       <header className="problockhead"><b>生成参数</b><small>{shot.shotNo} 镜 · 新请求会挂在当前镜头下</small></header>
-      <div className="proop" role="tablist" aria-label="生成类型">
-        <button type="button" role="tab" aria-selected={operation === 'image.generate'} className={operation === 'image.generate' ? 'on' : ''} onClick={() => { setOperation('image.generate'); setRouteKey(''); }}>分镜图 · 文生图</button>
-        <button type="button" role="tab" aria-selected={operation === 'image.reference'} className={operation === 'image.reference' ? 'on' : ''} onClick={() => { setOperation('image.reference'); setRouteKey(''); }}>分镜图 · 图生图</button>
+      <div className="proop" role="tablist" aria-label="生成类型" onKeyDown={onTablistKeyDown}>
+        <button type="button" role="tab" aria-selected={operation === 'image.generate'} tabIndex={operation === 'image.generate' ? 0 : -1} className={operation === 'image.generate' ? 'on' : ''} onClick={() => { setOperation('image.generate'); setRouteKey(''); }}>分镜图 · 文生图</button>
+        <button type="button" role="tab" aria-selected={operation === 'image.reference'} tabIndex={operation === 'image.reference' ? 0 : -1} className={operation === 'image.reference' ? 'on' : ''} onClick={() => { setOperation('image.reference'); setRouteKey(''); }}>分镜图 · 图生图</button>
       </div>
       {routes.isLoading ? <p className="hint">正在读取已通过验证的生成路由…</p> : null}
       {routes.data !== undefined && matching.length === 0 ? (
@@ -351,9 +354,9 @@ export function ProWorkspace({ projectId }: { projectId: string }): JSX.Element 
           </p>
         </div>
         <div className="scheadctl">
-          <span className="modeswitch" role="tablist" aria-label="镜头过滤">
-            <button type="button" role="tab" aria-selected={filter === 'review'} className={filter === 'review' ? 'on' : ''} onClick={() => setFilter('review')}>待审及当前</button>
-            <button type="button" role="tab" aria-selected={filter === 'all'} className={filter === 'all' ? 'on' : ''} onClick={() => setFilter('all')}>全部镜头</button>
+          <span className="modeswitch" role="tablist" aria-label="镜头过滤" onKeyDown={onTablistKeyDown}>
+            <button type="button" role="tab" aria-selected={filter === 'review'} tabIndex={filter === 'review' ? 0 : -1} className={filter === 'review' ? 'on' : ''} onClick={() => setFilter('review')}>待审及当前</button>
+            <button type="button" role="tab" aria-selected={filter === 'all'} tabIndex={filter === 'all' ? 0 : -1} className={filter === 'all' ? 'on' : ''} onClick={() => setFilter('all')}>全部镜头</button>
           </span>
           <button type="button" className="flat" onClick={() => void refresh()}>刷新</button>
         </div>

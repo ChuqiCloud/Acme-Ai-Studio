@@ -17,6 +17,8 @@ import { CapabilityCatalog } from './components/CapabilityCatalog';
 import { ProWorkspace } from './components/ProWorkspace';
 import { CutWorkspace } from './components/CutWorkspace';
 import { money } from './lib/format';
+import { onTablistKeyDown } from './lib/tablist';
+import { mediaCache } from './lib/mediaCache';
 import type { Conversation, PlanningEnvelope, Project } from './lib/types';
 
 /**
@@ -129,6 +131,7 @@ export function App(): JSX.Element {
 
   async function signOut(): Promise<void> {
     await api.logout().catch(() => undefined);
+    mediaCache.clear();
     setSession(null);
     queryClient.clear();
   }
@@ -177,26 +180,37 @@ export function App(): JSX.Element {
     );
   }
 
+  const panelTab = (id: typeof panel, label: string): JSX.Element => (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={panel === id}
+      tabIndex={panel === id ? 0 : -1}
+      className={panel === id ? 'on' : ''}
+      onClick={() => setPanel(id)}
+    >
+      {label}
+    </button>
+  );
+
   return (
     <div className="shell">
       <header className="topbar">
         <div className="brand"><span className="mark" aria-hidden="true" />Acme AI Studio</div>
         <span className="mode">普通模式</span>
         {project !== undefined || isAdmin ? (
-          <span className="modeswitch" role="tablist" aria-label="工作区面板">
+          <span className="modeswitch" role="tablist" aria-label="工作区面板" onKeyDown={onTablistKeyDown}>
             {project === undefined ? null : (
               <>
-                <button type="button" role="tab" aria-selected={panel === 'chat'} className={panel === 'chat' ? 'on' : ''} onClick={() => setPanel('chat')}>对话</button>
-                <button type="button" role="tab" aria-selected={panel === 'script'} className={panel === 'script' ? 'on' : ''} onClick={() => setPanel('script')}>编剧</button>
-                <button type="button" role="tab" aria-selected={panel === 'assets'} className={panel === 'assets' ? 'on' : ''} onClick={() => setPanel('assets')}>资产</button>
-                <button type="button" role="tab" aria-selected={panel === 'continuity'} className={panel === 'continuity' ? 'on' : ''} onClick={() => setPanel('continuity')}>连续性</button>
-                <button type="button" role="tab" aria-selected={panel === 'pro'} className={panel === 'pro' ? 'on' : ''} onClick={() => setPanel('pro')}>专业模式</button>
-                <button type="button" role="tab" aria-selected={panel === 'cut'} className={panel === 'cut' ? 'on' : ''} onClick={() => setPanel('cut')}>粗剪</button>
+                {panelTab('chat', '对话')}
+                {panelTab('script', '编剧')}
+                {panelTab('assets', '资产')}
+                {panelTab('continuity', '连续性')}
+                {panelTab('pro', '专业模式')}
+                {panelTab('cut', '粗剪')}
               </>
             )}
-            {isAdmin ? (
-              <button type="button" role="tab" aria-selected={panel === 'catalog'} className={panel === 'catalog' ? 'on' : ''} onClick={() => setPanel('catalog')}>能力目录</button>
-            ) : null}
+            {isAdmin ? panelTab('catalog', '能力目录') : null}
           </span>
         ) : null}
         {project === undefined ? null : (

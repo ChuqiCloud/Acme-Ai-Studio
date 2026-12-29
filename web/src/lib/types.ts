@@ -1492,6 +1492,7 @@ export interface ArtifactVersion {
   batchId: string;
   quoteId: string;
   artifactId: string;
+  fileId: string | null;
   unitIndex: number;
   checksum: string;
   contentType: string;

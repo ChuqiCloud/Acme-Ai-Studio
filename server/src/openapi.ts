@@ -4029,10 +4029,10 @@ export function buildOpenApi(version: string) {
         },
         ArtifactVersion: {
           type: 'object', additionalProperties: false,
-          required: ['nodeKey', 'shotId', 'outputSlot', 'batchId', 'quoteId', 'artifactId', 'unitIndex', 'checksum', 'contentType', 'createdAt', 'adoptedRevisionId'],
+          required: ['nodeKey', 'shotId', 'outputSlot', 'batchId', 'quoteId', 'artifactId', 'fileId', 'unitIndex', 'checksum', 'contentType', 'createdAt', 'adoptedRevisionId'],
           properties: {
             nodeKey: { type: 'string' }, shotId: { type: ['string', 'null'] }, outputSlot: { type: 'string' },
-            batchId: { type: 'string' }, quoteId: { type: 'string' }, artifactId: { type: 'string' },
+            batchId: { type: 'string' }, quoteId: { type: 'string' }, artifactId: { type: 'string' }, fileId: { type: ['string', 'null'] },
             unitIndex: { type: 'integer' }, checksum: { type: 'string' }, contentType: { type: 'string' },
             createdAt: { type: 'string' }, adoptedRevisionId: { type: ['string', 'null'] },
           },

@@ -386,15 +386,39 @@ export async function previewAssetImpact(
 ): Promise<ImpactPreviewRecord> {
   await requireProjectPermission(db, actor, input.projectId, 'read');
   const asset = await requireAsset(db, input.projectId, input.assetId);
+  if (input.assetRevisionId !== undefined) {
+    const rev = await db.query<{ id: string }>(
+      'SELECT id FROM asset_revision WHERE id = ? AND asset_id = ? AND project_id = ?',
+      [input.assetRevisionId, input.assetId, input.projectId],
+    );
+    if (rev.rows[0] === undefined) {
+      throw new DomainError('NOT_FOUND', 'asset revision not found in this asset', { assetRevisionId: input.assetRevisionId });
+    }
+  }
   const shots = input.assetRevisionId === undefined
     ? await shotsForAsset(db, input.projectId, { assetId: input.assetId })
     : await shotsForAsset(db, input.projectId, { assetRevisionId: input.assetRevisionId });
+  // The preview and the repair plan must agree on one base batch: the newest batch covering any
+  // bound shot. Node keys from older batches are never offered because the server would refuse
+  // them as REPAIR_NODE_NOT_AFFECTED.
+  const affectedShotIds = shots.map((s) => s.shotId);
+  const latestBatch = affectedShotIds.length === 0
+    ? { rows: [] as Array<{ id: string }> }
+    : await db.query<{ id: string }>(
+        'SELECT b.id AS id FROM batch b JOIN batch_node n ON n.batch_id = b.id ' +
+          'WHERE n.project_id = ? AND n.shot_id IN (' + affectedShotIds.map(() => '?').join(', ') + ') ' +
+          "AND n.output_slot IN ('boardFrame', 'videoTake') ORDER BY b.created_at DESC, b.id DESC LIMIT 1",
+        [input.projectId, ...affectedShotIds],
+      );
+  const baseBatch = latestBatch.rows[0]?.id ?? null;
   const affectedShots: ImpactPreviewShot[] = [];
   for (const shot of shots) {
-    const nodes = await db.query<{ node_key: string }>(
-      'SELECT node_key FROM batch_node WHERE project_id = ? AND shot_id = ? ORDER BY node_key ASC',
-      [input.projectId, shot.shotId],
-    );
+    const nodes = baseBatch === null
+      ? { rows: [] as Array<{ node_key: string }> }
+      : await db.query<{ node_key: string }>(
+          "SELECT node_key FROM batch_node WHERE batch_id = ? AND project_id = ? AND shot_id = ? AND output_slot IN ('boardFrame', 'videoTake') ORDER BY node_key ASC",
+          [baseBatch, input.projectId, shot.shotId],
+        );
     affectedShots.push({
       shotId: shot.shotId, shotNo: shot.shotNo, title: shot.title, role: shot.role,
       assetRevisionId: shot.assetRevisionId, isEmptyShot: shot.isEmptyShot, inCut: shot.inCut,
@@ -537,6 +561,7 @@ export interface ArtifactVersionRecord {
   batchId: string;
   quoteId: string;
   artifactId: string;
+  fileId: string | null;
   unitIndex: number;
   checksum: string;
   contentType: string;
@@ -562,10 +587,10 @@ export async function listArtifactVersions(
   if (filter.shotId !== undefined) { where += ' AND n.shot_id = ?'; params.push(filter.shotId); }
   const rows = await db.query<{
     node_key: string; shot_id: string | null; output_slot: string; batch_id: string; quote_id: string;
-    id: string; unit_index: number | string; checksum: string; content_type: string; created_at: string | Date;
+    id: string; file_id: string | null; unit_index: number | string; checksum: string; content_type: string; created_at: string | Date;
   }>(
     'SELECT l.node_key AS node_key, n.shot_id AS shot_id, l.output_slot AS output_slot, l.batch_id AS batch_id, ' +
-      'b.quote_id AS quote_id, l.id AS id, l.unit_index AS unit_index, l.checksum AS checksum, ' +
+      'b.quote_id AS quote_id, l.id AS id, l.file_id AS file_id, l.unit_index AS unit_index, l.checksum AS checksum, ' +
       'l.content_type AS content_type, l.created_at AS created_at ' +
       'FROM artifact_lineage l JOIN batch b ON b.id = l.batch_id ' +
       'JOIN batch_node n ON n.batch_id = l.batch_id AND n.node_key = l.node_key ' + where +
@@ -582,7 +607,7 @@ export async function listArtifactVersions(
   }
   return rows.rows.map((row) => ({
     nodeKey: row.node_key, shotId: row.shot_id, outputSlot: row.output_slot, batchId: row.batch_id,
-    quoteId: row.quote_id, artifactId: row.id, unitIndex: toNumber(row.unit_index), checksum: row.checksum,
+    quoteId: row.quote_id, artifactId: row.id, fileId: row.file_id, unitIndex: toNumber(row.unit_index), checksum: row.checksum,
     contentType: row.content_type, createdAt: iso(row.created_at), adoptedRevisionId: adoptedByArtifact.get(row.id) ?? null,
   }));
 }
@@ -683,7 +708,8 @@ export async function createRepairPlan(db: Database, actor: Actor, input: Create
           'SELECT n.batch_id AS batch_id, n.node_key AS node_key, n.output_slot AS output_slot, q.reuse_key AS reuse_key ' +
             'FROM batch_node n JOIN batch b ON b.id = n.batch_id JOIN quote_node q ON q.quote_id = b.quote_id AND q.node_key = n.node_key ' +
             'WHERE n.project_id = ? AND n.shot_id IN (' + shotIds.map(() => '?').join(', ') + ') ' +
-            "AND n.output_slot IN ('boardFrame', 'videoTake')",
+            "AND n.output_slot IN ('boardFrame', 'videoTake') " +
+            'ORDER BY b.created_at DESC, b.id DESC, n.node_key ASC',
           [input.projectId, ...shotIds],
         );
         for (const node of nodes.rows) {

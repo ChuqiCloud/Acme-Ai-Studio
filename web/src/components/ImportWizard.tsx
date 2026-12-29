@@ -1,4 +1,5 @@
-import { useMemo, useState, type ChangeEvent, type JSX } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type JSX, type KeyboardEvent } from 'react';
+import { trapTabIndex } from '../lib/a11y';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../lib/api';
 import { useStudio } from '../state/store';
@@ -39,6 +40,49 @@ export function ImportWizard({ templateId }: { templateId: string }): JSX.Elemen
   const [error, setError] = useState<string | null>(null);
   const [createdProjectId, setCreatedProjectId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const dialogRef = useRef<HTMLElement | null>(null);
+  // Captured during the first render, before the name field's autoFocus can steal focus, so the
+  // control that opened the wizard is the one restored when the dialog closes.
+  const openerRef = useRef<HTMLElement | null>(typeof document === 'undefined' ? null : document.activeElement instanceof HTMLElement ? document.activeElement : null);
+
+  // P4-01 keyboard dialog behaviour: the wizard is a modal, so it moves focus inside when it
+  // opens, keeps Tab/Shift+Tab inside its own controls, closes on Escape and returns focus to the
+  // control that opened it.
+  useEffect(() => {
+    const first = dialogRef.current?.querySelector<HTMLElement>('input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])');
+    if (first !== undefined && first !== null && dialogRef.current?.contains(document.activeElement) !== true) first.focus();
+    return () => {
+      const opener = openerRef.current;
+      if (opener !== null && opener.isConnected) opener.focus();
+    };
+  }, []);
+
+  function onDialogKeyDown(event: KeyboardEvent<HTMLElement>): void {
+    if (event.key === 'Escape') {
+      event.stopPropagation();
+      openWizard(null);
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const root = dialogRef.current;
+    if (root === null) return;
+    const focusables = Array.from(root.querySelectorAll<HTMLElement>('input, select, textarea, button, [href], [tabindex]:not([tabindex="-1"])'))
+      .filter((el) => !el.hasAttribute('disabled') && el.tabIndex !== -1 && el.getClientRects().length > 0);
+    if (focusables.length === 0) return;
+    const index = focusables.indexOf(document.activeElement as HTMLElement);
+    if (index < 0) {
+      event.preventDefault();
+      focusables[0]?.focus();
+      return;
+    }
+    const next = trapTabIndex(index, focusables.length, event.shiftKey ? -1 : 1);
+    const wraps = event.shiftKey ? index === 0 : index === focusables.length - 1;
+    if (wraps) {
+      event.preventDefault();
+      focusables[next]?.focus();
+    }
+  }
 
   const paragraphs = useMemo(() => splitScript(scriptText), [scriptText]);
   const problem = useMemo(() => scriptProblem(paragraphs), [paragraphs]);
@@ -147,7 +191,7 @@ export function ImportWizard({ templateId }: { templateId: string }): JSX.Elemen
   const fileSize = (size: number): string => size < 1024 ? size + ' B' : (size / 1024).toFixed(1) + ' KB';
 
   return (
-    <section className="wizard" role="dialog" aria-modal="true" aria-label="导入向导">
+    <section className="wizard" role="dialog" aria-modal="true" aria-label="导入向导" ref={dialogRef} onKeyDown={onDialogKeyDown}>
       <header className="wizardhead">
         <div>
           <h2>导入向导</h2>
