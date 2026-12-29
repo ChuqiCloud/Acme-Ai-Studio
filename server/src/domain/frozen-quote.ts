@@ -1048,6 +1048,18 @@ export async function readFrozenQuote(db: DbExecutor, actor: Actor, quoteId: str
 }
 
 /**
+ * Reads one stored frozen quote with no caller permission check. Internal server paths only (the
+ * outbox dispatcher and the per-node pre-submit guard): the quote id comes from a frozen record
+ * the server itself wrote, never from a client request.
+ */
+export async function readFrozenQuoteRecord(db: DbExecutor, quoteId: string): Promise<FrozenQuote> {
+  if (typeof quoteId !== 'string' || quoteId.length === 0) {
+    throw new DomainError('VALIDATION_FAILED', 'quoteId is required');
+  }
+  return readStoredQuote(db, quoteId);
+}
+
+/**
  * Re-checks everything a frozen quote was bound to (task P2-06). The caller decides what to do;
  * this only reports the differences so the client can show exactly what changed and re-plan.
  */

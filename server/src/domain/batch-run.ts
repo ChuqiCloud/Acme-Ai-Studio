@@ -3,9 +3,9 @@ import type { Database, DbExecutor } from '../db/database.js';
 import type { Actor } from './identity.js';
 import { DomainError } from './errors.js';
 import { requireProjectPermission } from './projects.js';
-import { readFrozenQuote } from './frozen-quote.js';
+import { readFrozenQuote, type FrozenQuote } from './frozen-quote.js';
 import { buildBatchNodes } from './batch-confirm.js';
-import { verifyDispatch } from './dispatch.js';
+import { verifyFrozenQuoteDispatch } from './dispatch.js';
 import { enqueueJobWithin } from './jobs.js';
 
 /**
@@ -215,7 +215,6 @@ export async function dispatchBatch(
   await requireProjectPermission(db, actor, input.projectId, 'content_write');
   const maxNodes = requireNode(input.maxNodes ?? MAX_BATCH_RUN_NODES, MAX_BATCH_RUN_NODES);
   const now = input.now ?? new Date();
-  const nowIso = now.toISOString();
   const quote = await readFrozenQuote(db, actor, input.quoteId);
   if (quote.projectId !== input.projectId) {
     throw new DomainError('NOT_FOUND', 'quote not found', { quoteId: input.quoteId });
@@ -223,7 +222,31 @@ export async function dispatchBatch(
   if (quote.status !== 'confirmed') {
     throw new DomainError('CONFLICT', 'only a confirmed quote can be dispatched', { code: 'QUOTE_NOT_CONFIRMED', quoteId: quote.id, status: quote.status });
   }
+  return dispatchFrozenQuoteBatch(db, quote, { projectId: input.projectId, maxNodes, now, createdBy: actor.userId });
+}
 
+/**
+ * Creates the batch for an already-loaded confirmed frozen quote. Internal server paths call this
+ * directly: the outbox dispatcher consumes the batch.confirm row the confirmation wrote in the
+ * same transaction as the budget reservation, so a client that disconnects right after confirming
+ * still gets its batch started. There is no caller permission check here -- the confirmation
+ * already checked budget_confirm, and every node is re-checked against the confirming member's
+ * live role right before submission (guardNodeSubmit).
+ */
+export async function dispatchFrozenQuoteBatch(
+  db: Database,
+  quote: FrozenQuote,
+  input: { projectId: string; maxNodes: number; now: Date; createdBy: string | null },
+): Promise<BatchProgress & { created: boolean }> {
+  if (quote.projectId !== input.projectId) {
+    throw new DomainError('NOT_FOUND', 'quote not found', { quoteId: quote.id });
+  }
+  if (quote.status !== 'confirmed') {
+    throw new DomainError('CONFLICT', 'only a confirmed quote can be dispatched', { code: 'QUOTE_NOT_CONFIRMED', quoteId: quote.id, status: quote.status });
+  }
+  const maxNodes = input.maxNodes;
+  const now = input.now;
+  const nowIso = now.toISOString();
   return db.transaction(async (tx) => {
     // Lock the quote before looking for a batch: two concurrent dispatches of the same confirmed
     // quote would otherwise both see "no batch yet" and race the unique index.
@@ -247,13 +270,13 @@ export async function dispatchBatch(
         }
       }
     }
-    const verification = await verifyDispatch(tx, actor, { projectId: input.projectId, quoteId: quote.id });
+    const verification = await verifyFrozenQuoteDispatch(tx, quote, { projectId: input.projectId, quoteId: quote.id, now });
     const blockedBy = new Map(verification.blocked.map((entry) => [entry.nodeKey, entry]));
     const reservation = await tx.query<{ id: string }>('SELECT id FROM budget_reservation WHERE quote_id = ?', [quote.id]);
     const batchId = randomUUID();
     await tx.query(
       'INSERT INTO batch (id, project_id, quote_id, reservation_id, status, total_nodes, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      [batchId, input.projectId, quote.id, reservation.rows[0]?.id ?? null, 'running', nodes.length, actor.userId, nowIso, nowIso],
+      [batchId, input.projectId, quote.id, reservation.rows[0]?.id ?? null, 'running', nodes.length, input.createdBy, nowIso, nowIso],
     );
     for (const node of nodes) {
       const blocked = blockedBy.get(node.nodeKey);
@@ -274,7 +297,7 @@ export async function dispatchBatch(
         await tx.query('INSERT INTO batch_node_dependency (batch_id, node_key, depends_on) VALUES (?, ?, ?)', [batchId, node.nodeKey, dep]);
       }
     }
-    await syncBatch(tx, input.projectId, batchId, { now, enqueue: true, actor });
+    await syncBatch(tx, input.projectId, batchId, { now, enqueue: true });
     return { ...(await readBatchProgress(tx, input.projectId, batchId)), created: true };
   });
 }
@@ -334,7 +357,7 @@ async function syncBatch(
   tx: DbExecutor,
   projectId: string,
   batchId: string,
-  options: { now: Date; enqueue: boolean; actor?: Actor },
+  options: { now: Date; enqueue: boolean },
 ): Promise<void> {
   const { nodes, deps } = await readNodes(tx, batchId);
   const derived = deriveState(nodes, deps);

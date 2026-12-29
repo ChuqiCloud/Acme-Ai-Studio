@@ -2,7 +2,7 @@ import type { Database, DbExecutor } from '../db/database.js';
 import type { Actor } from './identity.js';
 import { DomainError } from './errors.js';
 import { requireProjectPermission } from './projects.js';
-import { readFrozenQuote, type FrozenQuote } from './frozen-quote.js';
+import { readFrozenQuote, readFrozenQuoteRecord, type FrozenQuote } from './frozen-quote.js';
 import { buildBatchNodes, type BatchPlanNode } from './batch-confirm.js';
 import { resolveRouteCapability } from './channels.js';
 import { getProjectPolicy } from './egress.js';
@@ -131,8 +131,21 @@ export async function verifyDispatch(
   }
   await requireProjectPermission(db, actor, input.projectId, 'read');
   const quote = await readFrozenQuote(db, actor, input.quoteId);
+  return verifyFrozenQuoteDispatch(db, quote, input);
+}
+
+/**
+ * The verification itself, given an already-loaded frozen quote. Split out so internal server
+ * paths (the outbox dispatcher that starts a confirmed batch) can verify the frozen record
+ * without a caller actor; the quote id comes from the server's own outbox row, never a client.
+ */
+export async function verifyFrozenQuoteDispatch(
+  db: DbExecutor,
+  quote: FrozenQuote,
+  input: { projectId: string; quoteId: string; reservationId?: string | null; now?: Date },
+): Promise<DispatchVerification> {
   if (quote.projectId !== input.projectId) {
-    throw new DomainError('NOT_FOUND', 'quote not found', { quoteId: input.quoteId });
+    throw new DomainError('NOT_FOUND', 'quote not found', { quoteId: quote.id });
   }
   if (quote.status !== 'confirmed') {
     throw new DomainError('CONFLICT', 'only a confirmed quote can be dispatched', {

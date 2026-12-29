@@ -15,7 +15,8 @@ import {
   scheduleJobPoll,
 } from './jobs.js';
 import { drainOutbox, type OutboxMessage } from './outbox.js';
-import { blockBatchNodeForJob, repairStrandedBatchNodes, settleBatchNodeForJob } from './batch-run.js';
+import { blockBatchNodeForJob, dispatchFrozenQuoteBatch, MAX_BATCH_RUN_NODES, repairStrandedBatchNodes, settleBatchNodeForJob } from './batch-run.js';
+import { readFrozenQuoteRecord } from './frozen-quote.js';
 import { guardNodeSubmit } from './asset-governance.js';
 import { repairImageCandidates, settleImageCandidateForJob } from './image-generation.js';
 import { registerSkillArtifact } from './artifact-lineage.js';
@@ -155,7 +156,12 @@ export class JobWorker {
     return enqueueJob(this.db, input);
   }
 
-  /** Drains pending outbox wakeups. Messages are only nudges, so the handler records nothing. */
+  /**
+   * Drains pending outbox messages. A `batch.confirm` row written by the confirmation
+   * transaction starts the reserved batch here, so a client that disconnects right after
+   * confirming still gets its work running without a second request. Every other topic is only
+   * a wakeup nudge (the job table is the truth) and records nothing.
+   */
   async drainOutbox(limit = 20): Promise<{ delivered: number; failed: number }> {
     return drainOutbox(this.db, {
       workerId: this.workerId,
@@ -163,7 +169,30 @@ export class JobWorker {
       leaseMs: this.leaseMs,
       maxAttempts: this.maxAttempts,
       now: this.now(),
-      handler: (_message: OutboxMessage) => undefined,
+      handler: (message: OutboxMessage) => this.handleOutboxMessage(message),
+    });
+  }
+
+  private async handleOutboxMessage(message: OutboxMessage): Promise<void> {
+    if (message.topic !== 'batch.confirm') return;
+    const payload = message.payload;
+    if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw new DomainError('VALIDATION_FAILED', 'batch.confirm outbox payload must be an object', { outboxId: message.id });
+    }
+    const { projectId, quoteId } = payload as { projectId?: unknown; quoteId?: unknown };
+    if (typeof projectId !== 'string' || projectId.length === 0 || typeof quoteId !== 'string' || quoteId.length === 0) {
+      throw new DomainError('VALIDATION_FAILED', 'batch.confirm outbox payload requires projectId and quoteId', { outboxId: message.id });
+    }
+    const quote = await readFrozenQuoteRecord(this.db, quoteId);
+    if (quote.projectId !== projectId) {
+      throw new DomainError('CONFLICT', 'batch.confirm outbox project does not match the frozen quote', { outboxId: message.id, quoteId, projectId });
+    }
+    // Idempotent: a batch already created by the client's own follow-up call is read back untouched.
+    await dispatchFrozenQuoteBatch(this.db, quote, {
+      projectId,
+      maxNodes: MAX_BATCH_RUN_NODES,
+      now: this.now(),
+      createdBy: quote.actorUserId,
     });
   }
 

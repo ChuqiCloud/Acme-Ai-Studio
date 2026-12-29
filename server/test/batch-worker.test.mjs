@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { JobWorker } from '../dist/domain/worker.js';
 import { claimNextJob, markJobAccepted, markJobCollecting, finishJob } from '../dist/domain/jobs.js';
 import { repairStrandedBatchNodes } from '../dist/domain/batch-run.js';
+import { appendOutbox } from '../dist/domain/outbox.js';
 
 /**
  * P2-07 worker mirror: a job that reaches a terminal state settles the batch node that owns it, so
@@ -328,6 +329,166 @@ test('P3-03 worker: internal_only licence blocks external routes before any vend
     const rejected = await db.query("SELECT error_code FROM job WHERE project_id = ? AND state = 'rejected'", [projectId]);
     assert.ok(rejected.rows.length > 0, 'the asset node job was rejected');
     assert.equal(rejected.rows.every((r) => r.error_code === 'ASSET_LICENSE_EXTERNAL_BLOCKED'), true);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('P2-05 outbox: a worker tick consumes batch.confirm and starts the reserved batch without a client dispatch call', async () => {
+  const ctx = await setup();
+  const { app, db, cleanup, projectId, ownerAuth } = ctx;
+  try {
+    await pricedProject(ctx);
+    const quoteRes = await app.inject({
+      method: 'POST', url: '/v1/projects/' + projectId + '/skill-quotes', headers: auth(ownerAuth.token),
+      payload: { packageIds: CHAIN, ttlMinutes: 30 },
+    });
+    assert.equal(quoteRes.statusCode, 201, quoteRes.body);
+    const quote = quoteRes.json();
+    const confRes = await app.inject({
+      method: 'POST', url: '/v1/projects/' + projectId + '/skill-quotes/' + quote.id + '/confirm',
+      headers: { ...auth(ownerAuth.token), 'idempotency-key': 'outbox-' + quote.id }, payload: {},
+    });
+    assert.equal(confRes.statusCode, 201, confRes.body);
+    const confirmation = confRes.json();
+
+    // Confirming alone creates no batch row: the intent sits in the outbox until a worker drains it.
+    const before = await db.query('SELECT COUNT(*) AS n FROM batch WHERE project_id = ?', [projectId]);
+    assert.equal(Number(before.rows[0].n), 0, 'confirmation only writes the outbox intent');
+    const pending = await db.query("SELECT id, topic, attempts, dispatched_at FROM outbox WHERE topic = 'batch.confirm'");
+    assert.equal(pending.rows.length, 1);
+    assert.equal(pending.rows[0].dispatched_at, null);
+
+    const worker = makeWorker(db, stubAdapter());
+    const run = await worker.runUntilIdle(120);
+    assert.ok(run.processed > 0, 'the worker processed the started jobs');
+
+    // The outbox row is acknowledged, and exactly one batch exists for the quote.
+    const delivered = await db.query("SELECT dispatched_at, attempts, last_error FROM outbox WHERE topic = 'batch.confirm'");
+    assert.equal(delivered.rows.length, 1);
+    assert.ok(delivered.rows[0].dispatched_at, 'the batch.confirm row was acknowledged');
+    assert.equal(Number(delivered.rows[0].attempts), 0, 'no retry was needed');
+    assert.equal(delivered.rows[0].last_error, null);
+    const batches = await db.query('SELECT id, created_by, reservation_id FROM batch WHERE project_id = ?', [projectId]);
+    assert.equal(batches.rows.length, 1, 'exactly one batch was created by the worker');
+    assert.equal(batches.rows[0].reservation_id, confirmation.reservationId);
+    assert.equal(batches.rows[0].created_by, ctx.owner.id, 'created_by is the confirming actor');
+
+    const final = await readBatch(app, ownerAuth.token, projectId, batches.rows[0].id);
+    assert.equal(final.quoteId, quote.id);
+    assert.equal(final.status, 'completed', JSON.stringify(final.counts));
+    assert.equal(final.produced, final.total, 'every node produced a candidate');
+    assert.equal(final.total, confirmation.nodeCount, 'the worker batch has the confirmed node count');
+
+    // The client's own dispatch call, arriving late, reads the same batch back instead of creating a second.
+    const late = await app.inject({
+      method: 'POST', url: '/v1/projects/' + projectId + '/skill-quotes/' + quote.id + '/batch',
+      headers: auth(ownerAuth.token), payload: {},
+    });
+    assert.equal(late.statusCode, 200, late.body);
+    assert.equal(late.json().batchId, batches.rows[0].id);
+    const stillOne = await db.query('SELECT COUNT(*) AS n FROM batch WHERE project_id = ?', [projectId]);
+    assert.equal(Number(stillOne.rows[0].n), 1, 'the late dispatch call creates no second batch');
+  } finally {
+    await cleanup();
+  }
+});
+
+test('P2-05 outbox: a malformed batch.confirm payload fails and backs off without creating a batch', async () => {
+  const ctx = await setup();
+  const { app, db, cleanup, projectId, ownerAuth } = ctx;
+  try {
+    await pricedProject(ctx);
+    const poisoned = await db.transaction((tx) => appendOutbox(tx, {
+      topic: 'batch.confirm', payload: { projectId }, dedupeKey: 'poison-batch-confirm-' + projectId, now: new Date(),
+    }));
+    let errors = 0;
+    const worker = new JobWorker({
+      database: db, workerId: 'worker-outbox-poison', adapter: stubAdapter(), leaseMs: 10_000,
+      maxAttempts: 5, onError: () => { errors += 1; },
+    });
+    const summary = await worker.drainOutbox();
+    assert.equal(summary.failed, 1, 'the malformed message failed');
+    assert.equal(summary.delivered, 0);
+    const row = await db.query('SELECT attempts, dispatched_at, available_at, last_error FROM outbox WHERE id = ?', [poisoned.id]);
+    assert.equal(Number(row.rows[0].attempts), 1);
+    assert.equal(row.rows[0].dispatched_at, null, 'a failed message is not acknowledged');
+    assert.ok(row.rows[0].available_at, 'a retry was scheduled with backoff');
+    assert.match(String(row.rows[0].last_error), /projectId and quoteId/);
+    assert.ok(errors === 0, 'drainOutbox reports failures in its summary, not through onError');
+    const batches = await db.query('SELECT COUNT(*) AS n FROM batch WHERE project_id = ?', [projectId]);
+    assert.equal(Number(batches.rows[0].n), 0, 'no batch was created from a malformed payload');
+
+    // A valid quote id with a different project id is refused the same way and leaves the quote untouched.
+    const quoteRes = await app.inject({
+      method: 'POST', url: '/v1/projects/' + projectId + '/skill-quotes', headers: auth(ownerAuth.token),
+      payload: { packageIds: CHAIN, ttlMinutes: 30 },
+    });
+    assert.equal(quoteRes.statusCode, 201, quoteRes.body);
+    const quote = quoteRes.json();
+    const confRes = await app.inject({
+      method: 'POST', url: '/v1/projects/' + projectId + '/skill-quotes/' + quote.id + '/confirm',
+      headers: { ...auth(ownerAuth.token), 'idempotency-key': 'mismatch-' + quote.id }, payload: {},
+    });
+    assert.equal(confRes.statusCode, 201, confRes.body);
+    const real = await db.query("SELECT id FROM outbox WHERE topic = 'batch.confirm' AND dedupe_key LIKE 'batch.confirm:%'");
+    assert.equal(real.rows.length, 1);
+    const mismatched = await db.query('UPDATE outbox SET payload = ? WHERE id = ? RETURNING id', [
+      JSON.stringify({ projectId: 'some-other-project', quoteId: quote.id }), real.rows[0].id,
+    ]);
+    assert.ok(mismatched.rows[0], 'the payload was rewritten for the probe');
+    const second = await worker.drainOutbox();
+    assert.equal(second.failed, 1, 'a project mismatch fails the message');
+    const after = await db.query('SELECT attempts, dispatched_at, last_error FROM outbox WHERE id = ?', [real.rows[0].id]);
+    assert.equal(Number(after.rows[0].attempts), 1);
+    assert.equal(after.rows[0].dispatched_at, null);
+    assert.match(String(after.rows[0].last_error), /does not match the frozen quote/);
+    const countAfter = await db.query('SELECT COUNT(*) AS n FROM batch WHERE project_id = ?', [projectId]);
+    assert.equal(Number(countAfter.rows[0].n), 0, 'a mismatched project creates no batch');
+  } finally {
+    await cleanup();
+  }
+});
+
+test('P2-05 outbox: a demoted confirmer still gets the batch created, and every node is blocked at submit', async () => {
+  const ctx = await setup();
+  const { app, db, cleanup, projectId } = ctx;
+  try {
+    await pricedProject(ctx);
+    const { createUserViaApi, loginViaApi } = await import('./helpers.mjs');
+    const editor = await createUserViaApi(ctx.inject, 'bwoutboxeditor', { password: 'bwoutbox-pass-123' });
+    assert.equal((await ctx.inject({ method: 'PUT', url: '/v1/projects/' + projectId + '/members/' + editor.id, payload: { role: 'editor' } })).statusCode, 201);
+    const editorAuth = await loginViaApi(app, 'bwoutboxeditor', 'bwoutbox-pass-123');
+    const quoteRes = await app.inject({
+      method: 'POST', url: '/v1/projects/' + projectId + '/skill-quotes', headers: auth(editorAuth.token),
+      payload: { packageIds: CHAIN, ttlMinutes: 30 },
+    });
+    assert.equal(quoteRes.statusCode, 201, quoteRes.body);
+    const quote = quoteRes.json();
+    const confRes = await app.inject({
+      method: 'POST', url: '/v1/projects/' + projectId + '/skill-quotes/' + quote.id + '/confirm',
+      headers: { ...auth(editorAuth.token), 'idempotency-key': 'outbox-revoked-' + quote.id }, payload: {},
+    });
+    assert.equal(confRes.statusCode, 201, confRes.body);
+    // The editor is demoted before any worker drains the outbox.
+    assert.equal((await ctx.inject({ method: 'PUT', url: '/v1/projects/' + projectId + '/members/' + editor.id, payload: { role: 'reviewer' } })).statusCode, 200);
+
+    const delivered = await makeWorker(db, stubAdapter()).drainOutbox();
+    assert.equal(delivered.delivered, 1, 'the batch.confirm row is consumed despite the demotion');
+    const batches = await db.query('SELECT id, created_by FROM batch WHERE project_id = ?', [projectId]);
+    assert.equal(batches.rows.length, 1, 'the batch still exists');
+    assert.equal(batches.rows[0].created_by, editor.id, 'created_by stays the confirming actor');
+
+    let submits = 0;
+    const base = stubAdapter();
+    const adapter = { ...base, async submit(job) { submits += 1; return base.submit(job); } };
+    await makeWorker(db, adapter).runUntilIdle(80);
+    const final = await readBatch(app, ctx.ownerAuth.token, projectId, batches.rows[0].id);
+    assert.equal(final.total, confRes.json().nodeCount);
+    assert.equal(submits, 0, 'a demoted confirmer cannot have pending work submitted');
+    assert.ok(final.nodes.length > 0);
+    assert.equal(final.nodes.every((n) => n.state === 'blocked'), true, JSON.stringify(final.nodes.map((n) => [n.nodeKey, n.state])));
+    assert.ok(final.nodes.some((n) => n.blockedReason === 'PERMISSION_REVOKED'), 'the root node is blocked by the revoked role');
   } finally {
     await cleanup();
   }
