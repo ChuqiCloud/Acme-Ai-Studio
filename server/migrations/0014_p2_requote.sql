@@ -34,9 +34,18 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
+CREATE FUNCTION quote_selection_no_replace_guard() RETURNS trigger AS $$
+BEGIN
+  -- PostgreSQL forbids a subquery in a trigger WHEN clause, so the existence check lives in the
+  -- function body. One quote freezes one selection; re-inserting it is refused.
+  IF EXISTS (SELECT 1 FROM quote_selection WHERE quote_id = NEW.quote_id) THEN
+    RAISE EXCEPTION 'immutable: a quote selection cannot be re-inserted' USING ERRCODE = 'restrict_violation';
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
 CREATE TRIGGER quote_selection_no_update BEFORE UPDATE ON quote_selection FOR EACH ROW EXECUTE FUNCTION quote_selection_immutable_guard();
 CREATE TRIGGER quote_selection_no_delete BEFORE DELETE ON quote_selection FOR EACH ROW EXECUTE FUNCTION quote_selection_immutable_guard();
 CREATE TRIGGER quote_selection_no_truncate BEFORE TRUNCATE ON quote_selection FOR EACH STATEMENT EXECUTE FUNCTION quote_selection_immutable_guard();
-CREATE TRIGGER quote_selection_no_replace BEFORE INSERT ON quote_selection FOR EACH ROW
-  WHEN (EXISTS (SELECT 1 FROM quote_selection WHERE quote_id = NEW.quote_id))
-  EXECUTE FUNCTION quote_selection_immutable_guard();
+CREATE TRIGGER quote_selection_no_replace BEFORE INSERT ON quote_selection FOR EACH ROW EXECUTE FUNCTION quote_selection_no_replace_guard();
