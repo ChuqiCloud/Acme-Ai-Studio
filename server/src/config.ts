@@ -2,12 +2,26 @@ export type DatabaseConfig =
   | { kind: 'postgres'; url: string }
   | { kind: 'sqlite'; path: string };
 
+export interface WorkerConfig {
+  /** Off by default: an instance without vendor credentials must not claim jobs. */
+  enabled: boolean;
+  /** Vendor base URL the adapter talks to (the deterministic mock vendor in tests and demos). */
+  vendorBaseUrl: string;
+  vendorTimeoutMs: number;
+  /** Delay between two ticks of the run loop. */
+  tickMs: number;
+  /** Jobs one tick may drive; the loop stops early when a tick processes nothing. */
+  maxTicksPerCycle: number;
+  leaseMs: number;
+}
+
 export interface Config {
   host: string;
   port: number;
   logLevel: string;
   database: DatabaseConfig;
   mediaStorageDir: string;
+  worker: WorkerConfig;
 }
 
 export const DEFAULT_SQLITE_PATH = '.studio/acme.sqlite';
@@ -19,6 +33,11 @@ function int(value: string | undefined, fallback: number): number {
   if (!value) return fallback;
   const parsed = Number.parseInt(value, 10);
   return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function positiveInt(value: string | undefined, fallback: number): number {
+  const parsed = int(value, fallback);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
 function normalizeSqlitePath(raw: string | undefined): string {
@@ -50,11 +69,22 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   } else {
     database = { kind: 'sqlite', path: DEFAULT_SQLITE_PATH };
   }
+  const baseUrl = env.VENDOR_BASE_URL?.trim() ?? '';
   return {
     host: env.HOST ?? '127.0.0.1',
     port: int(env.PORT, 8787),
     logLevel: env.LOG_LEVEL ?? 'info',
     database,
     mediaStorageDir: env.MEDIA_STORAGE_DIR && env.MEDIA_STORAGE_DIR.trim().length > 0 ? env.MEDIA_STORAGE_DIR.trim() : DEFAULT_MEDIA_STORAGE_DIR,
+    worker: {
+      // A worker is opt-in: without a vendor base URL there is nothing it could safely submit to,
+      // and a stray instance must never claim a job it cannot finish.
+      enabled: env.WORKER_ENABLED === '1' || (env.WORKER_ENABLED === undefined && baseUrl.length > 0),
+      vendorBaseUrl: baseUrl,
+      vendorTimeoutMs: int(env.VENDOR_TIMEOUT_MS, 5000),
+      tickMs: positiveInt(env.WORKER_TICK_MS, 1000),
+      maxTicksPerCycle: positiveInt(env.WORKER_MAX_TICKS, 20),
+      leaseMs: positiveInt(env.WORKER_LEASE_MS, 30_000),
+    },
   };
 }

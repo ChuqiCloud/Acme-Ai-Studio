@@ -4,6 +4,7 @@ import { createPostgresDatabase } from './db/postgres.js';
 import { createSqliteDatabase } from './db/sqlite.js';
 import { createLocalMediaStore } from './media/store.js';
 import { createSecretBoxFromEnv } from './secrets.js';
+import { createWorkerLoop } from './runtime.js';
 
 const config = loadConfig();
 const database =
@@ -24,9 +25,27 @@ const app = buildApp({
   secretBox,
 });
 
+// A confirmed batch only moves when something drives the queue. The loop is opt-in (VENDOR_BASE_URL
+// or WORKER_ENABLED=1); without a vendor to call an instance claims nothing.
+const workerLoop = config.worker.enabled
+  ? createWorkerLoop({
+      database,
+      mediaStore,
+      config: config.worker,
+      log: (level, message, details) => app.log[level](details ?? {}, message),
+    })
+  : null;
+if (workerLoop !== null) {
+  const recovery = await workerLoop.start();
+  app.log.info({ recovered: recovery.recovered, repairedBatchNodes: recovery.repairedBatchNodes }, 'worker loop started');
+} else {
+  app.log.info({}, 'worker loop disabled (set VENDOR_BASE_URL or WORKER_ENABLED=1 to enable)');
+}
+
 const shutdown = async (signal: string) => {
   app.log.info({ signal }, 'shutting down');
   try {
+    if (workerLoop !== null) await workerLoop.stop();
     await app.close();
   } finally {
     await database.close().catch(() => undefined);

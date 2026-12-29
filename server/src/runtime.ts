@@ -1,0 +1,108 @@
+import type { Database } from './db/database.js';
+import type { MediaStore } from './media/store.js';
+import type { WorkerConfig } from './config.js';
+import { JobWorker, type VendorAdapter } from './domain/worker.js';
+import { createHttpVendorAdapter } from './mock-vendor/adapter.js';
+
+/**
+ * Runtime wiring for the P1-08 worker. The domain worker is deliberately passive: something has to
+ * call `tick()` for a job to move and, through it, for a batch node to be settled. Without this
+ * loop a confirmed batch would sit in `running` forever on a real instance.
+ *
+ * The loop runs the lease recovery once at start (so nodes stranded by a previous process are
+ * repaired) and then drains the queue on a timer. Every failure is logged and swallowed: the loop
+ * is infrastructure, and one bad job must never take the process down.
+ */
+
+export interface WorkerLoopOptions {
+  database: Database;
+  mediaStore: MediaStore;
+  config: WorkerConfig;
+  /** Injected in tests; defaults to the HTTP adapter pointed at config.vendorBaseUrl. */
+  adapter?: VendorAdapter;
+  log?: (level: 'info' | 'warn' | 'error', message: string, details?: Record<string, unknown>) => void;
+}
+
+export interface WorkerLoop {
+  readonly worker: JobWorker;
+  /** Recovery + one immediate cycle, then the timer. Idempotent. */
+  start(): Promise<{ recovered: number; unknownAcceptances: number; repairedBatchNodes: number }>;
+  /** Runs one cycle by hand (used by tests and by a manual drain endpoint). */
+  runOnce(): Promise<{ processed: number; outcomes: string[] }>;
+  stop(): Promise<void>;
+  readonly running: boolean;
+}
+
+/** Stores collected bytes under an immutable per-job key and returns the private reference. */
+function mediaStoreSink(mediaStore: MediaStore) {
+  return async (input: { jobId: string; remoteId: string; bytes: Uint8Array; checksum: string }): Promise<{ ref: string }> => {
+    // One object per job: the checksum is part of the key so a re-collect of the same bytes is
+    // idempotent and a different result can never overwrite a stored artifact.
+    const key = 'jobs/' + input.jobId + '/' + input.checksum + '.bin';
+    const existing = await mediaStore.get(key);
+    if (existing === null) await mediaStore.put(key, input.bytes);
+    return { ref: 'private://' + key };
+  };
+}
+
+export function createWorkerLoop(options: WorkerLoopOptions): WorkerLoop {
+  const log = options.log ?? (() => undefined);
+  const adapter = options.adapter ?? createHttpVendorAdapter({
+    baseUrl: options.config.vendorBaseUrl,
+    timeoutMs: options.config.vendorTimeoutMs,
+    store: mediaStoreSink(options.mediaStore),
+  });
+  const worker = new JobWorker({
+    database: options.database,
+    workerId: 'worker-' + String(process.pid),
+    adapter,
+    leaseMs: options.config.leaseMs,
+    pollDelayMs: 0,
+    onError: (context, error) => {
+      log('error', 'worker step failed', { context, error: error instanceof Error ? error.message : String(error) });
+    },
+  });
+  let timer: NodeJS.Timeout | null = null;
+  let inFlight: Promise<unknown> | null = null;
+
+  const runOnce = async () => {
+    const result = await worker.runUntilIdle(options.config.maxTicksPerCycle);
+    if (result.processed > 0) log('info', 'worker cycle', { processed: result.processed, outcomes: result.outcomes.slice(0, 8) });
+    return { processed: result.processed, outcomes: result.outcomes };
+  };
+
+  const start = async () => {
+    if (timer !== null) return { recovered: 0, unknownAcceptances: 0, repairedBatchNodes: 0 };
+    const recovery = await worker.recover();
+    if (recovery.recovered > 0 || recovery.repairedBatchNodes > 0) log('info', 'worker recovery', { ...recovery });
+    await runOnce().catch((error: unknown) => {
+      log('error', 'worker cycle failed', { error: error instanceof Error ? error.message : String(error) });
+    });
+    timer = setInterval(() => {
+      // Never overlap two cycles: the next one starts only after the previous finished.
+      if (inFlight !== null) return;
+      inFlight = runOnce()
+        .catch((error: unknown) => {
+          log('error', 'worker cycle failed', { error: error instanceof Error ? error.message : String(error) });
+        })
+        .finally(() => { inFlight = null; });
+    }, options.config.tickMs);
+    timer.unref?.();
+    return recovery;
+  };
+
+  const stop = async () => {
+    if (timer === null) return;
+    clearInterval(timer);
+    timer = null;
+    if (inFlight !== null) await inFlight.catch(() => undefined);
+  };
+
+  return {
+    worker,
+    start,
+    runOnce,
+    stop,
+    get running() { return timer !== null; },
+  };
+}

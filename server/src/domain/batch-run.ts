@@ -115,8 +115,27 @@ function requireNode(input: unknown, max: number): number {
   return n;
 }
 
-async function readBatchRow(db: DbExecutor, projectId: string, batchId: string): Promise<BatchRow | null> {
-  const rows = await db.query<BatchRow>('SELECT * FROM batch WHERE id = ? AND project_id = ?', [batchId, projectId]);
+/**
+ * Row lock for the batch header. Settling a node reads every node of the batch, derives readiness
+ * and enqueues what became ready, so two siblings finishing at the same time must not both do that
+ * work: they would each see the same "no job yet" child and enqueue it twice. PostgreSQL serialises
+ * them on the batch row (SQLite already serialises on its single connection).
+ */
+function lockClause(dialect: Database['kind'] | undefined, skipLocked = false): string {
+  if (dialect !== 'postgres') return '';
+  return skipLocked ? ' FOR UPDATE SKIP LOCKED' : ' FOR UPDATE';
+}
+
+async function readBatchRow(
+  db: DbExecutor,
+  projectId: string,
+  batchId: string,
+  dialect?: Database['kind'],
+): Promise<BatchRow | null> {
+  const rows = await db.query<BatchRow>(
+    'SELECT * FROM batch WHERE id = ? AND project_id = ?' + lockClause(dialect),
+    [batchId, projectId],
+  );
   return rows.rows[0] ?? null;
 }
 
@@ -206,6 +225,9 @@ export async function dispatchBatch(
   }
 
   return db.transaction(async (tx) => {
+    // Lock the quote before looking for a batch: two concurrent dispatches of the same confirmed
+    // quote would otherwise both see "no batch yet" and race the unique index.
+    if (db.kind === 'postgres') await tx.query('SELECT id FROM quote WHERE id = ? FOR UPDATE', [quote.id]);
     const existing = await tx.query<BatchRow>('SELECT * FROM batch WHERE quote_id = ?', [quote.id]);
     if (existing.rows[0] !== undefined) return { ...(await readBatchProgress(tx, input.projectId, existing.rows[0].id)), created: false };
 
@@ -297,6 +319,11 @@ async function syncBatch(
           outputIndex: Number(node.output_index),
           shotId: node.shot_id,
           maxStepAmount: Number(node.max_step_amount),
+          // The vendor adapter needs a model and a prompt to submit anything. Both are derived
+          // from the node itself, never from a credential or a user message, so a queued job
+          // carries only what the frozen plan already decided.
+          model: 'mock-video',
+          prompt: node.skill_package_id + ':' + node.output_slot + ':' + String(node.output_index),
         },
         ...(batch.reservation_id === null ? {} : { reservationId: batch.reservation_id }),
         now: options.now,
@@ -392,13 +419,13 @@ export async function settleBatchNodeForJob(
     if (job.state === 'succeeded') {
       return settleBatchNodeWithin(tx, {
         projectId: node.project_id, batchId: node.batch_id, nodeKey: node.node_key, state: 'succeeded',
-        resultRef: job.result_ref, resultChecksum: job.result_checksum, now,
+        resultRef: job.result_ref, resultChecksum: job.result_checksum, now, dialect: db.kind,
       });
     }
     if (job.state === 'failed' || job.state === 'rejected' || job.state === 'cancelled' || job.state === 'expired') {
       return settleBatchNodeWithin(tx, {
         projectId: node.project_id, batchId: node.batch_id, nodeKey: node.node_key, state: 'failed',
-        errorCode: job.error_code ?? job.state.toUpperCase(), now,
+        errorCode: job.error_code ?? job.state.toUpperCase(), now, dialect: db.kind,
       });
     }
     return null;
@@ -462,7 +489,7 @@ export async function cancelBatch(
   const nowIso = now.toISOString();
   const exclude = new Set(Array.isArray(input.excludeNodeKeys) ? input.excludeNodeKeys : []);
   return db.transaction(async (tx) => {
-    const batch = await readBatchRow(tx, input.projectId, input.batchId);
+    const batch = await readBatchRow(tx, input.projectId, input.batchId, db.kind);
     if (batch === null) throw new DomainError('NOT_FOUND', 'batch not found', { batchId: input.batchId });
     const { nodes, deps } = await readNodes(tx, input.batchId);
     const derived = deriveState(nodes, deps);
@@ -508,11 +535,12 @@ async function settleBatchNodeWithin(
   input: {
     projectId: string; batchId: string; nodeKey: string; state: 'succeeded' | 'failed';
     resultRef?: string | null; resultChecksum?: string | null; errorCode?: string | null; now: Date;
+    dialect?: Database['kind'];
   },
 ): Promise<BatchProgress> {
   const now = input.now;
   const nowIso = now.toISOString();
-  const batch = await readBatchRow(tx, input.projectId, input.batchId);
+  const batch = await readBatchRow(tx, input.projectId, input.batchId, input.dialect);
   if (batch === null) throw new DomainError('NOT_FOUND', 'batch not found', { batchId: input.batchId });
   const row = await tx.query<BatchNodeRow>('SELECT * FROM batch_node WHERE batch_id = ? AND node_key = ?', [input.batchId, input.nodeKey]);
   const node = row.rows[0];
@@ -548,5 +576,5 @@ export async function settleBatchNode(
 ): Promise<BatchProgress> {
   if (!['succeeded', 'failed'].includes(input.state)) throw new DomainError('VALIDATION_FAILED', 'state must be succeeded or failed');
   const now = input.now ?? new Date();
-  return db.transaction((tx) => settleBatchNodeWithin(tx, { ...input, now }));
+  return db.transaction((tx) => settleBatchNodeWithin(tx, { ...input, now, dialect: db.kind }));
 }
