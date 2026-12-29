@@ -6,8 +6,8 @@ export type JobState = 'queued' | 'running' | 'done' | 'failed' | 'cancelled' | 
 export interface SubmitRequest {
   model: string;
   prompt: string;
-  /** P3-04: image requests carry kind 'image' and their own ordered parameters. */
-  kind?: 'image';
+  /** P3-04: image requests carry kind 'image'; P3-05: Seedance/Ark tasks carry kind 'ark'. */
+  kind?: 'image' | 'ark';
   operation?: string;
   negativePrompt?: string;
   params?: Record<string, unknown>;
@@ -155,7 +155,8 @@ export class MockVendorCore {
   }
 
   private payloadFor(job: MockJob): Buffer {
-    return Buffer.from((job.request.kind === 'image' ? 'PNG:' : 'MEDIA:') + job.requestId);
+    const prefix = job.request.kind === 'image' ? 'PNG:' : job.request.kind === 'ark' ? 'MP4:' : 'MEDIA:';
+    return Buffer.from(prefix + job.requestId);
   }
 
   private doneBody(job: MockJob): Record<string, unknown> {
@@ -286,6 +287,106 @@ export class MockVendorCore {
     }
     this.record('poll', 'running', requestId);
     return { status: 200, body: { request_id: requestId, status: 'running' } };
+  }
+
+  /** Seedance / Ark: POST /api/v3/contents/generations/tasks -> { id }. */
+  submitArk(request: SubmitRequest): { status: number; body: unknown } {
+    const behavior = { ...this.defaults };
+    if (!request || typeof request.prompt !== 'string' || request.prompt.length === 0 || typeof request.model !== 'string') {
+      this.record('submit', 'rejected');
+      return { status: 400, body: { error: { code: 'INVALID_INPUT', message: 'model and prompt are required' } } };
+    }
+    if (behavior.mode === 'rate_limited') {
+      this.record('submit', 'rate_limited');
+      return { status: 429, body: { error: { code: 'RATE_LIMITED', message: 'too many requests', retry_after_ms: 1000 } } };
+    }
+    if (behavior.mode === 'reject') {
+      this.record('submit', 'rejected');
+      return { status: 422, body: { error: { code: 'CONTENT_REJECTED', message: 'request rejected by policy' } } };
+    }
+    if (behavior.mode === 'timeout' || behavior.mode === 'lost_acceptance') {
+      this.record('submit', behavior.mode === 'timeout' ? 'timeout' : 'accepted_response_lost');
+      return { status: 504, body: { error: { code: 'GATEWAY_TIMEOUT', message: 'upstream did not respond' } } };
+    }
+    const job: MockJob = {
+      requestId: 'ark_' + randomUUID(),
+      state: 'queued',
+      createdAt: this.now(),
+      request: { ...request, kind: 'ark' },
+      pollCount: 0,
+      failOnComplete: false,
+      staleServed: false,
+    };
+    this.jobs.set(job.requestId, job);
+    this.schedule(job, behavior, behavior.mode === 'generation_failed');
+    this.record('submit', 'accepted', job.requestId);
+    return { status: 201, body: { id: job.requestId, status: 'queued' } };
+  }
+
+  /** Seedance / Ark poll: GET /api/v3/contents/generations/tasks/{id}. */
+  pollArk(taskId: string): { status: number; body: unknown } {
+    const job = this.jobs.get(taskId);
+    if (!job) {
+      this.record('poll', 'not_found', taskId);
+      return { status: 404, body: { error: { code: 'NOT_FOUND', message: 'unknown task id' } } };
+    }
+    job.pollCount += 1;
+    if (job.state === 'expired' || (job.state === 'done' && (job.expiresAt ?? 0) <= this.now())) {
+      job.state = 'expired';
+      this.record('poll', 'expired', taskId);
+      return { status: 410, body: { error: { code: 'RESULT_EXPIRED', message: 'result URL expired' }, id: taskId, status: 'expired' } };
+    }
+    if (job.state === 'cancelled') {
+      this.record('poll', 'cancelled', taskId);
+      return { status: 200, body: { id: taskId, status: 'cancelled' } };
+    }
+    if (job.state === 'failed') {
+      this.record('poll', 'failed', taskId);
+      return { status: 200, body: { id: taskId, status: 'failed', error: { code: job.errorCode ?? 'GENERATION_FAILED', message: 'generation failed after acceptance' }, usage: this.usage(taskId) } };
+    }
+    if (job.state === 'done') {
+      this.record('poll', 'done', taskId);
+      return {
+        status: 200,
+        body: {
+          id: taskId,
+          status: 'succeeded',
+          content: { video_url: this.publicBaseUrl + '/media/' + job.mediaToken },
+          usage: this.usage(taskId),
+        },
+      };
+    }
+    const queued = this.queue.get(taskId);
+    if (queued) {
+      queued.remainingPolls -= 1;
+      if (queued.remainingPolls <= 0) {
+        this.queue.delete(taskId);
+        const outcome = this.finish(job, queued.behavior);
+        if (outcome === 'failed') {
+          this.record('poll', 'failed', taskId);
+          return { status: 200, body: { id: taskId, status: 'failed', error: { code: job.errorCode ?? 'GENERATION_FAILED', message: 'generation failed after acceptance' }, usage: this.usage(taskId) } };
+        }
+        this.record('poll', 'done', taskId);
+        return { status: 200, body: { id: taskId, status: 'succeeded', content: { video_url: this.publicBaseUrl + '/media/' + job.mediaToken }, usage: this.usage(taskId) } };
+      }
+    }
+    this.record('poll', 'running', taskId);
+    return { status: 200, body: { id: taskId, status: job.pollCount <= 1 ? 'queued' : 'running' } };
+  }
+
+  /** Seedance / Ark cancel: only a task that is still queued (never polled) can be cancelled. */
+  cancelArk(taskId: string): { status: number; body: unknown } {
+    const job = this.jobs.get(taskId);
+    if (!job) return { status: 404, body: { error: { code: 'NOT_FOUND', message: 'unknown task id' } } };
+    if (job.state !== 'queued' || job.pollCount > 0) {
+      this.record('cancel', 'not_cancellable', taskId);
+      return { status: 409, body: { error: { code: 'NOT_CANCELLABLE', message: 'only queued tasks can be cancelled' } } };
+    }
+    this.queue.delete(taskId);
+    job.state = 'cancelled';
+    job.cancelledAt = this.now();
+    this.record('cancel', 'cancelled', taskId);
+    return { status: 200, body: { id: taskId, status: 'cancelled' } };
   }
 
   cancel(requestId: string): { status: number; body: unknown } {

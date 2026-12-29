@@ -228,6 +228,15 @@ test('openapi document is 3.1 and lists probes plus the error schema', async () 
     for (const name of ['ImageCapabilityParameters', 'VerifiedImageRoute', 'ImageCapabilityList', 'ImageRouteInput', 'CreateImageGenerationRequest', 'ImageCandidate', 'ImageGeneration', 'ImageGenerationList']) {
       assert.ok(doc.components.schemas[name], 'missing schema ' + name);
     }
+    assert.ok(doc.paths['/v1/projects/{projectId}/job-charges']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/jobs/{jobId}/charge']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/jobs/{jobId}/cancel-upstream']);
+    for (const name of ['JobCharge', 'JobChargeList', 'CancelUpstreamResult']) {
+      assert.ok(doc.components.schemas[name], 'missing schema ' + name);
+    }
+    assert.ok(doc.components.schemas.CreateChannelRequest.properties.protocol.enum.includes('ark_video'));
+    assert.ok(doc.components.schemas.Job.properties.channelId);
+    assert.ok(doc.components.schemas.Job.properties.usage);
     assert.ok(doc.paths['/v1/projects/{projectId}/assets/{assetId}/governance']);
     assert.ok(doc.paths['/v1/projects/{projectId}/assets/{assetId}/revisions/{revisionId}/license']);
     assert.ok(doc.paths['/v1/projects/{projectId}/assets/{assetId}/revisions/{revisionId}/finalize']);

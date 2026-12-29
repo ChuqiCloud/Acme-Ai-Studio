@@ -174,6 +174,35 @@ export function createMockVendorApp(options: MockVendorOptions = {}): MockVendor
   app.get('/v1/videos/:requestId', handlePoll as never);
   app.get('/v1/images/:requestId', handlePoll as never);
 
+  // Seedance / Volcengine Ark task protocol (P3-05).
+  app.post('/api/v3/contents/generations/tasks', async (req, reply) => {
+    const body = (req.body ?? {}) as { model?: unknown; content?: unknown; duration?: unknown };
+    const content = Array.isArray(body.content) ? body.content : [];
+    const textPart = content.find((part) => part && typeof part === 'object' && (part as { type?: unknown }).type === 'text') as { text?: unknown } | undefined;
+    const prompt = textPart && typeof textPart.text === 'string' ? textPart.text : '';
+    const model = typeof body.model === 'string' ? body.model : 'doubao-seedance-1-0-pro';
+    const delay = core.currentBehavior().delayMs;
+    if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+    const result = core.submitArk({
+      kind: 'ark', model, prompt,
+      ...(typeof body.duration === 'number' ? { durationSeconds: body.duration } : {}),
+    });
+    reply.code(result.status).send(result.body);
+    return reply;
+  });
+  app.get('/api/v3/contents/generations/tasks/:taskId', async (req, reply) => {
+    const { taskId } = req.params as { taskId: string };
+    const result = core.pollArk(taskId);
+    reply.code(result.status).send(result.body);
+    return reply;
+  });
+  app.delete('/api/v3/contents/generations/tasks/:taskId', async (req, reply) => {
+    const { taskId } = req.params as { taskId: string };
+    const result = core.cancelArk(taskId);
+    reply.code(result.status).send(result.body);
+    return reply;
+  });
+
   app.post('/v1/videos/:requestId/cancel', async (req, reply) => {
     const { requestId } = req.params as { requestId: string };
     const result = core.cancel(requestId);

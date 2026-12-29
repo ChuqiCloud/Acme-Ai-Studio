@@ -18,6 +18,7 @@ import { drainOutbox, type OutboxMessage } from './outbox.js';
 import { blockBatchNodeForJob, repairStrandedBatchNodes, settleBatchNodeForJob } from './batch-run.js';
 import { guardNodeSubmit } from './asset-governance.js';
 import { repairImageCandidates, settleImageCandidateForJob } from './image-generation.js';
+import { backfillVideoCharges, listThrottledChannelIds, settleVideoJobBilling } from './video-generation.js';
 import type { MediaStore } from '../media/store.js';
 
 /**
@@ -35,10 +36,22 @@ export type SubmitOutcome =
 
 export type PollOutcome =
   | { kind: 'running' }
-  | { kind: 'done'; downloadUrl: string }
-  | { kind: 'failed'; code: string; message: string }
+  | { kind: 'done'; downloadUrl: string; usage?: Record<string, unknown> }
+  | { kind: 'failed'; code: string; message: string; usage?: Record<string, unknown> }
+  | { kind: 'cancelled'; usage?: Record<string, unknown> }
+  | { kind: 'expired'; usage?: Record<string, unknown> };
+
+export type CancelOutcome =
   | { kind: 'cancelled' }
-  | { kind: 'expired' };
+  | { kind: 'not_cancellable'; message: string }
+  | { kind: 'failed'; code: string; message: string };
+
+/** Per-job context passed to poll/collect/cancel so an adapter can resolve its channel. */
+export interface AdapterJobContext {
+  jobId: string;
+  channelId: string | null;
+  payload: Record<string, unknown>;
+}
 
 export interface CollectedArtifact {
   /** Opaque private-storage reference (never a signed URL). */
@@ -54,10 +67,12 @@ export type CollectOutcome =
 
 export interface VendorAdapter {
   /** Submits the job payload. Retryable / unknown results never throw. */
-  submit(job: { id: string; kind: string; payload: Record<string, unknown>; attemptNo: number }): Promise<SubmitOutcome>;
-  poll(remoteId: string): Promise<PollOutcome>;
+  submit(job: { id: string; kind: string; payload: Record<string, unknown>; attemptNo: number; channelId?: string | null }): Promise<SubmitOutcome>;
+  poll(remoteId: string, context?: AdapterJobContext): Promise<PollOutcome>;
   /** Downloads and stores the artifact privately (re-fetching the result URL itself), verifying checksum. */
-  collect(input: { jobId: string; remoteId: string }): Promise<CollectOutcome>;
+  collect(input: { jobId: string; remoteId: string }, context?: AdapterJobContext): Promise<CollectOutcome>;
+  /** Optional upstream cancellation (Seedance/Ark: only queued tasks can be cancelled). */
+  cancel?(remoteId: string, context: AdapterJobContext): Promise<CancelOutcome>;
 }
 
 export interface WorkerOptions {
@@ -77,6 +92,10 @@ export interface WorkerOptions {
   maxAttempts?: number;
   /** P3-04: used to measure/sniff collected image bytes when a candidate is registered. */
   mediaStore?: MediaStore;
+  /** P3-05: maximum wall time an accepted channel job may stay in flight before it times out. */
+  jobTimeoutMs?: number;
+  /** P3-05: poll backoff jitter ratio (0..1); adds up to that fraction of the base delay. */
+  pollJitterRatio?: number;
   now?: () => Date;
   onError?: (context: string, error: unknown) => void;
 }
@@ -106,6 +125,8 @@ export class JobWorker {
   private readonly collectRetryBaseMs: number;
   private readonly maxAttempts: number;
   private readonly mediaStore: MediaStore | undefined;
+  private readonly jobTimeoutMs: number;
+  private readonly pollJitterRatio: number;
   private readonly now: () => Date;
   private readonly onError: (context: string, error: unknown) => void;
 
@@ -122,6 +143,8 @@ export class JobWorker {
     this.collectRetryBaseMs = options.collectRetryBaseMs ?? 1000;
     this.maxAttempts = options.maxAttempts ?? 5;
     this.mediaStore = options.mediaStore;
+    this.jobTimeoutMs = options.jobTimeoutMs ?? 30 * 60_000;
+    this.pollJitterRatio = options.pollJitterRatio ?? 0.2;
     this.now = options.now ?? (() => new Date());
     this.onError = options.onError ?? (() => undefined);
   }
@@ -152,6 +175,7 @@ export class JobWorker {
     const result = await recoverExpiredLeases(this.db, { now });
     const repair = await repairStrandedBatchNodes(this.db, { now });
     await repairImageCandidates(this.db, { now, ...(this.mediaStore === undefined ? {} : { mediaStore: this.mediaStore }) }).catch((error: unknown) => this.onError('repairImageCandidates', error));
+    await backfillVideoCharges(this.db, { now }).catch((error: unknown) => this.onError('backfillVideoCharges', error));
     return { recovered: result.recovered.length, unknownAcceptances: result.unknownAcceptances, repairedBatchNodes: repair.repaired.length };
   }
 
@@ -163,10 +187,17 @@ export class JobWorker {
       return { delivered: 0, failed: 0 };
     });
     if (drained.delivered > 0) outcomes.push('outbox:' + String(drained.delivered));
+    let excludedChannelIds: string[] = [];
+    try {
+      excludedChannelIds = await listThrottledChannelIds(this.db, this.now());
+    } catch (error) {
+      this.onError('listThrottledChannelIds', error);
+    }
     const claimed = await claimNextJob(this.db, {
       workerId: this.workerId,
       leaseMs: this.leaseMs,
       now: this.now(),
+      ...(excludedChannelIds.length === 0 ? {} : { excludedChannelIds }),
     });
     if (!claimed) return { processed, outcomes };
     processed += 1;
@@ -200,6 +231,19 @@ export class JobWorker {
    * reported but never rewrites the job outcome: the job row is the truth and a later pass (or the
    * reconcile route) settles the node again.
    */
+  private async settleBilling(jobId: string, now: Date): Promise<void> {
+    try {
+      await settleVideoJobBilling(this.db, { jobId, now });
+    } catch (error) {
+      this.onError('settleVideoJobBilling:' + jobId, error);
+    }
+  }
+
+  private pollDelay(base: number): number {
+    const jitter = 1 + Math.random() * this.pollJitterRatio;
+    return Math.round(Math.min(base * jitter, this.maxPollBackoffMs));
+  }
+
   private async mirrorToBatchNode(jobId: string, now: Date): Promise<void> {
     try {
       await settleBatchNodeForJob(this.db, { jobId, now });
@@ -239,6 +283,7 @@ export class JobWorker {
           kind: job.kind,
           payload: job.payload,
           attemptNo: job.attemptNo,
+          channelId: job.channelId,
         });
       } catch (error) {
         // A thrown adapter call is ambiguous: the vendor may have received the request.
@@ -255,6 +300,7 @@ export class JobWorker {
       }
       if (outcome.kind === 'rejected') {
         await markJobRejected(this.db, { jobId: job.id, leaseToken, code: outcome.code, message: outcome.message, now: this.now() });
+        await this.settleBilling(job.id, this.now());
         await this.mirrorToBatchNode(job.id, this.now());
         return 'rejected';
       }
@@ -269,6 +315,7 @@ export class JobWorker {
             message: outcome.message,
             now: this.now(),
           });
+          await this.settleBilling(job.id, this.now());
           await this.mirrorToBatchNode(job.id, this.now());
           return 'failed_retry_exhausted';
         }
@@ -279,46 +326,63 @@ export class JobWorker {
       await markJobAcceptanceUnknown(this.db, { jobId: job.id, leaseToken, code: outcome.code, message: outcome.message, now: this.now() });
       return 'acceptance_unknown';
     }
+    const context = { jobId: job.id, channelId: job.channelId, payload: job.payload };
+    const timedOut = job.channelId !== null && this.jobTimeoutMs > 0 && now.getTime() - Date.parse(job.createdAt) >= this.jobTimeoutMs;
     if (job.state === 'accepted') {
       if (!job.remoteId) throw new DomainError('INTERNAL_ERROR', 'accepted job lacks a remote handle');
+      if (timedOut) {
+        await finishJob(this.db, { jobId: job.id, leaseToken, terminalState: 'failed', errorCode: 'JOB_TIMEOUT', errorMessage: 'job exceeded the configured timeout', now });
+        await this.settleBilling(job.id, now);
+        await this.mirrorToBatchNode(job.id, now);
+        return 'timeout';
+      }
       let polled: PollOutcome;
       try {
-        polled = await this.adapter.poll(job.remoteId);
+        polled = await this.adapter.poll(job.remoteId, context);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        const backoff = Math.min(this.pollBackoffMs * 2 ** Math.min(job.attemptNo, 6), this.maxPollBackoffMs);
+        const backoff = this.pollDelay(this.pollBackoffMs * 2 ** Math.min(job.attemptNo, 6));
         await scheduleJobPoll(this.db, { jobId: job.id, leaseToken, delayMs: backoff, now: this.now() });
         return 'poll_error_scheduled:' + message.slice(0, 60);
       }
       const nowPoll = this.now();
       if (polled.kind === 'running') {
-        const backoff = Math.min(this.pollBackoffMs * 2 ** Math.min(job.attemptNo, 6), this.maxPollBackoffMs);
+        const backoff = this.pollDelay(this.pollBackoffMs * 2 ** Math.min(job.attemptNo, 6));
         await scheduleJobPoll(this.db, { jobId: job.id, leaseToken, delayMs: backoff, now: nowPoll });
         return 'poll_running';
       }
       if (polled.kind === 'done') {
-        await markJobCollecting(this.db, { jobId: job.id, leaseToken, now: nowPoll });
+        await markJobCollecting(this.db, { jobId: job.id, leaseToken, usage: polled.usage, now: nowPoll });
         return 'collecting';
       }
       if (polled.kind === 'failed') {
-        await finishJob(this.db, { jobId: job.id, leaseToken, terminalState: 'failed', errorCode: polled.code, errorMessage: polled.message, now: nowPoll });
+        await finishJob(this.db, { jobId: job.id, leaseToken, terminalState: 'failed', errorCode: polled.code, errorMessage: polled.message, usage: polled.usage, now: nowPoll });
+        await this.settleBilling(job.id, nowPoll);
         await this.mirrorToBatchNode(job.id, nowPoll);
         return 'failed';
       }
       if (polled.kind === 'cancelled') {
-        await finishJob(this.db, { jobId: job.id, leaseToken, terminalState: 'cancelled', errorCode: 'VENDOR_CANCELLED', errorMessage: 'cancelled upstream', now: nowPoll });
+        await finishJob(this.db, { jobId: job.id, leaseToken, terminalState: 'cancelled', errorCode: 'VENDOR_CANCELLED', errorMessage: 'cancelled upstream', usage: polled.usage, now: nowPoll });
+        await this.settleBilling(job.id, nowPoll);
         await this.mirrorToBatchNode(job.id, nowPoll);
         return 'cancelled';
       }
-      await finishJob(this.db, { jobId: job.id, leaseToken, terminalState: 'expired', errorCode: 'RESULT_EXPIRED', errorMessage: 'result expired upstream', now: nowPoll });
+      await finishJob(this.db, { jobId: job.id, leaseToken, terminalState: 'expired', errorCode: 'RESULT_EXPIRED', errorMessage: 'result expired upstream', usage: polled.usage, now: nowPoll });
+      await this.settleBilling(job.id, nowPoll);
       await this.mirrorToBatchNode(job.id, nowPoll);
       return 'expired';
     }
     if (job.state === 'collecting') {
       if (!job.remoteId) throw new DomainError('INTERNAL_ERROR', 'collecting job lacks a remote handle');
+      if (timedOut) {
+        await finishJob(this.db, { jobId: job.id, leaseToken, terminalState: 'failed', errorCode: 'JOB_TIMEOUT', errorMessage: 'job exceeded the configured timeout', now });
+        await this.settleBilling(job.id, now);
+        await this.mirrorToBatchNode(job.id, now);
+        return 'timeout';
+      }
       let collected: CollectOutcome;
       try {
-        collected = await this.adapter.collect({ jobId: job.id, remoteId: job.remoteId });
+        collected = await this.adapter.collect({ jobId: job.id, remoteId: job.remoteId }, context);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         await scheduleJobCollectRetry(this.db, {
@@ -341,6 +405,7 @@ export class JobWorker {
           resultChecksum: collected.artifact.checksum,
           now: nowCollect,
         });
+        await this.settleBilling(job.id, nowCollect);
         await this.mirrorToBatchNode(job.id, nowCollect);
         return 'succeeded';
       }
@@ -357,6 +422,7 @@ export class JobWorker {
         return 'collect_retry';
       }
       await finishJob(this.db, { jobId: job.id, leaseToken, terminalState: 'expired', errorCode: 'RESULT_EXPIRED', errorMessage: 'result no longer retrievable', now: nowCollect });
+      await this.settleBilling(job.id, nowCollect);
       await this.mirrorToBatchNode(job.id, nowCollect);
       return 'expired';
     }

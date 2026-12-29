@@ -31,6 +31,7 @@ const workerLoop = config.worker.enabled
   ? createWorkerLoop({
       database,
       mediaStore,
+      secretBox,
       config: config.worker,
       log: (level, message, details) => app.log[level](details ?? {}, message),
     })

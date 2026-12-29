@@ -3,6 +3,8 @@ import type { MediaStore } from './media/store.js';
 import type { WorkerConfig } from './config.js';
 import { JobWorker, type VendorAdapter } from './domain/worker.js';
 import { createHttpVendorAdapter } from './mock-vendor/adapter.js';
+import { createVideoAdapter } from './adapters/video.js';
+import type { SecretBox } from './secrets.js';
 
 /**
  * Runtime wiring for the P1-08 worker. The domain worker is deliberately passive: something has to
@@ -20,6 +22,8 @@ export interface WorkerLoopOptions {
   config: WorkerConfig;
   /** Injected in tests; defaults to the HTTP adapter pointed at config.vendorBaseUrl. */
   adapter?: VendorAdapter;
+  /** When present, channel-bound jobs route through the P3-05 video adapters with the HTTP adapter as fallback. */
+  secretBox?: SecretBox;
   log?: (level: 'info' | 'warn' | 'error', message: string, details?: Record<string, unknown>) => void;
 }
 
@@ -47,11 +51,20 @@ function mediaStoreSink(mediaStore: MediaStore) {
 
 export function createWorkerLoop(options: WorkerLoopOptions): WorkerLoop {
   const log = options.log ?? (() => undefined);
-  const adapter = options.adapter ?? createHttpVendorAdapter({
+  const httpAdapter = createHttpVendorAdapter({
     baseUrl: options.config.vendorBaseUrl,
     timeoutMs: options.config.vendorTimeoutMs,
     store: mediaStoreSink(options.mediaStore),
   });
+  const adapter = options.adapter ?? (options.secretBox === undefined
+    ? httpAdapter
+    : createVideoAdapter({
+        database: options.database,
+        secretBox: options.secretBox,
+        timeoutMs: options.config.vendorTimeoutMs,
+        store: mediaStoreSink(options.mediaStore),
+        fallback: httpAdapter,
+      }));
   const worker = new JobWorker({
     database: options.database,
     workerId: 'worker-' + String(process.pid),

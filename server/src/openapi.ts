@@ -216,6 +216,47 @@ export function buildOpenApi(version: string) {
           },
         },
       },
+      '/v1/projects/{projectId}/job-charges': {
+        get: {
+          operationId: 'listJobCharges',
+          summary: 'List the append-only per-item video job charges of a project (newest first, up to 100). Any member may read.',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'Job charges', content: json('JobChargeList') },
+            '403': { description: 'Not a project member', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/jobs/{jobId}/charge': {
+        get: {
+          operationId: 'getJobCharge',
+          summary: 'Read the settled charge row of one job; 404 until the job reaches a terminal state and is settled.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'jobId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          responses: {
+            '200': { description: 'Job charge', content: json('JobCharge') },
+            '404': { description: 'Job or charge not found in this project', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/jobs/{jobId}/cancel-upstream': {
+        post: {
+          operationId: 'cancelUpstreamJob',
+          summary: 'Cancel a video job: a queued job is cancelled locally; an accepted job is cancelled at the vendor only when its adapter supports it (Seedance/Ark queued tasks). Refusals are 409 NOT_CANCELLABLE and leave the job running; cancellation is never a refund.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'jobId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          responses: {
+            '200': { description: 'Cancellation outcome', content: json('CancelUpstreamResult') },
+            '403': { description: 'No content_write permission', content: json('ErrorEnvelope') },
+            '404': { description: 'Job not found in this project', content: json('ErrorEnvelope') },
+            '409': { description: 'Job cannot be cancelled (NOT_CANCELLABLE or wrong state)', content: json('ErrorEnvelope') },
+          },
+        },
+      },
       '/v1/admin/jobs/recover': {
         post: {
           operationId: 'recoverExpiredJobLeases',
@@ -2004,7 +2045,7 @@ export function buildOpenApi(version: string) {
           properties: {
             id: { type: 'string' },
             name: { type: 'string' },
-            protocol: { enum: ['openai_compatible', 'anthropic_compatible', 'xai_video', 'runway', 'luma', 'gemini', 'deepseek', 'internal_http', 'mock_vendor'] },
+            protocol: { enum: ['openai_compatible', 'anthropic_compatible', 'xai_video', 'runway', 'luma', 'gemini', 'deepseek', 'internal_http', 'mock_vendor', 'ark_video'] },
             baseUrl: { type: 'string' },
             region: { type: 'string' },
             zone: { enum: ['internal', 'external'] },
@@ -2033,7 +2074,7 @@ export function buildOpenApi(version: string) {
           required: ['name', 'protocol', 'baseUrl', 'region', 'concurrencyLimit', 'rateLimitPerMinute'],
           properties: {
             name: { type: 'string', maxLength: 120 },
-            protocol: { enum: ['openai_compatible', 'anthropic_compatible', 'xai_video', 'runway', 'luma', 'gemini', 'deepseek', 'internal_http', 'mock_vendor'] },
+            protocol: { enum: ['openai_compatible', 'anthropic_compatible', 'xai_video', 'runway', 'luma', 'gemini', 'deepseek', 'internal_http', 'mock_vendor', 'ark_video'] },
             baseUrl: { type: 'string' },
             region: { type: 'string', maxLength: 64 },
             zone: { enum: ['internal', 'external'] },
@@ -2050,7 +2091,7 @@ export function buildOpenApi(version: string) {
           additionalProperties: false,
           properties: {
             name: { type: 'string', maxLength: 120 },
-            protocol: { enum: ['openai_compatible', 'anthropic_compatible', 'xai_video', 'runway', 'luma', 'gemini', 'deepseek', 'internal_http', 'mock_vendor'] },
+            protocol: { enum: ['openai_compatible', 'anthropic_compatible', 'xai_video', 'runway', 'luma', 'gemini', 'deepseek', 'internal_http', 'mock_vendor', 'ark_video'] },
             baseUrl: { type: 'string' },
             region: { type: 'string', maxLength: 64 },
             zone: { enum: ['internal', 'external'] },
@@ -2440,7 +2481,7 @@ export function buildOpenApi(version: string) {
         Job: {
           type: 'object',
           additionalProperties: false,
-          required: ['id', 'projectId', 'reservationId', 'kind', 'idempotencyKey', 'state', 'payload', 'inputDigest', 'attemptNo', 'remoteId', 'resultRef', 'resultChecksum', 'nextRunAt', 'leaseOwner', 'leaseExpiresAt', 'errorCode', 'errorMessage', 'createdAt', 'updatedAt', 'completedAt'],
+          required: ['id', 'projectId', 'reservationId', 'kind', 'idempotencyKey', 'state', 'payload', 'inputDigest', 'attemptNo', 'remoteId', 'resultRef', 'resultChecksum', 'nextRunAt', 'leaseOwner', 'leaseExpiresAt', 'errorCode', 'errorMessage', 'channelId', 'usage', 'createdAt', 'updatedAt', 'completedAt'],
           properties: {
             id: { type: 'string' },
             projectId: { type: 'string' },
@@ -2449,6 +2490,8 @@ export function buildOpenApi(version: string) {
             idempotencyKey: { type: 'string' },
             state: { $ref: '#/components/schemas/JobState' },
             payload: { type: 'object' },
+            channelId: { type: ['string', 'null'] },
+            usage: { type: ['object', 'null'] },
             inputDigest: { type: 'string' },
             attemptNo: { type: 'integer' },
             remoteId: { type: ['string', 'null'] },
@@ -2508,6 +2551,7 @@ export function buildOpenApi(version: string) {
             payload: { type: 'object' },
             inputDigest: { type: 'string' },
             reservationId: { type: ['string', 'null'] },
+            channelId: { type: ['string', 'null'] },
           },
         },
         EnqueueJobResult: {
@@ -3327,6 +3371,25 @@ export function buildOpenApi(version: string) {
         ImageGenerationList: {
           type: 'object', additionalProperties: false, required: ['generations'],
           properties: { generations: { type: 'array', items: { $ref: '#/components/schemas/ImageGeneration' } } },
+        },
+        JobCharge: {
+          type: 'object', additionalProperties: false,
+          required: ['id', 'projectId', 'jobId', 'reservationId', 'channelId', 'modelId', 'operation', 'unit', 'units', 'unitAmount', 'minimumCharge', 'amount', 'currency', 'basis', 'evidence', 'createdAt'],
+          properties: {
+            id: { type: 'string' }, projectId: { type: 'string' }, jobId: { type: 'string' }, reservationId: { type: ['string', 'null'] }, channelId: { type: 'string' }, modelId: { type: 'string' }, operation: { type: 'string' },
+            unit: { type: 'string', enum: ['token', 'image', 'second', 'request', 'minute'] },
+            units: { type: 'integer', minimum: 0 }, unitAmount: { type: 'integer', minimum: 0 }, minimumCharge: { type: 'integer', minimum: 0 }, amount: { type: 'integer', minimum: 0 }, currency: { type: 'string' },
+            basis: { type: 'string', enum: ['upstream_usage', 'upstream_evidence', 'quoted_duration', 'pending_review'] },
+            evidence: { type: 'object' }, createdAt: { type: 'string' },
+          },
+        },
+        JobChargeList: {
+          type: 'object', additionalProperties: false, required: ['charges'],
+          properties: { charges: { type: 'array', items: { $ref: '#/components/schemas/JobCharge' } } },
+        },
+        CancelUpstreamResult: {
+          type: 'object', additionalProperties: false, required: ['jobId', 'state', 'cancelledUpstream', 'message'],
+          properties: { jobId: { type: 'string' }, state: { type: 'string' }, cancelledUpstream: { type: 'boolean' }, message: { type: 'string' } },
         },
         SourceSpan: {
           type: 'object', additionalProperties: false, required: ['revisionId', 'paragraphId', 'startOffset', 'endOffset'],

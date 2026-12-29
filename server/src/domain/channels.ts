@@ -33,6 +33,7 @@ export const CHANNEL_PROTOCOLS = [
   'deepseek',
   'internal_http',
   'mock_vendor',
+  'ark_video',
 ] as const;
 export type ChannelProtocol = (typeof CHANNEL_PROTOCOLS)[number];
 

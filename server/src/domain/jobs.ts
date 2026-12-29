@@ -45,6 +45,7 @@ export interface JobRecord {
   id: string;
   projectId: string;
   reservationId: string | null;
+  channelId: string | null;
   kind: string;
   idempotencyKey: string;
   state: JobState;
@@ -59,6 +60,8 @@ export interface JobRecord {
   leaseExpiresAt: string | null;
   errorCode: string | null;
   errorMessage: string | null;
+  /** P3-05: upstream billing evidence (e.g. billed seconds) captured from the vendor. */
+  usage: Record<string, unknown> | null;
   createdAt: string;
   updatedAt: string;
   completedAt: string | null;
@@ -93,6 +96,7 @@ interface JobRow {
   id: string;
   project_id: string;
   reservation_id: string | null;
+  channel_id: string | null;
   kind: string;
   idempotency_key: string;
   state: string;
@@ -108,6 +112,7 @@ interface JobRow {
   lease_expires_at: string | Date | null;
   error_code: string | null;
   error_message: string | null;
+  usage?: string | Record<string, unknown> | null;
   created_at: string | Date;
   updated_at: string | Date;
   completed_at: string | Date | null;
@@ -176,6 +181,7 @@ function mapJob(row: JobRow): JobRecord {
     id: row.id,
     projectId: row.project_id,
     reservationId: row.reservation_id,
+    channelId: row.channel_id ?? null,
     kind: row.kind,
     idempotencyKey: row.idempotency_key,
     state: row.state as JobState,
@@ -190,6 +196,7 @@ function mapJob(row: JobRow): JobRecord {
     leaseExpiresAt: iso(row.lease_expires_at),
     errorCode: row.error_code,
     errorMessage: row.error_message,
+    usage: row.usage === null || row.usage === undefined ? null : parsePayload(row.usage),
     createdAt: iso(row.created_at),
     updatedAt: iso(row.updated_at),
     completedAt: iso(row.completed_at),
@@ -224,6 +231,7 @@ export interface EnqueueJobInput {
   payload: Record<string, unknown>;
   inputDigest?: string;
   reservationId?: string | null;
+  channelId?: string | null;
   jobId?: string;
   now?: Date;
 }
@@ -283,12 +291,13 @@ export async function enqueueJobWithin(db: DbExecutor, input: EnqueueJobInput): 
     }
     const jobId = input.jobId ?? randomUUID();
     await tx.query(
-      'INSERT INTO job (id, project_id, reservation_id, kind, idempotency_key, state, payload, input_digest, next_run_at, created_at, updated_at) ' +
-        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO job (id, project_id, reservation_id, channel_id, kind, idempotency_key, state, payload, input_digest, next_run_at, created_at, updated_at) ' +
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       [
         jobId,
         input.projectId,
         input.reservationId ?? null,
+        input.channelId ?? null,
         input.kind,
         input.idempotencyKey,
         'queued',
@@ -431,7 +440,7 @@ export async function recoverExpiredLeases(
  */
 export async function claimNextJob(
   db: Database,
-  input: { workerId: string; leaseMs?: number; now?: Date; kinds?: string[] },
+  input: { workerId: string; leaseMs?: number; now?: Date; kinds?: string[]; excludedChannelIds?: string[] },
 ): Promise<ClaimedJob | null> {
   if (!nonEmpty(input.workerId)) throw new DomainError('VALIDATION_FAILED', 'workerId is required');
   const leaseMs = input.leaseMs ?? 30_000;
@@ -451,6 +460,12 @@ export async function claimNextJob(
     if (input.kinds) {
       kindFilter = ' AND kind IN (' + input.kinds.map(() => '?').join(', ') + ')';
       params.push(...input.kinds);
+    }
+    if (input.excludedChannelIds && input.excludedChannelIds.length > 0) {
+      // Only new submissions (queued) are held back; accepted/collecting work on the same
+      // channel must keep polling and collecting or it would deadlock the concurrency limit.
+      kindFilter += ' AND (state <> \'queued\' OR channel_id IS NULL OR channel_id NOT IN (' + input.excludedChannelIds.map(() => '?').join(', ') + '))';
+      params.push(...input.excludedChannelIds);
     }
     const lock = db.kind === 'postgres' ? ' FOR UPDATE SKIP LOCKED' : '';
     const due = await tx.query<JobRow>(
@@ -748,7 +763,7 @@ export async function scheduleJobPoll(
 /** Poll said done: switch to collecting (download and verify the result). */
 export async function markJobCollecting(
   db: Database,
-  input: { jobId: string; leaseToken: string; now?: Date },
+  input: { jobId: string; leaseToken: string; usage?: unknown; now?: Date },
 ): Promise<JobRecord> {
   const now = input.now ?? new Date();
   const nowIso = now.toISOString();
@@ -757,8 +772,8 @@ export async function markJobCollecting(
       jobId: input.jobId,
       leaseToken: input.leaseToken,
       nowIso,
-      set: "state = 'collecting', lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL, next_run_at = ?, updated_at = ?",
-      setParams: [nowIso, nowIso],
+      set: "state = 'collecting', lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL, next_run_at = ?, updated_at = ?, usage = COALESCE(?, usage)",
+      setParams: [nowIso, nowIso, input.usage === undefined || input.usage === null ? null : JSON.stringify(input.usage)],
       allowedStates: ['accepted'],
       notFoundMessage: 'lease lost before collection could start',
     });
@@ -804,6 +819,7 @@ export async function finishJob(
     resultChecksum?: string | null;
     errorCode?: string | null;
     errorMessage?: string | null;
+    usage?: unknown;
     now?: Date;
   },
 ): Promise<JobRecord> {
@@ -818,7 +834,7 @@ export async function finishJob(
       leaseToken: input.leaseToken,
       nowIso,
       set: 'state = ?, result_ref = COALESCE(?, result_ref), result_checksum = COALESCE(?, result_checksum), ' +
-        'error_code = ?, error_message = ?, lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL, ' +
+        'error_code = ?, error_message = ?, usage = COALESCE(?, usage), lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL, ' +
         'completed_at = ?, updated_at = ?',
       setParams: [
         input.terminalState,
@@ -826,6 +842,7 @@ export async function finishJob(
         input.resultChecksum ?? null,
         input.errorCode ?? null,
         input.errorMessage ?? null,
+        input.usage === undefined || input.usage === null ? null : JSON.stringify(input.usage),
         nowIso,
         nowIso,
       ],

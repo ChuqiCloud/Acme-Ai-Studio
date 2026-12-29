@@ -25,12 +25,12 @@ async function runContract(label, ctx) {
   };
 
   const first = await ctx.migrate();
-  assert.deepEqual(first, ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity', '0005_p1_content', '0006_p1_media', '0007_p1_channels', '0008_p1_egress', '0009_p1_skills', '0010_p2_conversations', '0011_p2_plan_schema', '0012_p2_shot_scope', '0013_p2_frozen_quote', '0014_p2_requote', '0015_p2_batch', '0016_p2_agent_safety', '0017_p3_asset_governance', '0018_p3_image_generation'], label + ': first migration run');
+  assert.deepEqual(first, ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity', '0005_p1_content', '0006_p1_media', '0007_p1_channels', '0008_p1_egress', '0009_p1_skills', '0010_p2_conversations', '0011_p2_plan_schema', '0012_p2_shot_scope', '0013_p2_frozen_quote', '0014_p2_requote', '0015_p2_batch', '0016_p2_agent_safety', '0017_p3_asset_governance', '0018_p3_image_generation', '0019_p3_video_adapters'], label + ': first migration run');
   const second = await ctx.migrate();
   assert.deepEqual(second, [], label + ': migrations are idempotent');
 
   const names = await ctx.tables();
-  for (const table of ['project', 'shot', 'quote', 'quote_item', 'budget_reservation', 'ledger_entry', 'app_user', 'auth_session', 'project_member', 'project_event', 'project_file', 'episode', 'scene', 'script_revision', 'script_paragraph', 'shot_revision', 'shot_source_span', 'shot_binding', 'asset', 'asset_revision', 'asset_revision_media', 'media_object', 'upload_session', 'upload_part', 'media_derivative', 'provider_channel', 'channel_key', 'channel_key_audit', 'rate_version', 'rate_version_item', 'route_capability', 'route_capability_trial_project', 'schema_migrations', 'project_policy_revision', 'route_classification', 'skill_release', 'skill_grant', 'skill_pin', 'skill_audit', 'agent_planning_config', 'conversation', 'conversation_turn', 'conversation_message', 'conversation_event', 'conversation_plan', 'agent_tool_audit', 'agent_planning_config_audit', 'plan_locked_span', 'plan_locked_fact', 'agent_draft_attempt', 'asset_revision_license', 'asset_finalization', 'image_generation', 'image_candidate']) {
+  for (const table of ['project', 'shot', 'quote', 'quote_item', 'budget_reservation', 'ledger_entry', 'app_user', 'auth_session', 'project_member', 'project_event', 'project_file', 'episode', 'scene', 'script_revision', 'script_paragraph', 'shot_revision', 'shot_source_span', 'shot_binding', 'asset', 'asset_revision', 'asset_revision_media', 'media_object', 'upload_session', 'upload_part', 'media_derivative', 'provider_channel', 'channel_key', 'channel_key_audit', 'rate_version', 'rate_version_item', 'route_capability', 'route_capability_trial_project', 'schema_migrations', 'project_policy_revision', 'route_classification', 'skill_release', 'skill_grant', 'skill_pin', 'skill_audit', 'agent_planning_config', 'conversation', 'conversation_turn', 'conversation_message', 'conversation_event', 'conversation_plan', 'agent_tool_audit', 'agent_planning_config_audit', 'plan_locked_span', 'plan_locked_fact', 'agent_draft_attempt', 'asset_revision_license', 'asset_finalization', 'image_generation', 'image_candidate', 'job_charge']) {
     assert.ok(names.includes(table), label + ': missing table ' + table + ' in ' + names.join(','));
   }
 
@@ -209,6 +209,28 @@ async function runContract(label, ctx) {
   await expectReject("UPDATE image_candidate SET status = 'failed' WHERE id = 'ic-ready'", [], /immutable/i);
   await expectReject(`UPDATE image_candidate SET checksum = ${ph(1)} WHERE id = 'ic-ready'`, ['d'.repeat(64)], /immutable/i);
   await expectReject("UPDATE image_candidate SET media_object_id = NULL, status = 'failed' WHERE id = 'ic-ready'", [], /immutable|check|constraint/i);
+  // P3-05 video adapters: ark_video protocol is admitted, job carries channel/usage, job_charge is append-only.
+  await exec("INSERT INTO provider_channel (id, name, protocol, base_url, region, zone, concurrency_limit, rate_limit_per_minute) VALUES ('ch-ark', '方舟渠道', 'ark_video', 'https://ark.cn-beijing.volces.com', 'cn', 'external', 2, 30)");
+  await expectReject("INSERT INTO provider_channel (id, name, protocol, base_url, region, zone, concurrency_limit, rate_limit_per_minute) VALUES ('ch-badproto', '坏协议', 'ftp_video', 'https://x.example.com', 'cn', 'external', 2, 30)", [], /check|constraint/i);
+  await exec("INSERT INTO project (id, name, budget_limit) VALUES ('p3', '计费项目', 100)");
+  await exec(`INSERT INTO job (id, project_id, channel_id, kind, idempotency_key, state, payload, usage, input_digest, attempt_no, remote_id, next_run_at, completed_at) VALUES ('j-charge', 'p3', 'ch-ark', 'video.generate', 'k-charge', 'succeeded', ${ph(1)}, ${ph(2)}, ${ph(3)}, 1, 'ark_1', ${ph(4)}, ${ph(5)})`, [JSON.stringify({ model: 'doubao-seedance-1-0-pro', operation: 'video.generate', durationSeconds: 5 }), JSON.stringify({ billed_seconds: 8, requested_seconds: 5 }), 'd'.repeat(64), '2026-12-29T08:00:00.000Z', '2026-12-29T08:00:05.000Z']);
+  const chargeSql = "INSERT INTO job_charge (id, project_id, job_id, channel_id, model_id, operation, unit, units, unit_amount, minimum_charge, amount, currency, basis, evidence) VALUES ('jc-1', 'p3', 'j-charge', 'ch-ark', 'doubao-seedance-1-0-pro', 'video.generate', 'second', 8, 30, 50, 240, 'CNY', 'upstream_usage', " + ph(1) + ")";
+  await exec(chargeSql, [JSON.stringify({ billedSeconds: 8 })]);
+  await expectReject("INSERT INTO job_charge (id, project_id, job_id, channel_id, model_id, operation, unit, units, unit_amount, minimum_charge, amount, currency, basis) VALUES ('jc-dup', 'p3', 'j-charge', 'ch-ark', 'm', 'video.generate', 'second', 1, 30, 0, 30, 'CNY', 'upstream_usage')", [], /unique|duplicate/i);
+  await expectReject("INSERT INTO job_charge (id, project_id, job_id, channel_id, model_id, operation, unit, units, unit_amount, minimum_charge, amount, currency, basis) VALUES ('jc-badunit', 'p3', 'j-other', 'ch-ark', 'm', 'video.generate', 'hour', 1, 30, 0, 30, 'CNY', 'upstream_usage')", [], /check|constraint/i);
+  await expectReject("INSERT INTO job_charge (id, project_id, job_id, channel_id, model_id, operation, unit, units, unit_amount, minimum_charge, amount, currency, basis) VALUES ('jc-badbasis', 'p3', 'j-other2', 'ch-ark', 'm', 'video.generate', 'second', 1, 30, 0, 30, 'CNY', 'guess')", [], /check|constraint/i);
+  await expectReject("UPDATE job_charge SET amount = 1 WHERE id = 'jc-1'", [], /immutable/i);
+  await expectReject("DELETE FROM job_charge WHERE id = 'jc-1'", [], /immutable/i);
+  if (dialect === 'sqlite') {
+    await expectReject("INSERT OR REPLACE INTO job_charge (id, project_id, job_id, channel_id, model_id, operation, unit, units, unit_amount, minimum_charge, amount, currency, basis) VALUES ('jc-1', 'p3', 'j-charge', 'ch-ark', 'm', 'video.generate', 'second', 1, 30, 0, 30, 'CNY', 'upstream_usage')", [], /immutable/i);
+  } else {
+    await expectReject("INSERT INTO job_charge (id, project_id, job_id, channel_id, model_id, operation, unit, units, unit_amount, minimum_charge, amount, currency, basis) VALUES ('jc-1', 'p3', 'j-charge', 'ch-ark', 'm', 'video.generate', 'second', 1, 30, 0, 30, 'CNY', 'upstream_usage') ON CONFLICT (id) DO UPDATE SET amount = 30", [], /immutable/i);
+    await expectReject('TRUNCATE job_charge', [], /immutable/i);
+  }
+  await expectReject("DELETE FROM project WHERE id = 'p3'", [], /foreign key/i);
+  const chargeKept = await exec("SELECT amount FROM job_charge WHERE id = 'jc-1'");
+  assert.equal(Number(chargeKept.rows[0].amount), 240, label + ': billed charge survives project delete attempt');
+
   // Deleting a project with ledger history is blocked (RESTRICT) and leaves it intact; a clean project cascades.
   await expectReject("DELETE FROM project WHERE id = 'p1'", [], /foreign key/i);
   const p1Still = await exec("SELECT COUNT(*) AS n FROM shot WHERE project_id = 'p1'");
