@@ -36,6 +36,7 @@ import { requireProjectPermission } from './projects.js';
 import { listAllowedRoutes, getProjectPolicy } from './egress.js';
 import { listProjectSkills, type VisibleSkillRecord } from './skills.js';
 import { compileSkillPlan } from './skill-compile.js';
+import { discoverSkills } from './skill-discovery.js';
 import { getRateVersion, type ChannelProtocol } from './channels.js';
 import { listJobs } from './jobs.js';
 import {
@@ -692,17 +693,42 @@ function buildRawTools(ctx: ToolTurnContext): RawTool[] {
     },
     {
       name: 'list_skills',
-      label: 'List available skills',
-      description: 'List built-in and team skill packages usable by this project, with effective release version.',
-      parameters: obj({}),
-      run: async () => {
+      label: 'Discover and recommend skills',
+      description: 'On-demand skill discovery for this project: lists the usable packages with metadata only (never instructions or steps), ranks the ones that fit the current conversation intent with a server-produced reason, explains the plausible ones that were not selected, and answers about asked-for packages the project cannot use. Read-only: it never grants, pins or loads a package.',
+      parameters: obj({
+        intent: opt(str({ minLength: 1, maxLength: 1000 })),
+        packageIds: opt(arr(str({ minLength: 1, maxLength: 200 }), { maxItems: 50 })),
+      }),
+      run: async (args) => {
+        const scope = await currentScope(ctx);
         const { skills, pins } = await listProjectSkills(db, ctx.actor, projectId);
+        const requested = Array.isArray(args.packageIds) ? args.packageIds.filter((v): v is string => typeof v === 'string') : [];
+        const discovery = await discoverSkills(db, ctx.actor, {
+          projectId,
+          ...(typeof args.intent === 'string' ? { intent: args.intent } : {}),
+          ...(requested.length > 0 ? { requestedPackageIds: requested } : {}),
+          shotCount: scope.shotIds.length,
+        });
         return {
           result: {
-            skills: skills.map((s: VisibleSkillRecord) => ({
-              packageId: s.packageId, title: s.title, kind: s.kind, scope: s.scope, origin: s.origin,
-              effectiveReleaseId: s.effective.id, effectiveVersion: s.effective.version, pinned: s.pinnedReleaseId !== null,
+            unavailable: discovery.unavailable,
+            skills: discovery.candidates.map((candidate) => ({
+              packageId: candidate.packageId,
+              title: candidate.title,
+              description: candidate.description,
+              kind: candidate.kind,
+              scope: candidate.scope,
+              effectiveReleaseId: candidate.effectiveReleaseId,
+              effectiveVersion: candidate.effectiveVersion,
+              pinned: candidate.pinned,
+              provides: candidate.provides,
+              requires: candidate.requires,
+              requiresApproval: candidate.requiresApproval,
             })),
+            recommendations: discovery.recommendations,
+            unavailablePackages: discovery.unavailablePackages,
+            blockedPackages: discovery.blockedPackages,
+            truncated: discovery.truncated,
             pins: pins.length,
           },
           objectId: projectId,

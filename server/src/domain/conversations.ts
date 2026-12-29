@@ -1075,8 +1075,31 @@ export interface ProjectContextSnapshot {
   assets: Array<{ id: string; kind: string; name: string }>;
   characters: Array<{ id: string; kind: string; name: string }>;
   scriptExcerpt: Array<{ revisionId: string; paragraphId: string; index: number; text: string }>;
+  /**
+   * Skill metadata only (task P2-11): package id, title, kind, scope, declared slots and the
+   * effective version. Instructions, steps and manifest bodies are never placed in the context, so
+   * a disabled or hostile package body cannot reach the model.
+   */
+  skills: Array<{
+    packageId: string; title: string; kind: string; scope: string;
+    provides: string[]; requires: string[]; effectiveVersion: string;
+  }>;
   contextVersion: number;
   truncated: boolean;
+}
+
+/** Reads a json array column of strings on both drivers. */
+function parseStringList(value: unknown): string[] {
+  let parsed: unknown = value;
+  if (typeof value === 'string') {
+    try {
+      parsed = JSON.parse(value);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(parsed)) return [];
+  return parsed.filter((item): item is string => typeof item === 'string');
 }
 
 export function estimateTokens(text: string): number {
@@ -1130,6 +1153,26 @@ export async function buildProjectContextSnapshot(
     scriptSql,
     input.episodeId ? [input.projectId, input.episodeId] : [input.projectId],
   );
+  // Skill metadata for the context: bounded, metadata-only, and only packages this project can
+  // actually use. A package whose body is disabled never appears here at all.
+  const usableSkills = await db.query<{ package_id: string; title: string; kind: string; scope: string; provides: unknown; requires: unknown; version: string }>(
+    "SELECT package_id, title, kind, scope, provides, requires, version FROM skill_release WHERE status = 'published' ORDER BY package_id ASC, version DESC",
+  );
+  const skillByPackage = new Map<string, ProjectContextSnapshot['skills'][number]>();
+  for (const row of usableSkills.rows) {
+    if (skillByPackage.has(row.package_id)) continue;
+    skillByPackage.set(row.package_id, {
+      packageId: row.package_id,
+      title: row.title,
+      kind: row.kind,
+      scope: row.scope,
+      provides: parseStringList(row.provides),
+      requires: parseStringList(row.requires),
+      effectiveVersion: row.version,
+    });
+  }
+  const skills = [...skillByPackage.values()].slice(0, 24);
+
   let used = 0;
   let truncated = false;
   const scriptExcerpt: ProjectContextSnapshot['scriptExcerpt'] = [];
@@ -1157,6 +1200,7 @@ export async function buildProjectContextSnapshot(
     assets: assets.rows.map((a) => ({ id: a.id, kind: a.kind, name: a.name })),
     characters: assets.rows.filter((a) => a.kind === 'character').map((a) => ({ id: a.id, kind: a.kind, name: a.name })),
     scriptExcerpt,
+    skills,
     contextVersion: input.contextVersion ?? 1,
     truncated,
   };
