@@ -1,6 +1,35 @@
 import { useEffect, useState, type JSX } from 'react';
 import { api } from '../lib/api';
+import { base64ToBytes, bytesToBase64 } from '../lib/bytes';
+import { cacheGet, cachePut, desktopAvailable } from '../lib/desktop';
 import { mediaCache } from '../lib/mediaCache';
+
+/** Largest image the desktop disk cache accepts from the preview path (bigger files stay memory-only). */
+const DESKTOP_CACHE_MAX_BYTES = 16 * 1024 * 1024;
+
+/** Shared preview loader: disk cache (desktop) → authenticated fetch → cache write. */
+export async function loadPreviewBlob(projectId: string, fileId: string): Promise<Blob> {
+  const key = projectId + ':' + fileId;
+  // In the desktop shell the bounded on-disk cache (Rust) sits in front of the network: a hit
+  // survives restarts and a corrupted entry is dropped by the bridge's checksum verification.
+  if (desktopAvailable()) {
+    try {
+      const cached = await cacheGet(key, null);
+      if (cached !== null) return new Blob([base64ToBytes(cached)]);
+    } catch {
+      // Cache is best-effort: a bridge or disk error falls back to the authenticated fetch.
+    }
+  }
+  const blob = await api.fileBlob(projectId, fileId);
+  if (desktopAvailable() && blob.size <= DESKTOP_CACHE_MAX_BYTES) {
+    try {
+      await cachePut(key, bytesToBase64(new Uint8Array(await blob.arrayBuffer())));
+    } catch {
+      // Best-effort write; the memory cache still holds the blob for this session.
+    }
+  }
+  return blob;
+}
 
 /**
  * Authenticated media preview (task P4-01). Files are fetched with the bearer token through the
@@ -16,7 +45,7 @@ export function useMediaUrl(projectId: string, fileId: string | null): { url: st
     let alive = true;
     let objectUrl: string | null = null;
     setState({ url: null, failed: false });
-    mediaCache.load(projectId + ':' + fileId, () => api.fileBlob(projectId, fileId))
+    mediaCache.load(projectId + ':' + fileId, () => loadPreviewBlob(projectId, fileId))
       .then((blob) => {
         if (!alive) return;
         objectUrl = URL.createObjectURL(blob);

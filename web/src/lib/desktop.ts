@@ -1,0 +1,233 @@
+/**
+ * P4-02 Tauri desktop bridge (web side).
+ *
+ * The desktop shell runs the built bundle inside a Tauri WebView and exposes our Rust commands at
+ * `window.__TAURI_INTERNALS__.invoke`. In a normal browser nothing here activates: every helper
+ * reports `desktopAvailable() === false` and the existing same-origin web flows keep working.
+ *
+ * Trust boundary: the WebView never passes a raw path to be authorized. Folder and file grants
+ * are created by Rust commands that open the native OS picker themselves (`pick_grant_directory`
+ * / `pick_grant_file`); everything else only accepts paths that came back from those pickers.
+ */
+export interface DesktopGrantEntry {
+  name: string;
+  is_dir: boolean;
+  byte_size: number;
+}
+
+/** Mirrors the Rust `UploadPlanResponse` (snake_case fields cross the IPC boundary verbatim). */
+export interface DesktopUploadPlan {
+  name: string;
+  byte_size: number;
+  chunk_size: number;
+  total_chunks: number;
+  checksum: string;
+}
+
+/** Mirrors `UploadPartResponse`. */
+export interface DesktopUploadPart {
+  part_no: number;
+  byte_size: number;
+  checksum: string;
+  content_base64: string;
+}
+
+export interface DesktopExportedFile {
+  path: string;
+  byte_size: number;
+  checksum: string;
+}
+
+export interface DesktopImportedFile {
+  name: string;
+  byte_size: number;
+  checksum: string;
+  looks_like_zip: boolean;
+}
+
+export interface DesktopCacheStats {
+  entries: number;
+  bytes: number;
+  max_entries: number;
+  max_bytes: number;
+  hits: number;
+  misses: number;
+  evictions: number;
+}
+
+export interface DesktopGrants {
+  directories: string[];
+  files: string[];
+}
+
+export interface DesktopListing {
+  path: string;
+  entries: DesktopGrantEntry[];
+}
+
+/** Stable error thrown by bridge commands and by the upload driver. */
+export class DesktopBridgeError extends Error {
+  readonly code: string;
+
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = 'DesktopBridgeError';
+    this.code = code;
+  }
+}
+
+interface TauriInternals {
+  invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>;
+}
+
+function bridge(): TauriInternals | null {
+  const internals = (globalThis as { __TAURI_INTERNALS__?: TauriInternals }).__TAURI_INTERNALS__;
+  if (internals === undefined || internals === null || typeof internals.invoke !== 'function') return null;
+  return internals;
+}
+
+export function desktopAvailable(): boolean {
+  return bridge() !== null;
+}
+
+/**
+ * Maps Rust CommandError payloads to DesktopBridgeError. Tauri rejects `invoke` with whatever the
+ * command returned as Err: our commands serialize `{ code, message }`; a panic or permission
+ * refusal arrives as a plain string, which becomes DESKTOP_ERROR so callers still get a message.
+ */
+function toBridgeError(cause: unknown): unknown {
+  if (cause instanceof DesktopBridgeError) return cause;
+  if (typeof cause === 'object' && cause !== null) {
+    const shaped = cause as { code?: unknown; message?: unknown };
+    if (typeof shaped.code === 'string') {
+      return new DesktopBridgeError(shaped.code, typeof shaped.message === 'string' && shaped.message.length > 0 ? shaped.message : shaped.code);
+    }
+  }
+  if (typeof cause === 'string' && cause.length > 0) return new DesktopBridgeError('DESKTOP_ERROR', cause);
+  return new DesktopBridgeError('DESKTOP_ERROR', cause instanceof Error ? cause.message : String(cause));
+}
+
+async function call<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
+  const active = bridge();
+  if (active === null) throw new DesktopBridgeError('DESKTOP_UNAVAILABLE', '当前不在桌面客户端内');
+  try {
+    return await active.invoke<T>(command, args);
+  } catch (cause) {
+    throw toBridgeError(cause);
+  }
+}
+
+/** Human message for a bridge error code (shown next to the action that failed). */
+export function desktopErrorText(error: unknown): string {
+  if (error instanceof DesktopBridgeError) {
+    switch (error.code) {
+      case 'DESKTOP_UNAVAILABLE': return '当前不在桌面客户端内，目录授权只在桌面版可用。';
+      case 'NOT_GRANTED': return '还没有授权这个目录或文件，请先用“选择目录 / 选择文件”授权。';
+      case 'ESCAPES_GRANT': return '路径不在已授权的目录或文件里，已拒绝访问。';
+      case 'SYMLINK_REFUSED': return '目标是符号链接，出于安全考虑拒绝读写。';
+      case 'NOT_A_DIRECTORY': return '所选路径不是目录。';
+      case 'ALREADY_EXISTS': return '目标位置已有同名文件，勾选“覆盖”后才会替换。';
+      case 'INVALID_NAME': return '文件名不合法（不能包含路径分隔符或 ..）。';
+      case 'TOO_LARGE': return '文件超过大小上限（上传 512 MB，导入 64 MB）。';
+      case 'INVALID_URL': return '实例地址需以 http:// 或 https:// 开头，且不能带查询参数。';
+      case 'CHECKSUM_MISMATCH': return '校验值不一致，文件可能已损坏或被改动，已中止。';
+      case 'WRITE_VERIFICATION_FAILED': return '写入后回读的校验值不一致，导出结果不可信。';
+      case 'INVALID_BASE64': return '内容不是有效的 base64。';
+      case 'CANCELLED': return '已取消。';
+      default: return error.message;
+    }
+  }
+  if (error instanceof Error) return error.message;
+  return String(error);
+}
+
+// ---- instance base URL (desktop WebView talks cross-origin to the private API) ----
+
+export function instanceGet(): Promise<string> {
+  return call<string>('instance_get');
+}
+
+export function instanceSet(url: string): Promise<string> {
+  return call<string>('instance_set', { url });
+}
+
+// ---- native grants ----
+
+/** Opens the OS folder picker and grants the chosen directory; null when the user cancels. */
+export function pickGrantDirectory(): Promise<string | null> {
+  return call<string | null>('pick_grant_directory');
+}
+
+/** Opens the OS file picker and grants read access to that single file; null on cancel. */
+export function pickGrantFile(): Promise<string | null> {
+  return call<string | null>('pick_grant_file');
+}
+
+export function listGrants(): Promise<string[]> {
+  return call<string[]>('list_grants');
+}
+
+export function listGrantedFiles(): Promise<string[]> {
+  return call<string[]>('list_granted_files');
+}
+
+export function revokeGrant(root: string): Promise<string[]> {
+  return call<string[]>('revoke_grant', { root });
+}
+
+export async function grantsSnapshot(): Promise<DesktopGrants> {
+  const [directories, files] = await Promise.all([listGrants(), listGrantedFiles()]);
+  return { directories, files };
+}
+
+export function listGrantedDirectory(path: string): Promise<DesktopListing> {
+  return call<DesktopListing>('list_granted_directory', { path });
+}
+
+// ---- resumable upload bridge ----
+
+export function planGrantedUpload(path: string): Promise<DesktopUploadPlan> {
+  return call<DesktopUploadPlan>('plan_granted_upload', { path });
+}
+
+export function readGrantedUploadPart(path: string, partNo: number, chunkSize: number, totalChunks: number): Promise<DesktopUploadPart> {
+  return call<DesktopUploadPart>('read_granted_upload_part', { path, partNo, chunkSize, totalChunks });
+}
+
+// ---- editing handoff ----
+
+export function writeGrantedFile(
+  dir: string,
+  name: string,
+  contentBase64: string,
+  expectedChecksum: string | null,
+  overwrite: boolean,
+): Promise<DesktopExportedFile> {
+  return call<DesktopExportedFile>('write_granted_file', { dir, name, contentBase64, expectedChecksum, overwrite });
+}
+
+export function readGrantedFile(path: string): Promise<DesktopImportedFile> {
+  return call<DesktopImportedFile>('read_granted_file', { path });
+}
+
+export function readGrantedFileBase64(path: string): Promise<string> {
+  return call<string>('read_granted_file_base64', { path });
+}
+
+// ---- bounded local disk cache ----
+
+export function cacheGet(key: string, expectedChecksum: string | null): Promise<string | null> {
+  return call<string | null>('cache_get', { key, expectedChecksum });
+}
+
+export function cachePut(key: string, contentBase64: string): Promise<string> {
+  return call<string>('cache_put', { key, contentBase64 });
+}
+
+export function cacheStats(): Promise<DesktopCacheStats> {
+  return call<DesktopCacheStats>('cache_stats');
+}
+
+export function cacheClear(): Promise<void> {
+  return call<void>('cache_clear');
+}

@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../lib/api';
 import { shortTime } from '../lib/format';
-import { mediaCache } from '../lib/mediaCache';
 import { onTablistKeyDown } from '../lib/tablist';
+import { useMediaUrl } from './MediaThumb';
 import {
   adoptBlockReason, adoptionHistoryRows, candidateChipLabel, candidateOf, candidateStateTone,
   candidateVersionLabel, filterProShots, framesToSeconds, hasPendingGenerations, inCutLabel, previewTitle, proSummary,
@@ -36,38 +36,11 @@ function errText(error: unknown): string {
   return '请求失败，请稍后重试';
 }
 
-function useFileImage(projectId: string, fileId: string | null): { url: string | null; failed: boolean } {
-  const [state, setState] = useState<{ url: string | null; failed: boolean }>({ url: null, failed: false });
-  useEffect(() => {
-    if (fileId === null) {
-      setState({ url: null, failed: false });
-      return;
-    }
-    let alive = true;
-    let objectUrl: string | null = null;
-    setState({ url: null, failed: false });
-    // Every preview image goes through one bounded LRU (task P4-01 "媒体请求有预算"): a repeated
-    // fileId is served from memory and concurrent mounts of the same picture share one request.
-    mediaCache.load(projectId + ':' + fileId, () => api.fileBlob(projectId, fileId))
-      .then((blob) => {
-        if (!alive) return;
-        objectUrl = URL.createObjectURL(blob);
-        setState({ url: objectUrl, failed: false });
-      })
-      .catch(() => {
-        if (!alive) return;
-        setState({ url: null, failed: true });
-      });
-    return () => {
-      alive = false;
-      if (objectUrl !== null) URL.revokeObjectURL(objectUrl);
-    };
-  }, [projectId, fileId]);
-  return state;
-}
-
 function MonitorImage({ projectId, candidate, alt }: { projectId: string; candidate: ShotCandidate; alt: string }): JSX.Element {
-  const image = useFileImage(projectId, candidate.fileId);
+  // Every preview image goes through one bounded LRU (task P4-01 "媒体请求有预算"): a repeated
+  // fileId is served from memory (and, in the desktop shell, from the bounded disk cache first)
+  // while concurrent mounts of the same picture share one request.
+  const image = useMediaUrl(projectId, candidate.fileId);
   if (image.failed) return <p className="error">图片读取失败（候选 {candidate.id.slice(0, 8)}）</p>;
   if (image.url === null) return <div className="promonitorplaceholder">正在载入 {alt} …</div>;
   return <img className="promonitorimg" src={image.url} alt={alt} />;

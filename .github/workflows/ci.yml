@@ -97,3 +97,16 @@ jobs:
           wait $pid 2>/dev/null || true
         env:
           PORT: '8787'
+
+  desktop-core:
+    name: Desktop core (Rust)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: desktop/core
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run desktop core tests (grants, upload plan, cache, handoff)
+        run: cargo test --locked

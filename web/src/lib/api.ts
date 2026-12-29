@@ -5,6 +5,7 @@ import type {
   AdoptCandidateRequest, AdoptCandidateResult, AssignReviewerRequest, AssignReviewerResult, Conversation, ConversationEvent, CreateImageGenerationRequest, CreateReviewAnnotationRequest, CreateReviewAnnotationResult, DecideReviewRequest, DecideReviewResult, Episode, EventPage, FreshnessReport, FrozenQuote, ImageCapabilityList, ImageGeneration, MarkAllNotificationsReadResult, MarkNotificationReadResult, MeEnvelope, Message, NotificationList, ProjectMemberRecord, ProjectReviewState, ProShotList, ShotAdoptionState,
   CreateCutRevisionRequest, CreateRenderRequest, CutRevision, CutState, DraftAttempt, DraftValidationResult, MediaManifest, Plan, PlanningEnvelope, Project, ProjectEventPage, Render, RenderList, RunContractRequest, RunContractResult, ScriptRevision, Shot, ShotRevision, SkillListResponse, SkillPreset, ShotOverrideInput, Turn,
   ArtifactVersionList, AssetLockList, AssetLockRecord, ContinuitySettingCard, ImpactPreview, RepairPlan, RepairPlanList,
+  UploadCompleteResult, UploadPartResult, UploadSession,
 } from './types';
 
 /**
@@ -80,11 +81,31 @@ interface RequestOptions {
   signal?: AbortSignal;
 }
 
+/**
+ * P4-02 desktop shell: the Tauri WebView loads the bundle from its own origin and talks to the
+ * private instance API cross-origin. The configured instance URL is stored by the desktop bridge
+ * and read here for every request; in a normal browser this stays '' (same origin).
+ */
+let apiBaseUrl = '';
+
+export function setApiBaseUrl(base: string): void {
+  const trimmed = base.trim().replace(/\/+$/, '');
+  apiBaseUrl = trimmed;
+}
+
+export function getApiBaseUrl(): string {
+  return apiBaseUrl;
+}
+
+export function resolveApiUrl(path: string): string {
+  return path.startsWith('http://') || path.startsWith('https://') || apiBaseUrl.length === 0 ? path : apiBaseUrl + path;
+}
+
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = { accept: 'application/json', ...(options.headers ?? {}) };
   if (options.body !== undefined) headers['content-type'] = 'application/json';
   if (token !== null) headers.authorization = 'Bearer ' + token;
-  const response = await fetch(path, {
+  const response = await fetch(resolveApiUrl(path), {
     method: options.method ?? 'GET',
     headers,
     ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
@@ -196,6 +217,32 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
    */
   async uploadFile(projectId: string, input: { name: string; contentType: string; contentBase64: string; mediaKind?: 'original' | 'proxy' }): Promise<{ id: string; name: string; byteSize: number }> {
     return request('/v1/projects/' + projectId + '/files', { method: 'POST', body: input });
+  },
+
+  /** P4-02 resumable uploads: start, inspect resume state, send one part, complete, abort. */
+  async createUploadSession(projectId: string, input: { name: string; contentType: string; byteSize: number; chunkSize?: number; checksum?: string; mediaKind?: 'original' | 'proxy' }): Promise<UploadSession> {
+    return request<UploadSession>('/v1/projects/' + projectId + '/uploads', { method: 'POST', body: input });
+  },
+
+  async uploads(projectId: string): Promise<{ uploads: UploadSession[] }> {
+    return request<{ uploads: UploadSession[] }>('/v1/projects/' + projectId + '/uploads');
+  },
+
+  /** Resume endpoint: the server returns the session with its uploaded and missing parts. */
+  async uploadSession(projectId: string, uploadId: string): Promise<{ upload: UploadSession; media: unknown }> {
+    return request<{ upload: UploadSession; media: unknown }>('/v1/projects/' + projectId + '/uploads/' + uploadId);
+  },
+
+  async putUploadPart(projectId: string, uploadId: string, partNo: number, input: { contentBase64: string; checksum?: string }): Promise<UploadPartResult> {
+    return request<UploadPartResult>('/v1/projects/' + projectId + '/uploads/' + uploadId + '/parts/' + String(partNo), { method: 'PUT', body: input });
+  },
+
+  async completeUpload(projectId: string, uploadId: string): Promise<UploadCompleteResult> {
+    return request<UploadCompleteResult>('/v1/projects/' + projectId + '/uploads/' + uploadId + '/complete', { method: 'POST' });
+  },
+
+  async abortUpload(projectId: string, uploadId: string): Promise<unknown> {
+    return request('/v1/projects/' + projectId + '/uploads/' + uploadId + '/abort', { method: 'POST' });
   },
 
   async createProject(input: { name: string; template?: string; aspect?: string; budgetLimit?: number }): Promise<Project> {
@@ -434,7 +481,7 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
 
   /** Text attachment (SRT) with the bearer token; milliseconds are computed on the server. */
   async cutSrt(projectId: string, revisionId: string): Promise<string> {
-    const response = await fetch('/v1/projects/' + projectId + '/cut/revisions/' + revisionId + '/srt', {
+    const response = await fetch(resolveApiUrl('/v1/projects/' + projectId + '/cut/revisions/' + revisionId + '/srt'), {
       headers: token === null ? {} : { authorization: 'Bearer ' + token },
     });
     if (!response.ok) throw new ApiError(response.status, 'SRT_EXPORT_FAILED', '无法导出字幕（' + response.status + '）', '', null);
@@ -456,7 +503,7 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
 
   /** Downloads a render output with the bearer token; used for blob URLs and save-as. */
   async renderOutputBlob(projectId: string, renderId: string, outputId: string): Promise<Blob> {
-    const response = await fetch('/v1/projects/' + projectId + '/renders/' + renderId + '/outputs/' + outputId + '/content', {
+    const response = await fetch(resolveApiUrl('/v1/projects/' + projectId + '/renders/' + renderId + '/outputs/' + outputId + '/content'), {
       headers: token === null ? {} : { authorization: 'Bearer ' + token },
     });
     if (!response.ok) throw new ApiError(response.status, 'RENDER_OUTPUT_FETCH_FAILED', '无法读取渲染产物（' + response.status + '）', '', null);
@@ -539,7 +586,7 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
 
   /** Fetches a project file with the bearer token so images never need a public URL. */
   async fileBlob(projectId: string, fileId: string, signal?: AbortSignal): Promise<Blob> {
-    const response = await fetch('/v1/projects/' + projectId + '/files/' + fileId + '/content', {
+    const response = await fetch(resolveApiUrl('/v1/projects/' + projectId + '/files/' + fileId + '/content'), {
       headers: token === null ? {} : { authorization: 'Bearer ' + token },
       ...(signal === undefined ? {} : { signal }),
     });

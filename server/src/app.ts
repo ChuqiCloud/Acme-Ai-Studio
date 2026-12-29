@@ -10,6 +10,7 @@ import { REDACT_PATHS, scrub, scrubText } from './logging.js';
 import { buildOpenApi } from './openapi.js';
 import { registerAssetGovernanceRoutes, registerBudgetRoutes, registerChannelRoutes, registerContentRoutes, registerContinuityRoutes, registerConversationRoutes, registerEgressRoutes, registerIdentityRoutes, registerImageGenerationRoutes, registerJobRoutes, registerVendorContractRoutes, registerVideoRoutes, registerMediaRoutes, registerProjectRoutes, registerSkillRoutes, registerShotAdoptionRoutes, registerCutTimelineRoutes, registerRenderRoutes, registerReviewRoutes } from './routes/index.js';
 import { registerAuthHook } from './auth.js';
+import { registerDesktopCors } from './desktop-cors.js';
 import type { StreamFn } from '@earendil-works/pi-agent-core';
 
 export type DatabaseCheck = () => Promise<'ok' | 'unavailable'>;
@@ -130,6 +131,8 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   app.get('/openapi.json', async () => buildOpenApi(version));
 
   if (options.database) {
+    // P4-02: the Tauri desktop shell calls this API cross-origin from its own WebView origin.
+    registerDesktopCors(app);
     // P1-02: every /v1 route below requires an active session unless explicitly public.
     registerAuthHook(app, options.database);
     registerIdentityRoutes(app, options.database);

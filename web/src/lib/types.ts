@@ -1503,3 +1503,41 @@ export interface ArtifactVersion {
 export interface ArtifactVersionList {
   versions: ArtifactVersion[];
 }
+
+/** P4-02 resumable upload session (mirrors server UploadSessionRecord). */
+export interface UploadSession {
+  id: string;
+  projectId: string;
+  name: string;
+  mediaKind: 'original' | 'proxy';
+  contentType: string;
+  byteSize: number;
+  chunkSize: number;
+  totalChunks: number;
+  checksum: string | null;
+  status: 'in_progress' | 'completed' | 'aborted';
+  fileId: string | null;
+  mediaObjectId: string | null;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
+  uploadedParts: number[];
+  missingParts: number[];
+  receivedBytes: number;
+}
+
+export interface UploadPartResult {
+  upload: UploadSession;
+  part: { uploadId: string; partNo: number; byteSize: number; checksum: string; createdAt: string };
+  replayed: boolean;
+}
+
+export interface UploadCompleteResult {
+  upload: UploadSession;
+  fileId: string;
+  mediaObjectId: string;
+  checksum: string;
+  byteSize: number;
+  replayed: boolean;
+}

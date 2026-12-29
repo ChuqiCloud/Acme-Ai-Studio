@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Default capability for the Acme AI Studio desktop shell. Directory and file grants go through Rust commands that open the native pickers themselves, so the WebView needs no direct dialog permission.",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default"
+  ]
+}

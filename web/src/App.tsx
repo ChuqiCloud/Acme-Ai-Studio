@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type JSX } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, ApiError, currentToken, setToken } from './lib/api';
+import { api, ApiError, currentToken, setApiBaseUrl, setToken } from './lib/api';
 import { useStudio } from './state/store';
 import { Login } from './components/Login';
 import { ChatPanel } from './components/ChatPanel';
@@ -16,6 +16,8 @@ import { ContinuityPanel } from './components/ContinuityPanel';
 import { CapabilityCatalog } from './components/CapabilityCatalog';
 import { ProWorkspace } from './components/ProWorkspace';
 import { CutWorkspace } from './components/CutWorkspace';
+import { DesktopPanel } from './components/DesktopPanel';
+import { desktopAvailable, instanceGet } from './lib/desktop';
 import { money } from './lib/format';
 import { onTablistKeyDown } from './lib/tablist';
 import { mediaCache } from './lib/mediaCache';
@@ -43,10 +45,32 @@ export function App(): JSX.Element {
   const setPanel = useStudio((state) => state.setPanel);
   const wizardTemplate = useStudio((state) => state.wizardTemplate);
   const [bootError, setBootError] = useState<string | null>(null);
+  // The Tauri shell exposes __TAURI_INTERNALS__ before React mounts; a normal browser stays false
+  // and never sees the desktop panel tab.
+  const [desktop] = useState<boolean>(() => desktopAvailable());
+
+  // The desktop shell persists the instance base URL in Rust; restore it before any request is
+  // made so a stored session revalidates against the right instance (a no-op in a browser).
+  const [instanceReady, setInstanceReady] = useState<boolean>(() => !desktop);
+  useEffect(() => {
+    if (!desktop) return;
+    let alive = true;
+    instanceGet()
+      .then((base) => {
+        if (!alive) return;
+        if (base.length > 0) setApiBaseUrl(base);
+        setInstanceReady(true);
+      })
+      .catch(() => {
+        if (alive) setInstanceReady(true);
+      });
+    return () => { alive = false; };
+  }, [desktop]);
 
   // A stored bearer token is revalidated before the app trusts it: a revoked session must land on
   // the login form rather than a shell that fails every request.
   useEffect(() => {
+    if (!instanceReady) return;
     const token = currentToken();
     if (token === null) return;
     let alive = true;
@@ -63,7 +87,7 @@ export function App(): JSX.Element {
     return () => {
       alive = false;
     };
-  }, [setSession]);
+  }, [instanceReady, setSession]);
 
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects, enabled: session !== null });
 
@@ -208,6 +232,7 @@ export function App(): JSX.Element {
                 {panelTab('continuity', '连续性')}
                 {panelTab('pro', '专业模式')}
                 {panelTab('cut', '粗剪')}
+                {desktop ? panelTab('desktop', '桌面端') : null}
               </>
             )}
             {isAdmin ? panelTab('catalog', '能力目录') : null}
@@ -295,9 +320,11 @@ export function App(): JSX.Element {
         </ul>
       </aside>
 
-      <main className={(panel === 'script' || panel === 'assets' || panel === 'continuity' || panel === 'pro' || panel === 'cut') && project !== undefined ? 'workspace fullscript' : panel === 'catalog' && isAdmin ? 'workspace fullscript' : 'workspace'}>
+      <main className={(panel === 'script' || panel === 'assets' || panel === 'continuity' || panel === 'pro' || panel === 'cut' || panel === 'desktop') && project !== undefined ? 'workspace fullscript' : panel === 'catalog' && isAdmin ? 'workspace fullscript' : 'workspace'}>
         {wizardTemplate === null ? null : <ImportWizard templateId={wizardTemplate} />}
-        {panel === 'cut' && project !== undefined ? (
+        {panel === 'desktop' && desktop ? (
+          project === undefined ? <p className="empty big">桌面端面板需要先有一个项目。</p> : <DesktopPanel projectId={project.id} />
+        ) : panel === 'cut' && project !== undefined ? (
           <CutWorkspace projectId={project.id} />
         ) : panel === 'pro' && project !== undefined ? (
           <ProWorkspace projectId={project.id} />
