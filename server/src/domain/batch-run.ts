@@ -363,6 +363,77 @@ export async function readBatchProgress(db: DbExecutor, projectId: string, batch
   };
 }
 
+/**
+ * Mirrors a terminal job's outcome onto the batch node that owns it. The worker calls this right
+ * after a job reaches a terminal state (and the reconcile route when an unknown acceptance is
+ * closed), so a batch node never stays `submitting` after its job is done. Idempotent: a node that
+ * already settled is left untouched, and a succeeded node keeps its first result.
+ */
+export async function settleBatchNodeForJob(
+  db: Database,
+  input: { jobId: string; now?: Date },
+): Promise<BatchProgress | null> {
+  const now = input.now ?? new Date();
+  return db.transaction(async (tx) => {
+    const nodeRow = await tx.query<BatchNodeRow & { batch_id: string; project_id: string }>(
+      'SELECT * FROM batch_node WHERE job_id = ?', [input.jobId],
+    );
+    const node = nodeRow.rows[0];
+    if (node === undefined) return null;
+    if (node.state === 'succeeded' || node.state === 'failed' || node.state === 'cancelled' || node.state === 'blocked') {
+      // Already settled (or cancelled by a cancelBatch call): nothing to mirror.
+      return null;
+    }
+    const jobRow = await tx.query<{ state: string; result_ref: string | null; result_checksum: string | null; error_code: string | null }>(
+      'SELECT state, result_ref, result_checksum, error_code FROM job WHERE id = ?', [input.jobId],
+    );
+    const job = jobRow.rows[0];
+    if (job === undefined) return null;
+    if (job.state === 'succeeded') {
+      return settleBatchNodeWithin(tx, {
+        projectId: node.project_id, batchId: node.batch_id, nodeKey: node.node_key, state: 'succeeded',
+        resultRef: job.result_ref, resultChecksum: job.result_checksum, now,
+      });
+    }
+    if (job.state === 'failed' || job.state === 'rejected' || job.state === 'cancelled' || job.state === 'expired') {
+      return settleBatchNodeWithin(tx, {
+        projectId: node.project_id, batchId: node.batch_id, nodeKey: node.node_key, state: 'failed',
+        errorCode: job.error_code ?? job.state.toUpperCase(), now,
+      });
+    }
+    return null;
+  });
+}
+
+/**
+ * Repairs nodes stranded by a crash between a job's terminal write and the mirror: a node still
+ * `submitting` whose job is already terminal is settled again. Safe to run repeatedly.
+ */
+export async function repairStrandedBatchNodes(
+  db: Database,
+  input: { projectId?: string; limit?: number; now?: Date } = {},
+): Promise<{ repaired: string[] }> {
+  const limit = input.limit ?? 200;
+  const params: unknown[] = [];
+  let filter = '';
+  if (input.projectId !== undefined) {
+    filter = ' AND n.project_id = ?';
+    params.push(input.projectId);
+  }
+  const rows = await db.query<{ job_id: string }>(
+    "SELECT n.job_id FROM batch_node n JOIN job j ON j.id = n.job_id " +
+      "WHERE n.state = 'submitting' AND j.state IN ('succeeded', 'failed', 'rejected', 'cancelled', 'expired')" +
+      filter + ' ORDER BY n.updated_at ASC LIMIT ?',
+    [...params, limit],
+  );
+  const repaired: string[] = [];
+  for (const row of rows.rows) {
+    const applied = await settleBatchNodeForJob(db, { jobId: row.job_id, ...(input.now === undefined ? {} : { now: input.now }) });
+    if (applied !== null) repaired.push(row.job_id);
+  }
+  return { repaired };
+}
+
 export async function listBatches(db: DbExecutor, actor: Actor, projectId: string): Promise<Array<Omit<BatchProgress, 'nodes'>>> {
   await requireProjectPermission(db, actor, projectId, 'read');
   const rows = await db.query<BatchRow>('SELECT * FROM batch WHERE project_id = ? ORDER BY created_at DESC, id DESC LIMIT 100', [projectId]);
@@ -432,6 +503,42 @@ export async function cancelBatch(
  * Records the outcome a worker reports for one node. A succeeded node keeps its private result and
  * becomes final; a failed node lets its descendants block while its siblings continue.
  */
+async function settleBatchNodeWithin(
+  tx: DbExecutor,
+  input: {
+    projectId: string; batchId: string; nodeKey: string; state: 'succeeded' | 'failed';
+    resultRef?: string | null; resultChecksum?: string | null; errorCode?: string | null; now: Date;
+  },
+): Promise<BatchProgress> {
+  const now = input.now;
+  const nowIso = now.toISOString();
+  const batch = await readBatchRow(tx, input.projectId, input.batchId);
+  if (batch === null) throw new DomainError('NOT_FOUND', 'batch not found', { batchId: input.batchId });
+  const row = await tx.query<BatchNodeRow>('SELECT * FROM batch_node WHERE batch_id = ? AND node_key = ?', [input.batchId, input.nodeKey]);
+  const node = row.rows[0];
+  if (node === undefined) throw new DomainError('NOT_FOUND', 'batch node not found', { batchId: input.batchId, nodeKey: input.nodeKey });
+  if (node.state === 'cancelled' || node.state === 'blocked') {
+    throw new DomainError('CONFLICT', 'a settled batch node cannot be resettled', { code: 'BATCH_NODE_SETTLED', nodeKey: input.nodeKey, state: node.state });
+  }
+  if (node.state === 'succeeded') {
+    // Idempotent for the same outcome: a duplicate success report keeps the first result.
+    return readBatchProgress(tx, input.projectId, input.batchId);
+  }
+  await tx.query('UPDATE batch_node SET state = ?, result_ref = ?, result_checksum = ?, error_code = ?, finished_at = ?, updated_at = ? WHERE batch_id = ? AND node_key = ?', [
+    input.state,
+    input.state === 'succeeded' ? (input.resultRef ?? null) : null,
+    input.state === 'succeeded' ? (input.resultChecksum ?? null) : null,
+    input.state === 'failed' ? (input.errorCode ?? 'NODE_FAILED') : null,
+    nowIso, nowIso, input.batchId, input.nodeKey,
+  ]);
+  await syncBatch(tx, input.projectId, input.batchId, { now, enqueue: true });
+  return readBatchProgress(tx, input.projectId, input.batchId);
+}
+
+/**
+ * Records the outcome a worker reports for one node. A succeeded node keeps its private result and
+ * becomes final; a failed node lets its descendants block while its siblings continue.
+ */
 export async function settleBatchNode(
   db: Database,
   input: {
@@ -441,28 +548,5 @@ export async function settleBatchNode(
 ): Promise<BatchProgress> {
   if (!['succeeded', 'failed'].includes(input.state)) throw new DomainError('VALIDATION_FAILED', 'state must be succeeded or failed');
   const now = input.now ?? new Date();
-  const nowIso = now.toISOString();
-  return db.transaction(async (tx) => {
-    const batch = await readBatchRow(tx, input.projectId, input.batchId);
-    if (batch === null) throw new DomainError('NOT_FOUND', 'batch not found', { batchId: input.batchId });
-    const row = await tx.query<BatchNodeRow>('SELECT * FROM batch_node WHERE batch_id = ? AND node_key = ?', [input.batchId, input.nodeKey]);
-    const node = row.rows[0];
-    if (node === undefined) throw new DomainError('NOT_FOUND', 'batch node not found', { batchId: input.batchId, nodeKey: input.nodeKey });
-    if (node.state === 'cancelled' || node.state === 'blocked') {
-      throw new DomainError('CONFLICT', 'a settled batch node cannot be resettled', { code: 'BATCH_NODE_SETTLED', nodeKey: input.nodeKey, state: node.state });
-    }
-    if (node.state === 'succeeded') {
-      // Idempotent for the same outcome: a duplicate success report keeps the first result.
-      return readBatchProgress(tx, input.projectId, input.batchId);
-    }
-    await tx.query('UPDATE batch_node SET state = ?, result_ref = ?, result_checksum = ?, error_code = ?, finished_at = ?, updated_at = ? WHERE batch_id = ? AND node_key = ?', [
-      input.state,
-      input.state === 'succeeded' ? (input.resultRef ?? null) : null,
-      input.state === 'succeeded' ? (input.resultChecksum ?? null) : null,
-      input.state === 'failed' ? (input.errorCode ?? 'NODE_FAILED') : null,
-      nowIso, nowIso, input.batchId, input.nodeKey,
-    ]);
-    await syncBatch(tx, input.projectId, input.batchId, { now, enqueue: true });
-    return readBatchProgress(tx, input.projectId, input.batchId);
-  });
+  return db.transaction((tx) => settleBatchNodeWithin(tx, { ...input, now }));
 }

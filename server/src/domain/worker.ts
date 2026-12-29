@@ -15,6 +15,7 @@ import {
   scheduleJobPoll,
 } from './jobs.js';
 import { drainOutbox, type OutboxMessage } from './outbox.js';
+import { repairStrandedBatchNodes, settleBatchNodeForJob } from './batch-run.js';
 
 /**
  * P1-08 worker: durable claim -> vendor submit -> accepted/unknown/rejected -> poll -> collect.
@@ -135,9 +136,15 @@ export class JobWorker {
     });
   }
 
-  async recover(): Promise<{ recovered: number; unknownAcceptances: number }> {
-    const result = await recoverExpiredLeases(this.db, { now: this.now() });
-    return { recovered: result.recovered.length, unknownAcceptances: result.unknownAcceptances };
+  /**
+   * Lease recovery plus the batch repair: a node whose job is already terminal is settled here, so
+   * a crash between the job write and the mirror never leaves a batch node waiting forever.
+   */
+  async recover(): Promise<{ recovered: number; unknownAcceptances: number; repairedBatchNodes: number }> {
+    const now = this.now();
+    const result = await recoverExpiredLeases(this.db, { now });
+    const repair = await repairStrandedBatchNodes(this.db, { now });
+    return { recovered: result.recovered.length, unknownAcceptances: result.unknownAcceptances, repairedBatchNodes: repair.repaired.length };
   }
 
   async tick(): Promise<TickResult> {
@@ -179,6 +186,20 @@ export class JobWorker {
     return { ticks, processed, outcomes };
   }
 
+  /**
+   * Mirrors a terminal job onto the batch node that owns it, so a node never stays `submitting`
+   * after its job is done. A job that no batch node references is ignored, and a failure here is
+   * reported but never rewrites the job outcome: the job row is the truth and a later pass (or the
+   * reconcile route) settles the node again.
+   */
+  private async mirrorToBatchNode(jobId: string, now: Date): Promise<void> {
+    try {
+      await settleBatchNodeForJob(this.db, { jobId, now });
+    } catch (error) {
+      this.onError('settleBatchNodeForJob:' + jobId, error);
+    }
+  }
+
   private async drive(claimed: { job: import('./jobs.js').JobRecord; leaseToken: string }): Promise<string> {
     const { job, leaseToken } = claimed;
     const now = this.now();
@@ -203,6 +224,7 @@ export class JobWorker {
       }
       if (outcome.kind === 'rejected') {
         await markJobRejected(this.db, { jobId: job.id, leaseToken, code: outcome.code, message: outcome.message, now: this.now() });
+        await this.mirrorToBatchNode(job.id, this.now());
         return 'rejected';
       }
       if (outcome.kind === 'retryable') {
@@ -216,6 +238,7 @@ export class JobWorker {
             message: outcome.message,
             now: this.now(),
           });
+          await this.mirrorToBatchNode(job.id, this.now());
           return 'failed_retry_exhausted';
         }
         const delay = outcome.retryAfterMs ?? this.retryBaseMs * 2 ** (job.attemptNo - 1);
@@ -248,13 +271,16 @@ export class JobWorker {
       }
       if (polled.kind === 'failed') {
         await finishJob(this.db, { jobId: job.id, leaseToken, terminalState: 'failed', errorCode: polled.code, errorMessage: polled.message, now: nowPoll });
+        await this.mirrorToBatchNode(job.id, nowPoll);
         return 'failed';
       }
       if (polled.kind === 'cancelled') {
         await finishJob(this.db, { jobId: job.id, leaseToken, terminalState: 'cancelled', errorCode: 'VENDOR_CANCELLED', errorMessage: 'cancelled upstream', now: nowPoll });
+        await this.mirrorToBatchNode(job.id, nowPoll);
         return 'cancelled';
       }
       await finishJob(this.db, { jobId: job.id, leaseToken, terminalState: 'expired', errorCode: 'RESULT_EXPIRED', errorMessage: 'result expired upstream', now: nowPoll });
+      await this.mirrorToBatchNode(job.id, nowPoll);
       return 'expired';
     }
     if (job.state === 'collecting') {
@@ -284,6 +310,7 @@ export class JobWorker {
           resultChecksum: collected.artifact.checksum,
           now: nowCollect,
         });
+        await this.mirrorToBatchNode(job.id, nowCollect);
         return 'succeeded';
       }
       if (collected.kind === 'retryable') {
@@ -299,6 +326,7 @@ export class JobWorker {
         return 'collect_retry';
       }
       await finishJob(this.db, { jobId: job.id, leaseToken, terminalState: 'expired', errorCode: 'RESULT_EXPIRED', errorMessage: 'result no longer retrievable', now: nowCollect });
+      await this.mirrorToBatchNode(job.id, nowCollect);
       return 'expired';
     }
     // claimNextJob only claims queued/accepted/collecting, so no other state should reach here.

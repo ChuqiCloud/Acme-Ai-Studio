@@ -15,6 +15,7 @@ import {
   type ReconcileResolution,
 } from '../domain/jobs.js';
 import { getOutboxMessage, listOutbox } from '../domain/outbox.js';
+import { repairStrandedBatchNodes, settleBatchNodeForJob } from '../domain/batch-run.js';
 
 function bodyObject(value: unknown): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -90,7 +91,11 @@ export function registerJobRoutes(app: FastifyInstance, database: Database): voi
     const reason = typeof raw === 'object' && raw !== null && typeof (raw as { reason?: unknown }).reason === 'string'
       ? (raw as { reason: string }).reason
       : undefined;
-    return cancelJob(database, { projectId, jobId, ...(reason === undefined ? {} : { reason }) });
+    const cancelled = await cancelJob(database, { projectId, jobId, ...(reason === undefined ? {} : { reason }) });
+    // A cancelled job no longer produces anything, so the batch node waiting on it must not stay
+    // "submitting" forever; it fails and its dependants block, which is what the plan already says.
+    if (cancelled.state === 'cancelled') await settleBatchNodeForJob(database, { jobId });
+    return cancelled;
   });
 
   app.post('/v1/projects/:projectId/jobs/:jobId/reconcile', async (request) => {
@@ -99,13 +104,17 @@ export function registerJobRoutes(app: FastifyInstance, database: Database): voi
     await requireProjectPermission(database, actor, projectId, 'job_reconcile');
     const body = bodyObject(request.body);
     const resolution = nonEmptyString(body.resolution, 'resolution') as ReconcileResolution;
-    return resolveUnknownJob(database, {
+    const resolved = await resolveUnknownJob(database, {
       projectId,
       jobId,
       resolution,
       ...(body.remoteId === undefined ? {} : { remoteId: body.remoteId as string }),
       ...(body.note === undefined ? {} : { note: body.note as string }),
     });
+    // A reconciliation can close a job that a batch node is still waiting on. Only a terminal
+    // resolution needs the mirror; an adopted handle keeps polling as before.
+    if (resolved.state === 'failed') await settleBatchNodeForJob(database, { jobId });
+    return resolved;
   });
 
   app.post('/v1/admin/jobs/recover', async (request) => {
@@ -115,7 +124,18 @@ export function registerJobRoutes(app: FastifyInstance, database: Database): voi
       ...(body.now === undefined ? {} : { now: new Date(String(body.now)) }),
       ...(body.limit === undefined ? {} : { limit: body.limit as number }),
     });
-    return { recoveredCount: recovered.recovered.length, recovered: recovered.recovered, unknownAcceptances: recovered.unknownAcceptances };
+    // A worker can die between writing a job's terminal state and mirroring it onto the batch node.
+    // Recovery repairs those stranded nodes in the same pass, so progress never sticks at submitting.
+    const repair = await repairStrandedBatchNodes(database, {
+      ...(body.now === undefined ? {} : { now: new Date(String(body.now)) }),
+      ...(body.limit === undefined ? {} : { limit: body.limit as number }),
+    });
+    return {
+      recoveredCount: recovered.recovered.length,
+      recovered: recovered.recovered,
+      unknownAcceptances: recovered.unknownAcceptances,
+      repairedBatchNodes: repair.repaired.length,
+    };
   });
 
   app.post('/v1/admin/jobs/cleanup', async (request) => {

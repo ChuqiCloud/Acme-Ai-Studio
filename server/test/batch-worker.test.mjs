@@ -1,0 +1,252 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { JobWorker } from '../dist/domain/worker.js';
+import { claimNextJob, markJobAccepted, markJobCollecting, finishJob } from '../dist/domain/jobs.js';
+import { repairStrandedBatchNodes } from '../dist/domain/batch-run.js';
+
+/**
+ * P2-07 worker mirror: a job that reaches a terminal state settles the batch node that owns it, so
+ * a batch never stays `submitting` after its job is done. A failed node blocks only its dependants,
+ * a succeeded node keeps its private result, and a crash between the job write and the mirror is
+ * repaired by the next recovery pass.
+ */
+
+const VERIFIED_AT = '2026-12-28T10:00:00.000Z';
+const CHAIN = ['builtin.breakdown', 'builtin.style', 'builtin.character', 'builtin.scene', 'builtin.board', 'builtin.motion'];
+
+async function setup() {
+  const { setupAuthedApp, createUserViaApi, loginViaApi } = await import('./helpers.mjs');
+  const ctx = await setupAuthedApp();
+  const { app, inject } = ctx;
+  const owner = await createUserViaApi(inject, 'bwowner', { password: 'bwowner-pass-123' });
+  const ownerAuth = await loginViaApi(app, 'bwowner', 'bwowner-pass-123');
+  const created = await inject({
+    method: 'POST', url: '/v1/projects',
+    payload: { name: '批次回写', template: 'brand_film', aspect: '16:9', budgetLimit: 100000 },
+  });
+  assert.equal(created.statusCode, 201, created.body);
+  const projectId = created.json().id;
+  assert.equal((await inject({ method: 'PUT', url: '/v1/projects/' + projectId + '/members/' + owner.id, payload: { role: 'owner' } })).statusCode, 201);
+  return { ...ctx, projectId, ownerAuth, owner };
+}
+
+async function priceRoute(adminInject, operation, items, opts = {}) {
+  const channel = await adminInject({
+    method: 'POST', url: '/v1/admin/channels',
+    payload: {
+      name: 'ch-' + operation.replace(/[^a-z]/g, '') + '-' + Math.random().toString(36).slice(2, 7),
+      protocol: 'mock_vendor', baseUrl: 'https://vendor.example.com', region: opts.region ?? 'us',
+      concurrencyLimit: 2, rateLimitPerMinute: 30, apiKey: 'sk-batchworker-' + Math.random().toString(36).slice(2, 10),
+    },
+  });
+  assert.equal(channel.statusCode, 201, channel.body);
+  const ch = channel.json();
+  const modelId = opts.modelId ?? ('m-' + operation.replace(/[^a-z]/g, ''));
+  const modelVersion = opts.modelVersion ?? '1';
+  assert.equal((await adminInject({
+    method: 'POST', url: '/v1/admin/channels/' + ch.id + '/capabilities',
+    payload: { modelId, modelVersion, operation, region: opts.region ?? 'us', documentationUrl: 'https://docs.example.com/' + operation, status: 'enabled', lastVerifiedAt: VERIFIED_AT },
+  })).statusCode, 201);
+  assert.equal((await adminInject({ method: 'POST', url: '/v1/admin/route-classifications', payload: { routeId: modelId + ':' + modelVersion + ':' + operation, channelId: ch.id, region: opts.region ?? 'us' } })).statusCode, 201);
+  assert.equal((await adminInject({
+    method: 'POST', url: '/v1/admin/channels/' + ch.id + '/rates',
+    payload: { version: opts.rateVersion ?? 'v1', currency: 'CNY', items },
+  })).statusCode, 201);
+}
+
+async function seedShots(db, projectId) {
+  const now = new Date().toISOString();
+  await db.query('INSERT INTO episode (id, project_id, episode_no, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)', ['e1', projectId, 1, '第一集', now, now]);
+  await db.query('INSERT INTO scene (id, project_id, episode_id, scene_no, title, location, time_of_day, description, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', ['sc1', projectId, 'e1', 1, '南岬', '南岬灯塔', '夜', '', now, now]);
+  await db.query('INSERT INTO asset (id, project_id, kind, name, description, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', ['a1', projectId, 'character', '阿遥', '', null, now, now]);
+  await db.query('INSERT INTO asset_revision (id, asset_id, project_id, revision_no, label, description, attributes, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', ['ar1', 'a1', projectId, 1, '橙色风衣', '', '{}', null, now]);
+  await db.query('INSERT INTO asset (id, project_id, kind, name, description, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', ['ascene', projectId, 'scene', '南岬灯塔', '', null, now, now]);
+  await db.query('INSERT INTO asset_revision (id, asset_id, project_id, revision_no, label, description, attributes, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', ['sr1', 'ascene', projectId, 1, '夜', '', '{}', null, now]);
+  await db.query('INSERT INTO shot (id, project_id, episode_id, scene_id, shot_no, title, description, shot_size, camera_move, duration_frames, status, lock_version, updated_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)', ['s1', projectId, 'e1', 'sc1', 1, '镜头1', '', 'wide', 'static', 125, 'planned', null, now, now]);
+  await db.query('INSERT INTO shot_binding (id, project_id, shot_id, role, asset_revision_id, sort_order, created_by, created_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?)', ['b-s1', projectId, 's1', 'character', 'ar1', null, now]);
+  await db.query('INSERT INTO shot_binding (id, project_id, shot_id, role, asset_revision_id, sort_order, created_by, created_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?)', ['bs-s1', projectId, 's1', 'scene', 'sr1', null, now]);
+}
+
+async function pricedProject(ctx) {
+  await seedShots(ctx.db, ctx.projectId);
+  await priceRoute(ctx.inject, 'image.reference', [{ operation: 'image.reference', unit: 'image', unitAmount: 7 }]);
+  await priceRoute(ctx.inject, 'derive.local', [{ operation: 'derive.local', unit: 'request', unitAmount: 3, minimumCharge: 10 }], { modelId: 'local-derive', region: 'cn' });
+  await priceRoute(ctx.inject, 'video.firstFrame', [{ operation: 'video.firstFrame', unit: 'second', unitAmount: 2 }]);
+}
+
+function auth(token) { return { authorization: 'Bearer ' + token }; }
+
+async function confirmedBatch(app, token, projectId) {
+  const quoteRes = await app.inject({
+    method: 'POST', url: '/v1/projects/' + projectId + '/skill-quotes', headers: auth(token),
+    payload: { packageIds: CHAIN, ttlMinutes: 30 },
+  });
+  assert.equal(quoteRes.statusCode, 201, quoteRes.body);
+  const quote = quoteRes.json();
+  const confRes = await app.inject({
+    method: 'POST', url: '/v1/projects/' + projectId + '/skill-quotes/' + quote.id + '/confirm',
+    headers: { ...auth(token), 'idempotency-key': 'bw-' + quote.id }, payload: {},
+  });
+  assert.equal(confRes.statusCode, 201, confRes.body);
+  const batchRes = await app.inject({ method: 'POST', url: '/v1/projects/' + projectId + '/skill-quotes/' + quote.id + '/batch', headers: auth(token), payload: {} });
+  assert.equal(batchRes.statusCode, 201, batchRes.body);
+  return batchRes.json();
+}
+
+function stubAdapter() {
+  return {
+    async submit(job) { return { kind: 'accepted', remoteId: 'remote-' + job.id }; },
+    async poll(remoteId) { return { kind: 'done', downloadUrl: 'https://vendor.example.com/result/' + remoteId }; },
+    async collect(input) {
+      return { kind: 'collected', artifact: { ref: 'private://jobs/' + input.jobId, checksum: 'c'.repeat(64) } };
+    },
+  };
+}
+
+function makeWorker(db, adapter) {
+  return new JobWorker({
+    database: db,
+    workerId: 'worker-batch',
+    adapter,
+    leaseMs: 10_000,
+    pollDelayMs: 0,
+    pollBackoffMs: 500,
+    retryBaseMs: 1000,
+    collectRetryBaseMs: 1000,
+    maxAttempts: 5,
+  });
+}
+
+async function readBatch(app, token, projectId, batchId) {
+  const res = await app.inject({ method: 'GET', url: '/v1/projects/' + projectId + '/batches/' + batchId, headers: auth(token) });
+  assert.equal(res.statusCode, 200, res.body);
+  return res.json();
+}
+
+test('P2-07 worker: a finished job settles its batch node and the next node is scheduled', async () => {
+  const ctx = await setup();
+  const { app, db, cleanup, projectId, ownerAuth } = ctx;
+  try {
+    await pricedProject(ctx);
+    const batch = await confirmedBatch(app, ownerAuth.token, projectId);
+    const batchId = batch.batchId;
+    // Fail nothing: drive the whole batch through the worker until no job is left.
+    const worker = makeWorker(db, stubAdapter());
+    const run = await worker.runUntilIdle(80);
+    assert.ok(run.processed > 0, 'the worker processed jobs');
+
+    const final = await readBatch(app, ownerAuth.token, projectId, batchId);
+    assert.equal(final.status, 'completed', JSON.stringify(final.counts));
+    assert.equal(final.produced, final.total, 'every node produced a candidate');
+    assert.equal(final.pending, 0, 'no node is left submitting or ready');
+    for (const node of final.nodes) {
+      assert.equal(node.state, 'succeeded', node.nodeKey + ' should be succeeded');
+      assert.ok(node.resultRef && node.resultRef.startsWith('private://jobs/'), 'resultRef is the private reference: ' + node.nodeKey);
+      assert.match(node.resultChecksum, /^[a-f0-9]{64}$/);
+    }
+    // One job per node: the mirror never enqueues a second job for the same node.
+    const jobs = await db.query('SELECT COUNT(*) AS n FROM job WHERE project_id = ?', [projectId]);
+    assert.equal(Number(jobs.rows[0].n), final.total, 'one job per node');
+    // The job rows and the nodes agree: the node result is the job result.
+    for (const node of final.nodes) {
+      const job = await db.query('SELECT state, result_ref, result_checksum FROM job WHERE id = ?', [node.jobId]);
+      assert.equal(job.rows[0].state, 'succeeded');
+      assert.equal(job.rows[0].result_ref, node.resultRef);
+      assert.equal(job.rows[0].result_checksum, node.resultChecksum);
+    }
+  } finally {
+    await cleanup();
+  }
+});
+
+test('P2-07 worker: a failed job settles the node, blocks its dependants and keeps the rest', async () => {
+  const ctx = await setup();
+  const { app, db, cleanup, projectId, ownerAuth } = ctx;
+  try {
+    await pricedProject(ctx);
+    const batch = await confirmedBatch(app, ownerAuth.token, projectId);
+    const batchId = batch.batchId;
+    // The storyboard node (board) fails; every other node succeeds.
+    const adapter = {
+      async submit(job) { return { kind: 'accepted', remoteId: 'remote-' + job.id }; },
+      async poll(remoteId) {
+        const jobId = remoteId.replace('remote-', '');
+        const node = await db.query('SELECT skill_package_id FROM batch_node WHERE job_id = ?', [jobId]);
+        if (node.rows[0]?.skill_package_id === 'builtin.board') {
+          return { kind: 'failed', code: 'VENDOR_REJECTED', message: 'storyboard rejected' };
+        }
+        return { kind: 'done', downloadUrl: 'https://vendor.example.com/result/' + remoteId };
+      },
+      async collect(input) {
+        return { kind: 'collected', artifact: { ref: 'private://jobs/' + input.jobId, checksum: 'd'.repeat(64) } };
+      },
+    };
+    const worker = makeWorker(db, adapter);
+    await worker.runUntilIdle(80);
+
+    const final = await readBatch(app, ownerAuth.token, projectId, batchId);
+    assert.equal(final.status, 'partial', JSON.stringify(final.counts));
+    const board = final.nodes.find((n) => n.skillPackageId === 'builtin.board');
+    assert.equal(board.state, 'failed');
+    assert.equal(board.errorCode, 'VENDOR_REJECTED');
+    const motion = final.nodes.filter((n) => n.skillPackageId === 'builtin.motion');
+    assert.ok(motion.length > 0);
+    for (const node of motion) {
+      assert.equal(node.state, 'blocked', node.nodeKey + ' is blocked by the failed storyboard');
+      assert.ok(node.blockedReason.startsWith('DEPENDENCY_NOT_AVAILABLE:'), node.blockedReason);
+    }
+    const produced = final.nodes.filter((n) => n.state === 'succeeded');
+    assert.ok(produced.length > 0, 'siblings that succeeded keep their candidates');
+    for (const node of produced) assert.ok(node.resultRef && node.resultRef.startsWith('private://jobs/'));
+    assert.equal(final.nodes.some((n) => n.state === 'submitting' || n.state === 'ready'), false, 'no node is left waiting');
+  } finally {
+    await cleanup();
+  }
+});
+
+test('P2-07 repair: a node stranded by a crash is settled from its terminal job', async () => {
+  const ctx = await setup();
+  const { app, db, cleanup, projectId, ownerAuth } = ctx;
+  try {
+    await pricedProject(ctx);
+    const batch = await confirmedBatch(app, ownerAuth.token, projectId);
+    const batchId = batch.batchId;
+    // Drive one root job to a terminal state without the worker's mirror, exactly as a crash would.
+    const now = new Date();
+    // Each step re-claims the job exactly as a worker does, because every transition releases the lease.
+    const claimFor = async (jobId) => {
+      for (let i = 0; i < 30; i += 1) {
+        const claimed = await claimNextJob(db, { workerId: 'crashed-worker', leaseMs: 10_000, now });
+        if (!claimed) break;
+        if (claimed.job.id === jobId) return claimed;
+      }
+      throw new Error('job ' + jobId + ' was not claimable again');
+    };
+    const rootRows = await db.query("SELECT job_id FROM batch_node WHERE batch_id = ? AND state = 'submitting' ORDER BY ordinal LIMIT 1", [batchId]);
+    const jobId = rootRows.rows[0].job_id;
+    const first = await claimFor(jobId);
+    await markJobAccepted(db, { jobId, leaseToken: first.leaseToken, remoteId: 'remote-crash', pollDelayMs: 0, now });
+    const second = await claimFor(jobId);
+    await markJobCollecting(db, { jobId, leaseToken: second.leaseToken, now });
+    const third = await claimFor(jobId);
+    await finishJob(db, { jobId, leaseToken: third.leaseToken, terminalState: 'succeeded', resultRef: 'private://jobs/crash', resultChecksum: 'e'.repeat(64), now });
+    // The batch node still says submitting: nothing has mirrored the job yet.
+    const before = await readBatch(app, ownerAuth.token, projectId, batchId);
+    assert.equal(before.nodes.find((n) => n.jobId === jobId).state, 'submitting');
+
+    const repaired = await repairStrandedBatchNodes(db, { now });
+    assert.deepEqual(repaired.repaired, [jobId]);
+
+    const after = await readBatch(app, ownerAuth.token, projectId, batchId);
+    const node = after.nodes.find((n) => n.jobId === jobId);
+    assert.equal(node.state, 'succeeded');
+    assert.equal(node.resultRef, 'private://jobs/crash');
+    assert.equal(node.resultChecksum, 'e'.repeat(64));
+    // Repairing twice is free, and the next node was scheduled.
+    const again = await repairStrandedBatchNodes(db, { now });
+    assert.deepEqual(again.repaired, []);
+    assert.equal(after.nodes.some((n) => n.state === 'submitting' && n.jobId !== jobId), true, 'a dependant was scheduled');
+  } finally {
+    await cleanup();
+  }
+});
