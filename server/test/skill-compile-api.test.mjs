@@ -137,6 +137,13 @@ test('P2-10 API: selection order, shared looks, empty shots and located dependen
     assert.equal(nowhere.statusCode, 400, nowhere.body);
     assert.equal(nowhere.json().error.details.code, 'INPUT_MISSING');
 
+    // An explicitly empty range authorizes no shot: it is refused as SHOT_RANGE_EMPTY and never
+    // widened to the whole project.
+    const emptyRange = await compile(app, projectId, ownerAuth.token, { packageIds: ['builtin.board'], shotIds: [] });
+    assert.equal(emptyRange.statusCode, 400, emptyRange.body);
+    assert.equal(emptyRange.json().error.details.code, 'SHOT_RANGE_EMPTY');
+    assert.equal(emptyRange.json().error.details.shotCount, 0);
+
     // A package that does not exist is NOT_FOUND; a real one the project was never granted is
     // SKILL_NOT_GRANTED. Neither may be compiled from an unverified release.
     const unknown = await compile(app, projectId, ownerAuth.token, { packageIds: ['team.nobody.secret'] });

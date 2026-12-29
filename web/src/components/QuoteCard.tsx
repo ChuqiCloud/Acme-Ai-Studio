@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../lib/api';
 import { expiryLabel, money, percent, quoteBySkill, shortTime } from '../lib/format';
 import { suggestNarrowing } from '../lib/narrow';
-import { costByShot, selectionKey, splitShotCost } from '../lib/skill-panel';
+import { costByShot, defaultShotIds, pricedShotIds, selectionKey, shotRangeParam, splitShotCost } from '../lib/skill-panel';
 import type { BudgetSummary, FrozenQuote, Shot, ShotOverrideInput, Skill, BuiltinSkillPreset, SkillPreset } from '../lib/types';
 import { useStudio } from '../state/store';
 import { SkillPanel } from './SkillPanel';
@@ -44,13 +44,13 @@ export function QuoteCard({ projectId, skills, presets, builtinPresets, shots, b
   const [narrowing, setNarrowing] = useState(false);
 
   const quote = quoted.quote;
-  const effectiveShotIds = selection.shotIds === null ? scopeShotIds : selection.shotIds;
+  const effectiveShotIds = defaultShotIds(selection.shotIds, { scopeMode, scopeShotIds, allShotIds: shots.map((shot) => shot.id) });
 
   const price = useMutation({
     mutationFn: async (input: { packageIds: string[]; shotIds: string[] | null; shotOverrides: Record<string, ShotOverrideInput>; externalInputs: Record<string, string> }) =>
       api.quote(projectId, {
         packageIds: input.packageIds,
-        ...(input.shotIds !== null && input.shotIds.length > 0 ? { shotIds: input.shotIds } : {}),
+        ...shotRangeParam(input.shotIds, { scopeMode, scopeShotIds }),
         ...(Object.keys(input.shotOverrides).length > 0 ? { shotOverrides: input.shotOverrides } : {}),
         ...(Object.keys(input.externalInputs).length > 0 ? { externalInputs: input.externalInputs } : {}),
       }),
@@ -138,7 +138,7 @@ export function QuoteCard({ projectId, skills, presets, builtinPresets, shots, b
 
   // A quote is only trustworthy for the ticks/overrides/range it was priced from: changing any
   // of them makes it stale, and the card says so instead of letting the old total look current.
-  const currentKey = selectionKey(selection.packageIds, effectiveShotIds, selection.shotOverrides);
+  const currentKey = selectionKey(selection.packageIds, pricedShotIds(selection.shotIds, { scopeMode, scopeShotIds }), selection.shotOverrides);
   const stale = quote !== null && pricedKey !== null && pricedKey !== currentKey;
   const canConfirm = quote !== null && quote.status === 'open' && !stale && !confirm.isPending;
   const settledAmount = batchSafeTotal(quote);
@@ -340,6 +340,9 @@ function failureTitle(code: string): string {
     case 'SHOT_OVERRIDE_REASON_REQUIRED': return '按镜覆盖缺少原因';
     case 'SHOT_OVERRIDE_SKIP_UNKNOWN': return '按镜覆盖跳过了未选的 Skill';
     case 'SHOT_OVERRIDE_INVALID': return '按镜覆盖参数无效';
+    case 'SHOT_RANGE_EMPTY': return '至少选 1 个镜头';
+    case 'SHOT_NOT_FOUND': return '所选镜头不在本项目内';
+    case 'INPUT_MISSING': return '缺少必要输入';
     case 'QUOTE_ALREADY_CONFIRMED': return '这份报价已经确认过了';
     default: return '报价未生成';
   }
@@ -371,5 +374,5 @@ function keyOfQuote(quote: FrozenQuote, fallbackShotIds: string[]): string {
     const entry = inputs.shotOverrides?.[shotId];
     if (entry !== undefined) overrides[shotId] = { reason: entry.reason, skipPackageIds: entry.skipPackageIds, durationSeconds: entry.durationSeconds };
   }
-  return selectionKey(inputs.packageIds, inputs.shotIds ?? inputs.scopeShotIds, overrides);
+  return selectionKey(inputs.packageIds, inputs.shotIds, overrides);
 }

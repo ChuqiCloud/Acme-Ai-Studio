@@ -4826,7 +4826,7 @@ export function buildOpenApi(version: string) {
           required: ['packageIds'],
           properties: {
             packageIds: { type: 'array', minItems: 1, maxItems: 12, items: { type: 'string' } },
-            shotIds: { type: 'array', maxItems: 200, items: { type: 'string' } },
+            shotIds: { type: 'array', minItems: 1, maxItems: 200, items: { type: 'string' }, description: 'Narrowed shot range; an empty array is rejected (SHOT_RANGE_EMPTY), never treated as the whole project.' },
             versions: { type: 'object', additionalProperties: { type: 'string' } },
             externalInputs: { type: 'object', additionalProperties: { type: 'string' } },
             shotOverrides: { type: 'object', additionalProperties: { $ref: '#/components/schemas/ShotOverrideInput' } },
@@ -4935,7 +4935,7 @@ export function buildOpenApi(version: string) {
           required: ['packageIds'],
           properties: {
             packageIds: { type: 'array', minItems: 1, maxItems: 12, items: { type: 'string' } },
-            shotIds: { type: 'array', maxItems: 200, items: { type: 'string' } },
+            shotIds: { type: 'array', minItems: 1, maxItems: 200, items: { type: 'string' }, description: 'Narrowed shot range; an empty array is rejected (SHOT_RANGE_EMPTY), never treated as the whole project.' },
             versions: { type: 'object', additionalProperties: { type: 'string' } },
             externalInputs: { type: 'object', additionalProperties: { type: 'string' } },
             shotOverrides: { type: 'object', additionalProperties: { $ref: '#/components/schemas/ShotOverrideInput' } },

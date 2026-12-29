@@ -96,6 +96,42 @@ export function pruneOverrides(overrides: Record<string, ShotOverrideInput>): Re
   return out;
 }
 
+/**
+ * The shot range sent to compile/quote. An explicit narrowing is sent as-is — including an empty
+ * array, which the server refuses instead of widening it to the whole project. Without a manual
+ * narrowing, a conversation pinned to specific shots sends those shots (never an omission that
+ * would price every shot); a project-wide conversation sends no range at all.
+ */
+export function shotRangeParam(
+  shotIds: string[] | null,
+  scope: { scopeMode: 'project' | 'shots'; scopeShotIds: string[] } = { scopeMode: 'project', scopeShotIds: [] },
+): { shotIds?: string[] } {
+  if (shotIds !== null) return { shotIds };
+  if (scope.scopeMode === 'shots') return { shotIds: scope.scopeShotIds };
+  return {};
+}
+
+/** Shots visible by default when the user has not narrowed the range: the whole conversation scope or the whole project. */
+export function defaultShotIds(
+  shotIds: string[] | null,
+  scope: { scopeMode: 'project' | 'shots'; scopeShotIds: string[]; allShotIds: string[] },
+): string[] {
+  if (shotIds !== null) return shotIds;
+  return scope.scopeMode === 'shots' ? scope.scopeShotIds : scope.allShotIds;
+}
+
+/**
+ * The range identity a selection was actually priced with: an explicit narrowing, the pinned
+ * conversation scope, or null for the whole project (the server stores null when no range is sent).
+ */
+export function pricedShotIds(
+  shotIds: string[] | null,
+  scope: { scopeMode: 'project' | 'shots'; scopeShotIds: string[] },
+): string[] | null {
+  if (shotIds !== null) return shotIds;
+  return scope.scopeMode === 'shots' ? scope.scopeShotIds : null;
+}
+
 /** Stable identity of a selection (skills + range + overrides) to detect a stale quote. */
 export function selectionKey(packageIds: string[], shotIds: string[] | null, overrides: Record<string, ShotOverrideInput> = {}): string {
   const pruned = pruneOverrides(overrides);

@@ -2,8 +2,8 @@ import { useMemo, useState, type JSX } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../lib/api';
 import {
-  issueViews, normalizeOverride, overrideActive, overrideChips, presetTitle, pruneOverrides,
-  remedyLabel, validateOverride,
+  defaultShotIds, issueViews, normalizeOverride, overrideActive, overrideChips, presetTitle, pruneOverrides,
+  remedyLabel, shotRangeParam, validateOverride,
 } from '../lib/skill-panel';
 import { useStudio } from '../state/store';
 import type { Asset, BuiltinSkillPreset, CompileIssue, CompiledPlan, Shot, ShotOverrideInput, Skill, SkillPreset } from '../lib/types';
@@ -65,7 +65,7 @@ export function SkillPanel({ projectId, skills, presets, builtinPresets, shots, 
   const assets = useQuery({ queryKey: ['assets', projectId], queryFn: async () => api.assets(projectId) });
   const assetList: Asset[] = assets.data?.assets ?? [];
 
-  const effectiveShotIds = selection.shotIds === null ? scopeShotIds : selection.shotIds;
+  const effectiveShotIds = defaultShotIds(selection.shotIds, { scopeMode, scopeShotIds, allShotIds: shots.map((shot) => shot.id) });
   const scopedShots = useMemo(
     () => (scopeMode === 'shots' ? shots.filter((shot) => scopeShotIds.includes(shot.id)) : shots),
     [shots, scopeShotIds, scopeMode],
@@ -78,9 +78,7 @@ export function SkillPanel({ projectId, skills, presets, builtinPresets, shots, 
     mutationFn: async () =>
       api.compilePlan(projectId, {
         packageIds: selection.packageIds,
-        ...(selection.shotIds !== null && selection.shotIds.length > 0
-          ? { shotIds: selection.shotIds }
-          : scopeMode === 'shots' && scopeShotIds.length > 0 ? { shotIds: scopeShotIds } : {}),
+        ...shotRangeParam(selection.shotIds, { scopeMode, scopeShotIds }),
         ...(Object.keys(selection.externalInputs).length > 0 ? { externalInputs: selection.externalInputs } : {}),
         ...(Object.keys(overrides).length > 0 ? { shotOverrides: overrides } : {}),
       }),
@@ -272,7 +270,11 @@ export function SkillPanel({ projectId, skills, presets, builtinPresets, shots, 
         <div className="pickerhead">
           <b>2 · 镜头范围</b>
           <span className="muted">
-            {selection.shotIds === null ? '默认：对话范围 ' + effectiveShotIds.length + ' 镜' : '已缩小到 ' + selection.shotIds.length + ' 镜'}
+            {selection.shotIds === null
+              ? (scopeMode === 'shots' ? '默认：对话范围 ' : '默认：项目全部 ') + effectiveShotIds.length + ' 镜'
+              : selection.shotIds.length === 0
+                ? '已缩小到 0 镜（至少选 1 镜才能编译或报价）'
+                : '已缩小到 ' + selection.shotIds.length + ' 镜'}
           </span>
         </div>
         {scopeMode === 'shots' ? <p className="muted">本对话锁定在这 {scopeShotIds.length} 镜内；只能在这个范围内再缩小，不能越界。</p> : null}

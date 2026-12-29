@@ -54,6 +54,31 @@ test('override validation requires a reason and a real change', () => {
   assert.deepEqual(normalized, { reason: '长镜头', skipPackageIds: ['a', 'b'], durationSeconds: 8 });
 });
 
+test('shotRangeParam sends an explicit empty range as-is and falls back to a shots-scoped conversation', () => {
+  assert.deepEqual(panel.shotRangeParam([], { scopeMode: 'project', scopeShotIds: [] }), { shotIds: [] });
+  assert.deepEqual(panel.shotRangeParam([], { scopeMode: 'shots', scopeShotIds: ['s1'] }), { shotIds: [] });
+  assert.deepEqual(panel.shotRangeParam(['s2'], { scopeMode: 'project', scopeShotIds: [] }), { shotIds: ['s2'] });
+  assert.deepEqual(panel.shotRangeParam(null, { scopeMode: 'shots', scopeShotIds: ['s1'] }), { shotIds: ['s1'] });
+  assert.deepEqual(panel.shotRangeParam(null, { scopeMode: 'project', scopeShotIds: [] }), {});
+  assert.notEqual(panel.selectionKey(['builtin.board'], []), panel.selectionKey(['builtin.board'], null));
+});
+
+test('pricedShotIds mirrors the range actually sent to the server', () => {
+  const project = { scopeMode: 'project', scopeShotIds: [] };
+  const pinned = { scopeMode: 'shots', scopeShotIds: ['s1'] };
+  assert.equal(panel.pricedShotIds(null, project), null);
+  assert.deepEqual(panel.pricedShotIds(null, pinned), ['s1']);
+  assert.deepEqual(panel.pricedShotIds([], project), []);
+  assert.deepEqual(panel.pricedShotIds([], pinned), []);
+  assert.deepEqual(panel.pricedShotIds(['s2'], project), ['s2']);
+});
+
+test('default shot range is the conversation scope or the whole project, and an explicit empty list stays empty', () => {
+  assert.deepEqual(panel.defaultShotIds(null, { scopeMode: 'project', scopeShotIds: [], allShotIds: ['s1', 's2'] }), ['s1', 's2']);
+  assert.deepEqual(panel.defaultShotIds(null, { scopeMode: 'shots', scopeShotIds: ['s2'], allShotIds: ['s1', 's2'] }), ['s2']);
+  assert.deepEqual(panel.defaultShotIds([], { scopeMode: 'project', scopeShotIds: [], allShotIds: ['s1', 's2'] }), []);
+});
+
 test('pruning keeps only active overrides and selectionKey changes with reason, skips and duration', () => {
   const pruned = panel.pruneOverrides({
     s1: { reason: '有效', durationSeconds: 8 },

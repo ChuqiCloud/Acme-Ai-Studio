@@ -774,6 +774,12 @@ export async function compileSkillPlan(
 
   const scope: ShotScopeRecord = input.scope ?? { mode: 'project', shotIds: [], version: 0 };
   const requested = input.shotIds === undefined ? undefined : [...new Set(input.shotIds)];
+  if (requested !== undefined && requested.length === 0) {
+    // An explicit empty range authorizes no shot: it is never widened to the whole project.
+    throw new DomainError('VALIDATION_FAILED', 'the requested shot range is empty', {
+      code: 'SHOT_RANGE_EMPTY', scopeMode: scope.mode, shotCount: 0,
+    });
+  }
   if (requested !== undefined && requested.length > MAX_COMPILE_SHOTS) {
     throw new DomainError('VALIDATION_FAILED', 'at most ' + MAX_COMPILE_SHOTS + ' shots may be compiled', { code: 'PLAN_TOO_LARGE' });
   }

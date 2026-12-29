@@ -241,6 +241,12 @@ test('P2-04 API: a quote is never partial, never over budget and never over an u
     const noQuotes = (await db.query('SELECT COUNT(*) AS n FROM quote WHERE project_id = ?', [projectId])).rows[0];
     assert.equal(Number(noQuotes.n), 0, 'a failed quote must not leave a partial quote behind');
 
+    // An explicitly empty shot range is refused, never quoted as the whole project.
+    const emptyRange = await postQuote(app, projectId, ownerAuth.token, { packageIds: ['builtin.style'], shotIds: [] });
+    assert.equal(emptyRange.statusCode, 400, emptyRange.body);
+    assert.equal(emptyRange.json().error.details.code, 'SHOT_RANGE_EMPTY');
+    assert.equal((await db.query('SELECT COUNT(*) AS n FROM quote WHERE project_id = ?', [projectId])).rows[0].n, 0);
+
     // A route exists, but its published card has no item for the operation: 400 with the reasons.
     const channelId = imageRoute.channel.id;
     const newRate = await inject({

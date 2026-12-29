@@ -941,7 +941,9 @@ function buildRawTools(ctx: ToolTurnContext): RawTool[] {
           projectId,
           packageIds,
           scope,
-          ...(requested.length > 0 ? { shotIds: requested } : {}),
+          // An explicit range (even empty) is passed through so an empty request is refused
+          // rather than widened to the whole conversation scope.
+          ...(Array.isArray(args.shotIds) ? { shotIds: requested } : {}),
           ...(Object.keys(versions).length === 0 ? {} : { versions }),
           ...(Object.keys(externalInputs).length === 0 ? {} : { externalInputs }),
         });
