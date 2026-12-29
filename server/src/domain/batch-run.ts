@@ -1,0 +1,468 @@
+import { randomUUID } from 'node:crypto';
+import type { Database, DbExecutor } from '../db/database.js';
+import type { Actor } from './identity.js';
+import { DomainError } from './errors.js';
+import { requireProjectPermission } from './projects.js';
+import { readFrozenQuote } from './frozen-quote.js';
+import { buildBatchNodes } from './batch-confirm.js';
+import { verifyDispatch } from './dispatch.js';
+import { enqueueJobWithin } from './jobs.js';
+
+/**
+ * P2-07 batch dispatch, progress, partial success and cancellation.
+ *
+ * A confirmed quote becomes one batch: every frozen node gets its own state-machine row and the
+ * frozen dependency edges are copied, so a worker can be driven in dependency order without
+ * re-reading the quote. The rules that shape this module:
+ *
+ * - the batch is created once per confirmed quote; a repeated dispatch reads the same batch and
+ *   enqueues nothing twice, so a reconnect or a retried request is free.
+ * - a node becomes `ready` only when every frozen dependency succeeded; a node whose dependency
+ *   failed or was cancelled becomes `blocked` and its descendants follow, so a failed storyboard
+ *   shot stops only the video that needs it and never the rest of the batch.
+ * - a succeeded node is final. Its output is kept even if a sibling fails, the batch is cancelled
+ *   or a worker retries: the candidate that was already paid for is never withdrawn.
+ * - cancelling stops only work that has not been submitted. A node already `submitting` is left to
+ *   the vendor, and a cancellation makes no refund promise; the reservation is settled by the
+ *   accounting path, not here.
+ * - no credential, provider response or media byte is stored on a batch node; only the private
+ *   result reference and checksum a job already produced.
+ */
+
+export const BATCH_RUN_VERSION = '2026-12-28.p2-07';
+export const MAX_BATCH_RUN_NODES = 500;
+
+export const BATCH_NODE_STATES = ['pending', 'ready', 'submitting', 'succeeded', 'failed', 'blocked', 'cancelled'] as const;
+export type BatchNodeState = (typeof BATCH_NODE_STATES)[number];
+export const BATCH_STATES = ['running', 'completed', 'partial', 'failed', 'cancelled'] as const;
+export type BatchState = (typeof BATCH_STATES)[number];
+
+export interface BatchNodeRecord {
+  nodeKey: string;
+  ordinal: number;
+  shotId: string | null;
+  skillPackageId: string;
+  outputSlot: string;
+  outputIndex: number;
+  state: BatchNodeState;
+  jobId: string | null;
+  attemptCount: number;
+  resultRef: string | null;
+  resultChecksum: string | null;
+  errorCode: string | null;
+  blockedReason: string | null;
+  /** Frozen dependencies this node needs before it may submit. */
+  dependsOn: string[];
+  /** True when this node is waiting on something that can never arrive. */
+  isBlockedUpstream: boolean;
+}
+
+export interface BatchProgress {
+  version: string;
+  batchId: string;
+  projectId: string;
+  quoteId: string;
+  reservationId: string | null;
+  status: BatchState;
+  total: number;
+  counts: Record<BatchNodeState, number>;
+  /** Everything that finished, whatever the outcome. */
+  settled: number;
+  /** 0..1 over settled nodes, rounded to 4 decimals; 1 when the batch has no nodes. */
+  progress: number;
+  /** Nodes whose output the batch keeps: succeeded only. */
+  produced: number;
+  failed: number;
+  cancelled: number;
+  blocked: number;
+  /** Ready nodes no worker has submitted yet. */
+  pending: number;
+  nodes: BatchNodeRecord[];
+  createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
+}
+
+interface BatchRow {
+  id: string; project_id: string; quote_id: string; reservation_id: string | null;
+  status: string; total_nodes: number | string; created_at: string | Date; updated_at: string | Date;
+  completed_at: string | Date | null;
+}
+
+interface BatchNodeRow {
+  node_key: string; ordinal: number | string; shot_id: string | null; skill_package_id: string;
+  skill_release_id: string; skill_version: string; max_step_amount: number | string;
+  output_slot: string; output_index: number | string; state: string; job_id: string | null;
+  attempt_count: number | string; result_ref: string | null; result_checksum: string | null;
+  error_code: string | null; blocked_reason: string | null;
+}
+
+function iso(value: string | Date | null): string | null {
+  if (value === null) return null;
+  return typeof value === 'string' ? value : value.toISOString();
+}
+
+function toNumber(value: number | string | null | undefined): number {
+  const n = typeof value === 'number' ? value : Number(value ?? 0);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function requireNode(input: unknown, max: number): number {
+  const n = toNumber(input as number);
+  if (!Number.isInteger(n) || n < 1 || n > max) {
+    throw new DomainError('VALIDATION_FAILED', 'count must be an integer between 1 and ' + max);
+  }
+  return n;
+}
+
+async function readBatchRow(db: DbExecutor, projectId: string, batchId: string): Promise<BatchRow | null> {
+  const rows = await db.query<BatchRow>('SELECT * FROM batch WHERE id = ? AND project_id = ?', [batchId, projectId]);
+  return rows.rows[0] ?? null;
+}
+
+async function readNodes(db: DbExecutor, batchId: string): Promise<{ nodes: BatchNodeRow[]; deps: Map<string, string[]> }> {
+  const nodes = await db.query<BatchNodeRow>('SELECT * FROM batch_node WHERE batch_id = ? ORDER BY ordinal ASC, node_key ASC', [batchId]);
+  const edges = await db.query<{ node_key: string; depends_on: string }>('SELECT node_key, depends_on FROM batch_node_dependency WHERE batch_id = ? ORDER BY node_key ASC, depends_on ASC', [batchId]);
+  const deps = new Map<string, string[]>();
+  for (const edge of edges.rows) {
+    const list = deps.get(edge.node_key) ?? [];
+    list.push(edge.depends_on);
+    deps.set(edge.node_key, list);
+  }
+  return { nodes: nodes.rows, deps };
+}
+
+/** Recomputes node readiness from its frozen dependencies and the batch status from its nodes. */
+function deriveState(nodes: BatchNodeRow[], deps: Map<string, string[]>): { nodes: BatchNodeRow[]; status: BatchState } {
+  const byKey = new Map(nodes.map((node) => [node.node_key, node]));
+  const next = nodes.map((node) => ({ ...node }));
+  const nextByKey = new Map(next.map((node) => [node.node_key, node]));
+  // A dependency that failed, was blocked or was cancelled can never satisfy its children.
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const node of next) {
+      if (node.state !== 'pending' && node.state !== 'ready' && node.state !== 'blocked') continue;
+      const parents = deps.get(node.node_key) ?? [];
+      const dead = parents.find((key) => {
+        const parent = nextByKey.get(key);
+        return parent !== undefined && (parent.state === 'failed' || parent.state === 'blocked' || parent.state === 'cancelled');
+      });
+      if (dead !== undefined) {
+        if (node.state !== 'blocked') {
+          node.state = 'blocked';
+          node.blocked_reason = 'DEPENDENCY_NOT_AVAILABLE' + ':' + dead;
+          changed = true;
+        }
+        continue;
+      }
+      const allDone = parents.every((key) => nextByKey.get(key)?.state === 'succeeded');
+      const wanted = allDone ? 'ready' : 'pending';
+      if (node.state !== wanted && (node.state === 'pending' || node.state === 'ready')) {
+        node.state = wanted;
+        changed = true;
+      }
+    }
+  }
+  void byKey;
+  const settled = next.filter((n) => n.state === 'succeeded' || n.state === 'failed' || n.state === 'cancelled' || n.state === 'blocked').length;
+  const succeeded = next.filter((n) => n.state === 'succeeded').length;
+  const failed = next.filter((n) => n.state === 'failed' || n.state === 'blocked').length;
+  const cancelled = next.filter((n) => n.state === 'cancelled').length;
+  let status: BatchState = 'running';
+  if (next.length > 0 && settled === next.length) {
+    if (succeeded === next.length) status = 'completed';
+    else if (succeeded > 0) status = 'partial';
+    else if (cancelled === next.length) status = 'cancelled';
+    else status = 'failed';
+  }
+  void failed;
+  return { nodes: next, status };
+}
+
+/**
+ * Creates the batch for one confirmed quote, or returns the existing one. Enqueues one job per
+ * currently dispatchable node. Nothing is submitted to a vendor here: a job row is the unit a
+ * worker later claims, and a node whose verification blocked stays in the batch as `blocked`.
+ */
+export async function dispatchBatch(
+  db: Database,
+  actor: Actor,
+  input: { projectId: string; quoteId: string; maxNodes?: number; now?: Date },
+): Promise<BatchProgress & { created: boolean }> {
+  if (typeof input.quoteId !== 'string' || input.quoteId.length === 0) {
+    throw new DomainError('VALIDATION_FAILED', 'quoteId is required');
+  }
+  await requireProjectPermission(db, actor, input.projectId, 'content_write');
+  const maxNodes = requireNode(input.maxNodes ?? MAX_BATCH_RUN_NODES, MAX_BATCH_RUN_NODES);
+  const now = input.now ?? new Date();
+  const nowIso = now.toISOString();
+  const quote = await readFrozenQuote(db, actor, input.quoteId);
+  if (quote.projectId !== input.projectId) {
+    throw new DomainError('NOT_FOUND', 'quote not found', { quoteId: input.quoteId });
+  }
+  if (quote.status !== 'confirmed') {
+    throw new DomainError('CONFLICT', 'only a confirmed quote can be dispatched', { code: 'QUOTE_NOT_CONFIRMED', quoteId: quote.id, status: quote.status });
+  }
+
+  return db.transaction(async (tx) => {
+    const existing = await tx.query<BatchRow>('SELECT * FROM batch WHERE quote_id = ?', [quote.id]);
+    if (existing.rows[0] !== undefined) return { ...(await readBatchProgress(tx, input.projectId, existing.rows[0].id)), created: false };
+
+    const nodes = buildBatchNodes(quote);
+    if (nodes.length === 0) throw new DomainError('VALIDATION_FAILED', 'the quote commits no work', { code: 'QUOTE_EMPTY' });
+    if (nodes.length > maxNodes) {
+      throw new DomainError('VALIDATION_FAILED', 'the batch exceeds the node limit', { code: 'PLAN_TOO_LARGE', nodeCount: nodes.length, maxNodes });
+    }
+    const keys = new Set(nodes.map((node) => node.nodeKey));
+    for (const node of nodes) {
+      for (const dep of node.dependsOn) {
+        if (!keys.has(dep)) {
+          // A frozen dependency outside the batch would be un-schedulable; refuse instead of guessing.
+          throw new DomainError('CONFLICT', 'a frozen dependency is not part of this batch', {
+            code: 'DEPENDENCY_OUTSIDE_BATCH', nodeKey: node.nodeKey, dependsOn: dep,
+          });
+        }
+      }
+    }
+    const verification = await verifyDispatch(tx, actor, { projectId: input.projectId, quoteId: quote.id });
+    const blockedBy = new Map(verification.blocked.map((entry) => [entry.nodeKey, entry]));
+    const reservation = await tx.query<{ id: string }>('SELECT id FROM budget_reservation WHERE quote_id = ?', [quote.id]);
+    const batchId = randomUUID();
+    await tx.query(
+      'INSERT INTO batch (id, project_id, quote_id, reservation_id, status, total_nodes, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [batchId, input.projectId, quote.id, reservation.rows[0]?.id ?? null, 'running', nodes.length, actor.userId, nowIso, nowIso],
+    );
+    for (const node of nodes) {
+      const blocked = blockedBy.get(node.nodeKey);
+      const state = blocked === undefined ? 'pending' : 'blocked';
+      await tx.query(
+        'INSERT INTO batch_node (batch_id, node_key, project_id, ordinal, skill_package_id, skill_release_id, skill_version, ' +
+          'shot_id, output_slot, output_index, max_step_amount, state, blocked_reason, created_at, updated_at) ' +
+          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [
+          batchId, node.nodeKey, input.projectId, node.ordinal, node.skillPackageId, node.skillReleaseId, node.skillVersion,
+          node.shotId, node.outputSlot, node.outputIndex, node.maxStepAmount, state,
+          blocked === undefined ? null : blocked.code + ':' + blocked.field, nowIso, nowIso,
+        ],
+      );
+    }
+    for (const node of nodes) {
+      for (const dep of node.dependsOn) {
+        await tx.query('INSERT INTO batch_node_dependency (batch_id, node_key, depends_on) VALUES (?, ?, ?)', [batchId, node.nodeKey, dep]);
+      }
+    }
+    await syncBatch(tx, input.projectId, batchId, { now, enqueue: true, actor });
+    return { ...(await readBatchProgress(tx, input.projectId, batchId)), created: true };
+  });
+}
+
+/**
+ * Drives readiness, enqueues the ready nodes that have no job yet and recomputes the batch status.
+ * Idempotent: a repeated call enqueues nothing twice because the job row is keyed per node.
+ */
+async function syncBatch(
+  tx: DbExecutor,
+  projectId: string,
+  batchId: string,
+  options: { now: Date; enqueue: boolean; actor?: Actor },
+): Promise<void> {
+  const { nodes, deps } = await readNodes(tx, batchId);
+  const derived = deriveState(nodes, deps);
+  const nowIso = options.now.toISOString();
+  for (const node of derived.nodes) {
+    const original = nodes.find((n) => n.node_key === node.node_key)!;
+    if (node.state !== original.state || node.blocked_reason !== original.blocked_reason) {
+      await tx.query('UPDATE batch_node SET state = ?, blocked_reason = ?, updated_at = ? WHERE batch_id = ? AND node_key = ?', [
+        node.state, node.blocked_reason, nowIso, batchId, node.node_key,
+      ]);
+    }
+  }
+  if (options.enqueue) {
+    for (const node of derived.nodes) {
+      if (node.state !== 'ready' || node.job_id !== null) continue;
+      const batch = (await tx.query<BatchRow>('SELECT * FROM batch WHERE id = ?', [batchId])).rows[0]!;
+      const job = await enqueueJobWithin(tx, {
+        projectId,
+        kind: 'skill.node',
+        idempotencyKey: 'batch:' + batchId + ':' + node.node_key,
+        payload: {
+          version: BATCH_RUN_VERSION,
+          batchId,
+          nodeKey: node.node_key,
+          quoteId: batch.quote_id,
+          skillPackageId: node.skill_package_id,
+          skillVersion: node.skill_version,
+          outputSlot: node.output_slot,
+          outputIndex: Number(node.output_index),
+          shotId: node.shot_id,
+          maxStepAmount: Number(node.max_step_amount),
+        },
+        ...(batch.reservation_id === null ? {} : { reservationId: batch.reservation_id }),
+        now: options.now,
+      });
+      await tx.query("UPDATE batch_node SET job_id = ?, state = 'submitting', attempt_count = attempt_count + 1, started_at = ?, updated_at = ? WHERE batch_id = ? AND node_key = ?", [
+        job.job.id, nowIso, nowIso, batchId, node.node_key,
+      ]);
+    }
+  }
+  const after = deriveState((await readNodes(tx, batchId)).nodes, deps);
+  const batch = (await tx.query<BatchRow>('SELECT * FROM batch WHERE id = ?', [batchId])).rows[0]!;
+  const done = after.status !== 'running';
+  await tx.query('UPDATE batch SET status = ?, updated_at = ?, completed_at = ? WHERE id = ?', [
+    after.status, nowIso, done ? (batch.completed_at === null ? nowIso : iso(batch.completed_at)) : null, batchId,
+  ]);
+}
+
+/** Reads one batch as a progress view. Read-only and safe to poll (the Web layer reconnects to it). */
+export async function readBatchProgress(db: DbExecutor, projectId: string, batchId: string): Promise<BatchProgress> {
+  const batch = await readBatchRow(db, projectId, batchId);
+  if (batch === null) throw new DomainError('NOT_FOUND', 'batch not found', { batchId });
+  const { nodes, deps } = await readNodes(db, batchId);
+  const derived = deriveState(nodes, deps);
+  const counts: Record<BatchNodeState, number> = { pending: 0, ready: 0, submitting: 0, succeeded: 0, failed: 0, blocked: 0, cancelled: 0 };
+  for (const node of derived.nodes) counts[node.state as BatchNodeState] += 1;
+  const total = derived.nodes.length;
+  const settled = counts.succeeded + counts.failed + counts.blocked + counts.cancelled;
+  return {
+    version: BATCH_RUN_VERSION,
+    batchId,
+    projectId,
+    quoteId: batch.quote_id,
+    reservationId: batch.reservation_id,
+    status: derived.status,
+    total,
+    counts,
+    settled,
+    progress: total === 0 ? 1 : Math.round((settled / total) * 10000) / 10000,
+    produced: counts.succeeded,
+    failed: counts.failed,
+    cancelled: counts.cancelled,
+    blocked: counts.blocked,
+    pending: counts.pending + counts.ready + counts.submitting,
+    nodes: derived.nodes.map((node) => ({
+      nodeKey: node.node_key,
+      ordinal: Number(node.ordinal),
+      shotId: node.shot_id,
+      skillPackageId: node.skill_package_id,
+      outputSlot: node.output_slot,
+      outputIndex: Number(node.output_index),
+      state: node.state as BatchNodeState,
+      jobId: node.job_id,
+      attemptCount: Number(node.attempt_count),
+      resultRef: node.result_ref,
+      resultChecksum: node.result_checksum,
+      errorCode: node.error_code,
+      blockedReason: node.blocked_reason,
+      dependsOn: deps.get(node.node_key) ?? [],
+      isBlockedUpstream: node.state === 'blocked',
+    })),
+    createdAt: iso(batch.created_at)!,
+    updatedAt: iso(batch.updated_at)!,
+    completedAt: iso(batch.completed_at),
+  };
+}
+
+export async function listBatches(db: DbExecutor, actor: Actor, projectId: string): Promise<Array<Omit<BatchProgress, 'nodes'>>> {
+  await requireProjectPermission(db, actor, projectId, 'read');
+  const rows = await db.query<BatchRow>('SELECT * FROM batch WHERE project_id = ? ORDER BY created_at DESC, id DESC LIMIT 100', [projectId]);
+  const out: Array<Omit<BatchProgress, 'nodes'>> = [];
+  for (const row of rows.rows) {
+    const view = await readBatchProgress(db, projectId, row.id);
+    const { nodes: _ignored, ...summary } = view;
+    void _ignored;
+    out.push(summary);
+  }
+  return out;
+}
+
+/**
+ * Cancels a batch. Only work that has not been submitted is cancelled: a node already `submitting`
+ * belongs to the vendor and is reported as such. A succeeded node is untouched, and no refund is
+ * implied or written here.
+ */
+export async function cancelBatch(
+  db: Database,
+  actor: Actor,
+  input: { projectId: string; batchId: string; excludeNodeKeys?: string[]; now?: Date },
+): Promise<BatchProgress & { cancelledNodes: string[]; leftRunning: string[] }> {
+  await requireProjectPermission(db, actor, input.projectId, 'content_write');
+  const now = input.now ?? new Date();
+  const nowIso = now.toISOString();
+  const exclude = new Set(Array.isArray(input.excludeNodeKeys) ? input.excludeNodeKeys : []);
+  return db.transaction(async (tx) => {
+    const batch = await readBatchRow(tx, input.projectId, input.batchId);
+    if (batch === null) throw new DomainError('NOT_FOUND', 'batch not found', { batchId: input.batchId });
+    const { nodes, deps } = await readNodes(tx, input.batchId);
+    const derived = deriveState(nodes, deps);
+    const cancelledNodes: string[] = [];
+    const leftRunning: string[] = [];
+    for (const node of derived.nodes) {
+      if (exclude.has(node.node_key)) {
+        if (node.state === 'submitting' || node.state === 'ready' || node.state === 'pending') leftRunning.push(node.node_key);
+        continue;
+      }
+      if (node.state === 'succeeded' || node.state === 'cancelled') continue;
+      if (node.state === 'submitting') {
+        // Submitted work cannot be recalled from here; it keeps running and the result is kept.
+        leftRunning.push(node.node_key);
+        continue;
+      }
+      await tx.query("UPDATE batch_node SET state = 'cancelled', finished_at = ?, updated_at = ? WHERE batch_id = ? AND node_key = ?", [
+        nowIso, nowIso, input.batchId, node.node_key,
+      ]);
+      cancelledNodes.push(node.node_key);
+    }
+    // Everything that depended on a cancelled node is now blocked, transitively.
+    await syncBatch(tx, input.projectId, input.batchId, { now, enqueue: false });
+    const progress = await readBatchProgress(tx, input.projectId, input.batchId);
+    const forced: BatchProgress = progress.counts.succeeded === 0 && progress.counts.failed === 0 && progress.counts.blocked === 0
+      ? { ...progress, status: 'cancelled' }
+      : progress.counts.cancelled > 0 && progress.status === 'completed'
+        ? { ...progress, status: 'partial' }
+        : progress;
+    if (forced.status !== progress.status) {
+      await tx.query('UPDATE batch SET status = ?, updated_at = ? WHERE id = ?', [forced.status, nowIso, input.batchId]);
+    }
+    return { ...forced, cancelledNodes, leftRunning };
+  });
+}
+
+/**
+ * Records the outcome a worker reports for one node. A succeeded node keeps its private result and
+ * becomes final; a failed node lets its descendants block while its siblings continue.
+ */
+export async function settleBatchNode(
+  db: Database,
+  input: {
+    projectId: string; batchId: string; nodeKey: string; state: 'succeeded' | 'failed';
+    resultRef?: string | null; resultChecksum?: string | null; errorCode?: string | null; now?: Date;
+  },
+): Promise<BatchProgress> {
+  if (!['succeeded', 'failed'].includes(input.state)) throw new DomainError('VALIDATION_FAILED', 'state must be succeeded or failed');
+  const now = input.now ?? new Date();
+  const nowIso = now.toISOString();
+  return db.transaction(async (tx) => {
+    const batch = await readBatchRow(tx, input.projectId, input.batchId);
+    if (batch === null) throw new DomainError('NOT_FOUND', 'batch not found', { batchId: input.batchId });
+    const row = await tx.query<BatchNodeRow>('SELECT * FROM batch_node WHERE batch_id = ? AND node_key = ?', [input.batchId, input.nodeKey]);
+    const node = row.rows[0];
+    if (node === undefined) throw new DomainError('NOT_FOUND', 'batch node not found', { batchId: input.batchId, nodeKey: input.nodeKey });
+    if (node.state === 'cancelled' || node.state === 'blocked') {
+      throw new DomainError('CONFLICT', 'a settled batch node cannot be resettled', { code: 'BATCH_NODE_SETTLED', nodeKey: input.nodeKey, state: node.state });
+    }
+    if (node.state === 'succeeded') {
+      // Idempotent for the same outcome: a duplicate success report keeps the first result.
+      return readBatchProgress(tx, input.projectId, input.batchId);
+    }
+    await tx.query('UPDATE batch_node SET state = ?, result_ref = ?, result_checksum = ?, error_code = ?, finished_at = ?, updated_at = ? WHERE batch_id = ? AND node_key = ?', [
+      input.state,
+      input.state === 'succeeded' ? (input.resultRef ?? null) : null,
+      input.state === 'succeeded' ? (input.resultChecksum ?? null) : null,
+      input.state === 'failed' ? (input.errorCode ?? 'NODE_FAILED') : null,
+      nowIso, nowIso, input.batchId, input.nodeKey,
+    ]);
+    await syncBatch(tx, input.projectId, input.batchId, { now, enqueue: true });
+    return readBatchProgress(tx, input.projectId, input.batchId);
+  });
+}

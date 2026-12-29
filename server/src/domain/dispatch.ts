@@ -119,7 +119,7 @@ async function liveRelease(db: DbExecutor, projectId: string, releaseId: string)
  * Read-only: it never changes the quote, the reservation, a release or a grant.
  */
 export async function verifyDispatch(
-  db: Database,
+  db: DbExecutor,
   actor: Actor,
   input: { projectId: string; quoteId: string; reservationId?: string | null; now?: Date },
 ): Promise<DispatchVerification> {

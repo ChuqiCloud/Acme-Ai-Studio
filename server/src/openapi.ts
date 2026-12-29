@@ -1432,6 +1432,74 @@ export function buildOpenApi(version: string) {
           },
         },
       },
+      '/v1/projects/{projectId}/skill-quotes/{quoteId}/batch': {
+        post: {
+          operationId: 'startSkillQuoteBatch',
+          summary: 'Turn one confirmed quote into a batch: create it once (a repeat reads the same batch and enqueues nothing), copy the frozen dependency edges, and enqueue one job per node that has no unmet dependency. Nodes the dispatch gate blocks stay in the batch as blocked.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'quoteId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          responses: {
+            '201': { description: 'Batch created', content: json('BatchProgress') },
+            '200': { description: 'The existing batch for this quote was returned', content: json('BatchProgress') },
+            '403': { description: 'No content_write permission', content: json('ErrorEnvelope') },
+            '409': { description: 'The quote is not confirmed (QUOTE_NOT_CONFIRMED)', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/batches': {
+        get: {
+          operationId: 'listBatches',
+          summary: 'Batch summaries of a project, newest first, so a reloaded page resumes work started from another browser session.',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: { '200': { description: 'Batch summaries without node detail' } },
+        },
+      },
+      '/v1/projects/{projectId}/batches/{batchId}': {
+        get: {
+          operationId: 'readBatchProgress',
+          summary: 'Whole-batch progress: node states, settled count, produced candidates, blocked and cancelled nodes, and ready-to-submit nodes. Safe to poll on reconnect.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'batchId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          responses: {
+            '200': { description: 'Batch progress', content: json('BatchProgress') },
+            '404': { description: 'Batch not found in this project', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/batches/{batchId}/cancel': {
+        post: {
+          operationId: 'cancelBatch',
+          summary: 'Cancel the batch. Only work that has not been submitted is cancelled; a node already submitting is reported in leftRunning and a succeeded candidate is kept. Descendants of a cancelled node become blocked. No refund is written here: cancellation never implies a refund.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'batchId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          responses: {
+            '200': { description: 'Cancelled batch with cancelledNodes and leftRunning' },
+            '404': { description: 'Batch not found in this project', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/batches/{batchId}/nodes/{nodeKey}/settle': {
+        post: {
+          operationId: 'settleBatchNode',
+          summary: 'Record a worker outcome for one node. A success keeps its private result reference and becomes final; a failure lets only its dependants block while siblings continue. Reporting success twice is a no-op and never withdraws a produced candidate; a blocked or cancelled node cannot be resettled (409 BATCH_NODE_SETTLED).',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'batchId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'nodeKey', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          requestBody: { required: true, content: json('SettleBatchNodeRequest') },
+          responses: {
+            '200': { description: 'Updated batch progress', content: json('BatchProgress') },
+            '409': { description: 'The node is already settled (BATCH_NODE_SETTLED)', content: json('ErrorEnvelope') },
+          },
+        },
+      },
       '/v1/projects/{projectId}/skill-quotes/{quoteId}/requote': {
         post: {
           operationId: 'requoteSkillQuote',
@@ -3606,6 +3674,31 @@ export function buildOpenApi(version: string) {
                 },
               },
             },
+          },
+        },
+        BatchProgress: {
+          type: 'object', additionalProperties: false,
+          required: ['version', 'batchId', 'projectId', 'quoteId', 'reservationId', 'status', 'total', 'counts', 'settled', 'progress', 'produced', 'failed', 'cancelled', 'blocked', 'pending', 'nodes', 'createdAt', 'updatedAt', 'completedAt'],
+          properties: {
+            version: { type: 'string' }, batchId: { type: 'string' }, projectId: { type: 'string' },
+            quoteId: { type: 'string' }, reservationId: { type: ['string', 'null'] },
+            status: { enum: ['running', 'completed', 'partial', 'failed', 'cancelled'] },
+            total: { type: 'integer' }, settled: { type: 'integer' }, progress: { type: 'number' },
+            produced: { type: 'integer' }, failed: { type: 'integer' }, cancelled: { type: 'integer' },
+            blocked: { type: 'integer' }, pending: { type: 'integer' },
+            counts: { type: 'object', additionalProperties: { type: 'integer' } },
+            nodes: { type: 'array', items: { type: 'object', additionalProperties: true } },
+            createdAt: { type: 'string' }, updatedAt: { type: 'string' }, completedAt: { type: ['string', 'null'] },
+          },
+        },
+        SettleBatchNodeRequest: {
+          type: 'object', additionalProperties: false,
+          required: ['state'],
+          properties: {
+            state: { enum: ['succeeded', 'failed'] },
+            resultRef: { type: ['string', 'null'], description: 'Private result reference the job already produced.' },
+            resultChecksum: { type: ['string', 'null'] },
+            errorCode: { type: ['string', 'null'] },
           },
         },
         DispatchVerification: {

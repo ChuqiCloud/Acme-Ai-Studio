@@ -241,6 +241,11 @@ export interface EnqueueJobResult {
  * same kind + same input digest replays the existing job; a different payload is CONFLICT.
  */
 export async function enqueueJob(db: Database, input: EnqueueJobInput): Promise<EnqueueJobResult> {
+  return db.transaction((tx) => enqueueJobWithin(tx, input));
+}
+
+/** Same contract as enqueueJob, but inside a caller-owned transaction so a batch enqueues atomically. */
+export async function enqueueJobWithin(db: DbExecutor, input: EnqueueJobInput): Promise<EnqueueJobResult> {
   if (!nonEmpty(input.projectId)) throw new DomainError('VALIDATION_FAILED', 'projectId is required');
   if (!nonEmpty(input.kind)) throw new DomainError('VALIDATION_FAILED', 'kind is required');
   if (!nonEmpty(input.idempotencyKey) || input.idempotencyKey.length > 200) {
@@ -253,7 +258,8 @@ export async function enqueueJob(db: Database, input: EnqueueJobInput): Promise<
   if (!nonEmpty(inputDigest)) throw new DomainError('VALIDATION_FAILED', 'inputDigest must be non-empty');
   const now = input.now ?? new Date();
   const nowIso = now.toISOString();
-  return db.transaction(async (tx) => {
+  const tx = db;
+  {
     const project = await tx.query<{ id: string }>('SELECT id FROM project WHERE id = ?', [input.projectId]);
     if (project.rows.length === 0) throw new DomainError('NOT_FOUND', 'project not found', { projectId: input.projectId });
     if (input.reservationId) {
@@ -301,7 +307,7 @@ export async function enqueueJob(db: Database, input: EnqueueJobInput): Promise<
     });
     const created = await readJobRow(tx, jobId);
     return { job: mapJob(created), replayed: false, outboxId: outbox.id };
-  });
+  }
 }
 
 export async function getJobRecord(db: DbExecutor, jobId: string): Promise<JobRecordWithAttempts> {

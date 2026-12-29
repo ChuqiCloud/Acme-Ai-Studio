@@ -7,6 +7,7 @@ import { requireProjectPermission } from '../domain/projects.js';
 import { confirmFrozenQuoteBatch, readBatchConfirmation } from '../domain/batch-confirm.js';
 import { requoteFrozenQuote } from '../domain/frozen-quote.js';
 import { verifyDispatch } from '../domain/dispatch.js';
+import { dispatchBatch, readBatchProgress, listBatches, cancelBatch, settleBatchNode } from '../domain/batch-run.js';
 import {
   getSkillRelease,
   grantSkillToProject,
@@ -337,6 +338,59 @@ export function registerSkillRoutes(app: FastifyInstance, database: Database): v
     return verifyDispatch(database, actor, {
       projectId, quoteId,
       ...(typeof query.reservationId === 'string' && query.reservationId.length > 0 ? { reservationId: query.reservationId } : {}),
+    });
+  });
+
+  // P2-07: a confirmed quote becomes one batch whose nodes progress in dependency order.
+  app.post('/v1/projects/:projectId/skill-quotes/:quoteId/batch', async (request, reply) => {
+    const actor = requireActor(request);
+    const { projectId, quoteId } = request.params as { projectId: string; quoteId: string };
+    await requireProjectPermission(database, actor, projectId, 'content_write');
+    const body = bodyObject(request.body);
+    const result = await dispatchBatch(database, actor, {
+      projectId, quoteId,
+      ...(body.maxNodes === undefined ? {} : { maxNodes: body.maxNodes as number }),
+    });
+    reply.code(result.created ? 201 : 200);
+    const { created: _created, ...progress } = result;
+    void _created;
+    return progress;
+  });
+
+  app.get('/v1/projects/:projectId/batches', async (request) => {
+    const actor = requireActor(request);
+    const { projectId } = request.params as { projectId: string };
+    await requireProjectPermission(database, actor, projectId, 'read');
+    return { batches: await listBatches(database, actor, projectId) };
+  });
+
+  app.get('/v1/projects/:projectId/batches/:batchId', async (request) => {
+    const actor = requireActor(request);
+    const { projectId, batchId } = request.params as { projectId: string; batchId: string };
+    await requireProjectPermission(database, actor, projectId, 'read');
+    return readBatchProgress(database, projectId, batchId);
+  });
+
+  app.post('/v1/projects/:projectId/batches/:batchId/cancel', async (request) => {
+    const actor = requireActor(request);
+    const { projectId, batchId } = request.params as { projectId: string; batchId: string };
+    await requireProjectPermission(database, actor, projectId, 'content_write');
+    const body = bodyObject(request.body);
+    const exclude = Array.isArray(body.excludeNodeKeys) ? (body.excludeNodeKeys as unknown[]).filter((v): v is string => typeof v === 'string') : undefined;
+    return cancelBatch(database, actor, { projectId, batchId, ...(exclude === undefined ? {} : { excludeNodeKeys: exclude }) });
+  });
+
+  app.post('/v1/projects/:projectId/batches/:batchId/nodes/:nodeKey/settle', async (request) => {
+    const actor = requireActor(request);
+    const { projectId, batchId, nodeKey } = request.params as { projectId: string; batchId: string; nodeKey: string };
+    await requireProjectPermission(database, actor, projectId, 'content_write');
+    const body = bodyObject(request.body);
+    return settleBatchNode(database, {
+      projectId, batchId, nodeKey,
+      state: body.state as 'succeeded' | 'failed',
+      ...(body.resultRef === undefined ? {} : { resultRef: body.resultRef as string | null }),
+      ...(body.resultChecksum === undefined ? {} : { resultChecksum: body.resultChecksum as string | null }),
+      ...(body.errorCode === undefined ? {} : { errorCode: body.errorCode as string | null }),
     });
   });
 
