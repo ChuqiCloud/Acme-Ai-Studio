@@ -190,24 +190,24 @@ async function runContract(label, ctx) {
   // P3-04 image generation: frozen request fields and ready candidates are immutable; counts and references are checked.
   const imgHash = 'a'.repeat(64);
   const imgChecksum = 'b'.repeat(64);
-  await exec("INSERT INTO image_generation (id, project_id, operation, prompt, negative_prompt, params, reference_ids, candidate_count, route_id, channel_id, model_id, model_version, region, zone, request_hash) VALUES ('ig-1', 'p2', 'image.generate', '海边灯塔', '模糊', ?, ?, 2, 'seedream:1:image.generate', 'ch-int', 'seedream', '1', 'cn', 'external', ?)", [JSON.stringify({ seed: 7 }), JSON.stringify([]), imgHash]);
-  await expectReject("INSERT INTO image_generation (id, project_id, operation, prompt, candidate_count, route_id, channel_id, model_id, model_version, region, zone, request_hash) VALUES ('ig-op', 'p2', 'image.edit', 'x', 1, 'r', 'ch-int', 'm', '1', 'cn', 'external', ?)", [imgHash], /check|constraint/i);
-  await expectReject("INSERT INTO image_generation (id, project_id, operation, prompt, candidate_count, route_id, channel_id, model_id, model_version, region, zone, request_hash) VALUES ('ig-zero', 'p2', 'image.generate', 'x', 0, 'r', 'ch-int', 'm', '1', 'cn', 'external', ?)", [imgHash], /check|constraint/i);
-  await expectReject("INSERT INTO image_generation (id, project_id, operation, prompt, candidate_count, route_id, channel_id, model_id, model_version, region, zone, request_hash) VALUES ('ig-many', 'p2', 'image.generate', 'x', 9, 'r', 'ch-int', 'm', '1', 'cn', 'external', ?)", [imgHash], /check|constraint/i);
+  await exec(`INSERT INTO image_generation (id, project_id, operation, prompt, negative_prompt, params, reference_ids, candidate_count, route_id, channel_id, model_id, model_version, region, zone, request_hash) VALUES ('ig-1', 'p2', 'image.generate', '海边灯塔', '模糊', ${ph(1)}, ${ph(2)}, 2, 'seedream:1:image.generate', 'ch-int', 'seedream', '1', 'cn', 'external', ${ph(3)})`, [JSON.stringify({ seed: 7 }), JSON.stringify([]), imgHash]);
+  await expectReject(`INSERT INTO image_generation (id, project_id, operation, prompt, candidate_count, route_id, channel_id, model_id, model_version, region, zone, request_hash) VALUES ('ig-op', 'p2', 'image.edit', 'x', 1, 'r', 'ch-int', 'm', '1', 'cn', 'external', ${ph(1)})`, [imgHash], /check|constraint/i);
+  await expectReject(`INSERT INTO image_generation (id, project_id, operation, prompt, candidate_count, route_id, channel_id, model_id, model_version, region, zone, request_hash) VALUES ('ig-zero', 'p2', 'image.generate', 'x', 0, 'r', 'ch-int', 'm', '1', 'cn', 'external', ${ph(1)})`, [imgHash], /check|constraint/i);
+  await expectReject(`INSERT INTO image_generation (id, project_id, operation, prompt, candidate_count, route_id, channel_id, model_id, model_version, region, zone, request_hash) VALUES ('ig-many', 'p2', 'image.generate', 'x', 9, 'r', 'ch-int', 'm', '1', 'cn', 'external', ${ph(1)})`, [imgHash], /check|constraint/i);
   await expectReject("INSERT INTO image_generation (id, project_id, operation, prompt, candidate_count, route_id, channel_id, model_id, model_version, region, zone, request_hash) VALUES ('ig-hash', 'p2', 'image.generate', 'x', 1, 'r', 'ch-int', 'm', '1', 'cn', 'external', 'short')", [], /check|constraint/i);
   await exec("INSERT INTO image_candidate (id, generation_id, project_id, candidate_index) VALUES ('ic-1', 'ig-1', 'p2', 0)");
   await exec("INSERT INTO image_candidate (id, generation_id, project_id, candidate_index) VALUES ('ic-2', 'ig-1', 'p2', 1)");
   await expectReject("INSERT INTO image_candidate (id, generation_id, project_id, candidate_index) VALUES ('ic-dup', 'ig-1', 'p2', 0)", [], /unique|duplicate/i);
   await expectReject("UPDATE image_generation SET prompt = '改过的提示词' WHERE id = 'ig-1'", [], /immutable/i);
-  await expectReject("UPDATE image_generation SET params = ? WHERE id = 'ig-1'", [JSON.stringify({ seed: 8 })], /immutable/i);
-  await expectReject("UPDATE image_generation SET request_hash = ? WHERE id = 'ig-1'", ['c'.repeat(64)], /immutable/i);
+  await expectReject(`UPDATE image_generation SET params = ${ph(1)} WHERE id = 'ig-1'`, [JSON.stringify({ seed: 8 })], /immutable/i);
+  await expectReject(`UPDATE image_generation SET request_hash = ${ph(1)} WHERE id = 'ig-1'`, ['c'.repeat(64)], /immutable/i);
   // A ready candidate must carry its media object, and once ready it can never change again.
   await expectReject("UPDATE image_candidate SET status = 'ready' WHERE id = 'ic-1'", [], /check|constraint/i);
-  await exec("INSERT INTO project_file (id, project_id, name, media_kind, content_type, storage_key, byte_size, checksum) VALUES ('pf-img', 'p2', 'image.png', 'original', 'image/png', 'projects/p2/jobs/one.bin', 3, ?)", [imgChecksum]);
-  await exec("INSERT INTO media_object (id, project_id, file_id, media_kind, kind, content_type, byte_size, checksum) VALUES ('mo-img', 'p2', 'pf-img', 'original', 'image', 'image/png', 3, ?)", [imgChecksum]);
-  await exec("INSERT INTO image_candidate (id, generation_id, project_id, candidate_index, status, media_object_id, file_id, checksum, content_type, byte_size) VALUES ('ic-ready', 'ig-1', 'p2', 2, 'ready', 'mo-img', 'pf-img', ?, 'image/png', 3)", [imgChecksum]);
+  await exec(`INSERT INTO project_file (id, project_id, name, media_kind, content_type, storage_key, byte_size, checksum) VALUES ('pf-img', 'p2', 'image.png', 'original', 'image/png', 'projects/p2/jobs/one.bin', 3, ${ph(1)})`, [imgChecksum]);
+  await exec(`INSERT INTO media_object (id, project_id, file_id, media_kind, kind, content_type, byte_size, checksum) VALUES ('mo-img', 'p2', 'pf-img', 'original', 'image', 'image/png', 3, ${ph(1)})`, [imgChecksum]);
+  await exec(`INSERT INTO image_candidate (id, generation_id, project_id, candidate_index, status, media_object_id, file_id, checksum, content_type, byte_size) VALUES ('ic-ready', 'ig-1', 'p2', 2, 'ready', 'mo-img', 'pf-img', ${ph(1)}, 'image/png', 3)`, [imgChecksum]);
   await expectReject("UPDATE image_candidate SET status = 'failed' WHERE id = 'ic-ready'", [], /immutable/i);
-  await expectReject("UPDATE image_candidate SET checksum = ? WHERE id = 'ic-ready'", ['d'.repeat(64)], /immutable/i);
+  await expectReject(`UPDATE image_candidate SET checksum = ${ph(1)} WHERE id = 'ic-ready'`, ['d'.repeat(64)], /immutable/i);
   await expectReject("UPDATE image_candidate SET media_object_id = NULL, status = 'failed' WHERE id = 'ic-ready'", [], /immutable|check|constraint/i);
   // Deleting a project with ledger history is blocked (RESTRICT) and leaves it intact; a clean project cascades.
   await expectReject("DELETE FROM project WHERE id = 'p1'", [], /foreign key/i);
