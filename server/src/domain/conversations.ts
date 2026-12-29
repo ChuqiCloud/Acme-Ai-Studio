@@ -1370,9 +1370,17 @@ export async function updatePlanningConfig(
       ],
     );
     const auditId = randomUUID();
+    // Two updates can land in the same millisecond (SQLite stores millisecond text); keep the
+    // audit trail strictly ordered by moving created_at past the previous row when needed.
+    const latestRow = await tx.query<{ latest: string | Date | null }>('SELECT MAX(created_at) AS latest FROM agent_planning_config_audit');
+    const latest = latestRow.rows[0]?.latest ?? null;
+    const latestIso = latest === null ? null : iso(latest);
+    const auditCreatedAt = latestIso !== null && latestIso >= nowIso
+      ? new Date(Date.parse(latestIso) + 1).toISOString()
+      : nowIso;
     await tx.query(
       'INSERT INTO agent_planning_config_audit (id, actor_user_id, action, before, after, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-      [auditId, actor.userId, action, JSON.stringify(before), JSON.stringify({ ...next, ...(input.note === undefined ? {} : { note: input.note }) }), nowIso],
+      [auditId, actor.userId, action, JSON.stringify(before), JSON.stringify({ ...next, ...(input.note === undefined ? {} : { note: input.note }) }), auditCreatedAt],
     );
     const stored = await tx.query<PlanningConfigRow>("SELECT * FROM agent_planning_config WHERE id = 'default'");
     const auditRow = await tx.query<{ id: string; actor_user_id: string | null; action: string; before: unknown; after: unknown; created_at: string | Date }>('SELECT * FROM agent_planning_config_audit WHERE id = ?', [auditId]);

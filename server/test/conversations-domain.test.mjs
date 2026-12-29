@@ -315,6 +315,8 @@ async function runConversationContract(db, label) {
   // The audit log is append-only and ordered.
   const configAudit = await listPlanningConfigAudit(db);
   assert.deepEqual(configAudit.map((a) => a.action), ['created', 'updated']);
+  // Back-to-back updates can share a millisecond; the audit trail must still be strictly ordered.
+  assert.ok(configAudit[0].createdAt < configAudit[1].createdAt, 'planning config audit timestamps must increase');
   await assert.rejects(() => db.query("UPDATE agent_planning_config_audit SET action = 'created'"), /append-only|no_update|immutable/i);
 
   // Invalid config values are rejected.
