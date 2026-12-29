@@ -50,20 +50,33 @@ export function createHttpVendorAdapter(options: HttpVendorAdapterOptions): Vend
   const maxMediaBytes = options.maxMediaBytes ?? 32 * 1024 * 1024;
   const store = options.store ?? (async ({ jobId, checksum }) => ({ ref: 'private://jobs/' + jobId + '/' + checksum }));
   const doneUrls = new Map<string, { url: string; checksum: string | null }>();
+  const remoteKinds = new Map<string, 'image' | 'video'>();
 
   const timeout = () => AbortSignal.timeout(timeoutMs);
 
   return {
     async submit(job): Promise<SubmitOutcome> {
-      const body: Record<string, unknown> = {
-        model: String(job.payload.model ?? 'mock-video'),
-        prompt: String(job.payload.prompt ?? ''),
-        ...(job.payload.durationSeconds === undefined ? {} : { durationSeconds: job.payload.durationSeconds }),
-        ...(job.payload.output === undefined ? {} : { output: job.payload.output }),
-      };
+      const isImage = job.kind === 'image.candidate' || job.payload.kind === 'image';
+      const refs = Array.isArray(job.payload.references) ? job.payload.references.filter((item): item is string => typeof item === 'string') : [];
+      const body: Record<string, unknown> = isImage
+        ? {
+            model: String(job.payload.model ?? 'mock-image'),
+            prompt: String(job.payload.prompt ?? ''),
+            ...(job.payload.operation === undefined ? {} : { operation: job.payload.operation }),
+            ...(job.payload.negativePrompt === undefined || job.payload.negativePrompt === '' ? {} : { negative_prompt: job.payload.negativePrompt }),
+            ...(job.payload.params === undefined ? {} : { params: job.payload.params }),
+            ...(refs.length === 0 ? {} : { references: refs }),
+            ...(job.payload.candidateIndex === undefined ? {} : { candidate_index: job.payload.candidateIndex }),
+          }
+        : {
+            model: String(job.payload.model ?? 'mock-video'),
+            prompt: String(job.payload.prompt ?? ''),
+            ...(job.payload.durationSeconds === undefined ? {} : { durationSeconds: job.payload.durationSeconds }),
+            ...(job.payload.output === undefined ? {} : { output: job.payload.output }),
+          };
       let response: Response;
       try {
-        response = await doFetch(baseUrl + '/v1/videos/generations', {
+        response = await doFetch(baseUrl + (isImage ? '/v1/images/generations' : '/v1/videos/generations'), {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify(body),
@@ -80,6 +93,7 @@ export function createHttpVendorAdapter(options: HttpVendorAdapterOptions): Vend
       }
       const parsed = await readJson(response);
       if (response.status === 202 && typeof parsed.request_id === 'string' && parsed.request_id.length > 0) {
+        if (isImage) remoteKinds.set(parsed.request_id, 'image');
         return { kind: 'accepted', remoteId: parsed.request_id };
       }
       if (response.status === 429) {
@@ -102,7 +116,7 @@ export function createHttpVendorAdapter(options: HttpVendorAdapterOptions): Vend
     async poll(remoteId): Promise<PollOutcome> {
       let response: Response;
       try {
-        response = await doFetch(baseUrl + '/v1/videos/' + encodeURIComponent(remoteId), {
+        response = await doFetch(baseUrl + (remoteKinds.get(remoteId) === 'image' ? '/v1/images/' : '/v1/videos/') + encodeURIComponent(remoteId), {
           method: 'GET',
           signal: timeout(),
           redirect: 'manual',

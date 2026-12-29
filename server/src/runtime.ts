@@ -58,6 +58,7 @@ export function createWorkerLoop(options: WorkerLoopOptions): WorkerLoop {
     adapter,
     leaseMs: options.config.leaseMs,
     pollDelayMs: 0,
+    mediaStore: options.mediaStore,
     onError: (context, error) => {
       log('error', 'worker step failed', { context, error: error instanceof Error ? error.message : String(error) });
     },

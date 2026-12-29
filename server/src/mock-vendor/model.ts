@@ -6,6 +6,13 @@ export type JobState = 'queued' | 'running' | 'done' | 'failed' | 'cancelled' | 
 export interface SubmitRequest {
   model: string;
   prompt: string;
+  /** P3-04: image requests carry kind 'image' and their own ordered parameters. */
+  kind?: 'image';
+  operation?: string;
+  negativePrompt?: string;
+  params?: Record<string, unknown>;
+  references?: string[];
+  candidateIndex?: number;
   durationSeconds?: number;
   firstFrameUrl?: string;
   output?: Record<string, unknown>;
@@ -147,15 +154,21 @@ export class MockVendorCore {
     return 'done';
   }
 
+  private payloadFor(job: MockJob): Buffer {
+    return Buffer.from((job.request.kind === 'image' ? 'PNG:' : 'MEDIA:') + job.requestId);
+  }
+
   private doneBody(job: MockJob): Record<string, unknown> {
+    const payload = this.payloadFor(job);
     return {
       request_id: job.requestId,
       status: 'done',
       result: {
         media_url: this.publicBaseUrl + '/media/' + job.mediaToken,
         expires_at: new Date(job.expiresAt ?? 0).toISOString(),
-        checksum: createHash('sha256').update('MEDIA:' + job.requestId).digest('hex'),
-        bytes: ('MEDIA:' + job.requestId).length,
+        checksum: createHash('sha256').update(payload).digest('hex'),
+        bytes: payload.length,
+        content_type: job.request.kind === 'image' ? 'image/png' : 'video/mp4',
       },
       usage: this.usage(job.requestId),
     };
@@ -298,11 +311,14 @@ export class MockVendorCore {
       return { status: 410, body: 'result expired' };
     }
     this.record('media', 'served', job.requestId);
-    const payload = Buffer.from('MEDIA:' + job.requestId);
+    const payload = this.payloadFor(job);
     return {
       status: 200,
       body: payload,
-      headers: { 'content-type': 'application/octet-stream', 'content-length': String(payload.length) },
+      headers: {
+        'content-type': job.request.kind === 'image' ? 'image/png' : 'application/octet-stream',
+        'content-length': String(payload.length),
+      },
     };
   }
 

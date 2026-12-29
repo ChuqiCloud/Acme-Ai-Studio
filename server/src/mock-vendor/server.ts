@@ -132,6 +132,25 @@ export function createMockVendorApp(options: MockVendorOptions = {}): MockVendor
 
   app.get('/v1/admin/calls', async () => core.log());
 
+  const handleImageSubmit = async (req: { body: unknown }, reply: { code(n: number): { send(b: unknown): unknown } }) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const request: SubmitRequest = {
+      kind: 'image',
+      model: typeof body.model === 'string' ? body.model : 'mock-image',
+      prompt: typeof body.prompt === 'string' ? body.prompt : '',
+      ...(typeof body.operation === 'string' ? { operation: body.operation } : {}),
+      ...(typeof body.negative_prompt === 'string' ? { negativePrompt: body.negative_prompt } : {}),
+      ...(body.params !== null && typeof body.params === 'object' && !Array.isArray(body.params) ? { params: body.params as Record<string, unknown> } : {}),
+      ...(Array.isArray(body.references) ? { references: body.references.filter((item): item is string => typeof item === 'string') } : {}),
+      ...(typeof body.candidate_index === 'number' ? { candidateIndex: body.candidate_index } : {}),
+    };
+    const delay = core.currentBehavior().delayMs;
+    if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+    const result = core.submit(request);
+    reply.code(result.status).send(result.body);
+    return reply;
+  };
+  app.post('/v1/images/generations', handleImageSubmit as never);
   app.post('/v1/videos/generations', async (req, reply) => {
     const body = req.body as SubmitRequest;
     const delay = core.currentBehavior().delayMs;
@@ -143,7 +162,7 @@ export function createMockVendorApp(options: MockVendorOptions = {}): MockVendor
     return reply;
   });
 
-  app.get('/v1/videos/:requestId', async (req, reply) => {
+  const handlePoll = async (req: { params: unknown }, reply: { code(n: number): { send(b: unknown): unknown } }) => {
     const { requestId } = req.params as { requestId: string };
     const result = core.poll(requestId);
     reply.code(result.status).send(result.body);
@@ -151,7 +170,9 @@ export function createMockVendorApp(options: MockVendorOptions = {}): MockVendor
     if (status === 'done') notifyIfCallback(requestId, 'done');
     if (status === 'failed') notifyIfCallback(requestId, 'failed');
     return reply;
-  });
+  };
+  app.get('/v1/videos/:requestId', handlePoll as never);
+  app.get('/v1/images/:requestId', handlePoll as never);
 
   app.post('/v1/videos/:requestId/cancel', async (req, reply) => {
     const { requestId } = req.params as { requestId: string };

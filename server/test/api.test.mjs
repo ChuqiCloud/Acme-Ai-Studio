@@ -222,6 +222,12 @@ test('openapi document is 3.1 and lists probes plus the error schema', async () 
     assert.ok(doc.paths['/v1/admin/agent/planning-config']);
     assert.ok(doc.paths['/v1/admin/agent/planning-config/audit']);
     assert.ok(doc.paths['/v1/projects/{projectId}/asset-governance']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/image-capabilities']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/image-generations']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/image-generations/{generationId}']);
+    for (const name of ['ImageCapabilityParameters', 'VerifiedImageRoute', 'ImageCapabilityList', 'ImageRouteInput', 'CreateImageGenerationRequest', 'ImageCandidate', 'ImageGeneration', 'ImageGenerationList']) {
+      assert.ok(doc.components.schemas[name], 'missing schema ' + name);
+    }
     assert.ok(doc.paths['/v1/projects/{projectId}/assets/{assetId}/governance']);
     assert.ok(doc.paths['/v1/projects/{projectId}/assets/{assetId}/revisions/{revisionId}/license']);
     assert.ok(doc.paths['/v1/projects/{projectId}/assets/{assetId}/revisions/{revisionId}/finalize']);

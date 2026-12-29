@@ -25,12 +25,12 @@ async function runContract(label, ctx) {
   };
 
   const first = await ctx.migrate();
-  assert.deepEqual(first, ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity', '0005_p1_content', '0006_p1_media', '0007_p1_channels', '0008_p1_egress', '0009_p1_skills', '0010_p2_conversations', '0011_p2_plan_schema', '0012_p2_shot_scope', '0013_p2_frozen_quote', '0014_p2_requote', '0015_p2_batch', '0016_p2_agent_safety', '0017_p3_asset_governance'], label + ': first migration run');
+  assert.deepEqual(first, ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity', '0005_p1_content', '0006_p1_media', '0007_p1_channels', '0008_p1_egress', '0009_p1_skills', '0010_p2_conversations', '0011_p2_plan_schema', '0012_p2_shot_scope', '0013_p2_frozen_quote', '0014_p2_requote', '0015_p2_batch', '0016_p2_agent_safety', '0017_p3_asset_governance', '0018_p3_image_generation'], label + ': first migration run');
   const second = await ctx.migrate();
   assert.deepEqual(second, [], label + ': migrations are idempotent');
 
   const names = await ctx.tables();
-  for (const table of ['project', 'shot', 'quote', 'quote_item', 'budget_reservation', 'ledger_entry', 'app_user', 'auth_session', 'project_member', 'project_event', 'project_file', 'episode', 'scene', 'script_revision', 'script_paragraph', 'shot_revision', 'shot_source_span', 'shot_binding', 'asset', 'asset_revision', 'asset_revision_media', 'media_object', 'upload_session', 'upload_part', 'media_derivative', 'provider_channel', 'channel_key', 'channel_key_audit', 'rate_version', 'rate_version_item', 'route_capability', 'route_capability_trial_project', 'schema_migrations', 'project_policy_revision', 'route_classification', 'skill_release', 'skill_grant', 'skill_pin', 'skill_audit', 'agent_planning_config', 'conversation', 'conversation_turn', 'conversation_message', 'conversation_event', 'conversation_plan', 'agent_tool_audit', 'agent_planning_config_audit', 'plan_locked_span', 'plan_locked_fact', 'agent_draft_attempt', 'asset_revision_license', 'asset_finalization']) {
+  for (const table of ['project', 'shot', 'quote', 'quote_item', 'budget_reservation', 'ledger_entry', 'app_user', 'auth_session', 'project_member', 'project_event', 'project_file', 'episode', 'scene', 'script_revision', 'script_paragraph', 'shot_revision', 'shot_source_span', 'shot_binding', 'asset', 'asset_revision', 'asset_revision_media', 'media_object', 'upload_session', 'upload_part', 'media_derivative', 'provider_channel', 'channel_key', 'channel_key_audit', 'rate_version', 'rate_version_item', 'route_capability', 'route_capability_trial_project', 'schema_migrations', 'project_policy_revision', 'route_classification', 'skill_release', 'skill_grant', 'skill_pin', 'skill_audit', 'agent_planning_config', 'conversation', 'conversation_turn', 'conversation_message', 'conversation_event', 'conversation_plan', 'agent_tool_audit', 'agent_planning_config_audit', 'plan_locked_span', 'plan_locked_fact', 'agent_draft_attempt', 'asset_revision_license', 'asset_finalization', 'image_generation', 'image_candidate']) {
     assert.ok(names.includes(table), label + ': missing table ' + table + ' in ' + names.join(','));
   }
 
@@ -187,6 +187,28 @@ async function runContract(label, ctx) {
   const govGone = await exec("SELECT COUNT(*) AS n FROM asset_revision_license WHERE id = 'lic-1'");
   assert.equal(Number(govGone.rows[0].n), 0, label + ': licence rows cascade with their asset');
 
+  // P3-04 image generation: frozen request fields and ready candidates are immutable; counts and references are checked.
+  const imgHash = 'a'.repeat(64);
+  const imgChecksum = 'b'.repeat(64);
+  await exec("INSERT INTO image_generation (id, project_id, operation, prompt, negative_prompt, params, reference_ids, candidate_count, route_id, channel_id, model_id, model_version, region, zone, request_hash) VALUES ('ig-1', 'p2', 'image.generate', '海边灯塔', '模糊', ?, ?, 2, 'seedream:1:image.generate', 'ch-int', 'seedream', '1', 'cn', 'external', ?)", [JSON.stringify({ seed: 7 }), JSON.stringify([]), imgHash]);
+  await expectReject("INSERT INTO image_generation (id, project_id, operation, prompt, candidate_count, route_id, channel_id, model_id, model_version, region, zone, request_hash) VALUES ('ig-op', 'p2', 'image.edit', 'x', 1, 'r', 'ch-int', 'm', '1', 'cn', 'external', ?)", [imgHash], /check|constraint/i);
+  await expectReject("INSERT INTO image_generation (id, project_id, operation, prompt, candidate_count, route_id, channel_id, model_id, model_version, region, zone, request_hash) VALUES ('ig-zero', 'p2', 'image.generate', 'x', 0, 'r', 'ch-int', 'm', '1', 'cn', 'external', ?)", [imgHash], /check|constraint/i);
+  await expectReject("INSERT INTO image_generation (id, project_id, operation, prompt, candidate_count, route_id, channel_id, model_id, model_version, region, zone, request_hash) VALUES ('ig-many', 'p2', 'image.generate', 'x', 9, 'r', 'ch-int', 'm', '1', 'cn', 'external', ?)", [imgHash], /check|constraint/i);
+  await expectReject("INSERT INTO image_generation (id, project_id, operation, prompt, candidate_count, route_id, channel_id, model_id, model_version, region, zone, request_hash) VALUES ('ig-hash', 'p2', 'image.generate', 'x', 1, 'r', 'ch-int', 'm', '1', 'cn', 'external', 'short')", [], /check|constraint/i);
+  await exec("INSERT INTO image_candidate (id, generation_id, project_id, candidate_index) VALUES ('ic-1', 'ig-1', 'p2', 0)");
+  await exec("INSERT INTO image_candidate (id, generation_id, project_id, candidate_index) VALUES ('ic-2', 'ig-1', 'p2', 1)");
+  await expectReject("INSERT INTO image_candidate (id, generation_id, project_id, candidate_index) VALUES ('ic-dup', 'ig-1', 'p2', 0)", [], /unique|duplicate/i);
+  await expectReject("UPDATE image_generation SET prompt = '改过的提示词' WHERE id = 'ig-1'", [], /immutable/i);
+  await expectReject("UPDATE image_generation SET params = ? WHERE id = 'ig-1'", [JSON.stringify({ seed: 8 })], /immutable/i);
+  await expectReject("UPDATE image_generation SET request_hash = ? WHERE id = 'ig-1'", ['c'.repeat(64)], /immutable/i);
+  // A ready candidate must carry its media object, and once ready it can never change again.
+  await expectReject("UPDATE image_candidate SET status = 'ready' WHERE id = 'ic-1'", [], /check|constraint/i);
+  await exec("INSERT INTO project_file (id, project_id, name, media_kind, content_type, storage_key, byte_size, checksum) VALUES ('pf-img', 'p2', 'image.png', 'original', 'image/png', 'projects/p2/jobs/one.bin', 3, ?)", [imgChecksum]);
+  await exec("INSERT INTO media_object (id, project_id, file_id, media_kind, kind, content_type, byte_size, checksum) VALUES ('mo-img', 'p2', 'pf-img', 'original', 'image', 'image/png', 3, ?)", [imgChecksum]);
+  await exec("INSERT INTO image_candidate (id, generation_id, project_id, candidate_index, status, media_object_id, file_id, checksum, content_type, byte_size) VALUES ('ic-ready', 'ig-1', 'p2', 2, 'ready', 'mo-img', 'pf-img', ?, 'image/png', 3)", [imgChecksum]);
+  await expectReject("UPDATE image_candidate SET status = 'failed' WHERE id = 'ic-ready'", [], /immutable/i);
+  await expectReject("UPDATE image_candidate SET checksum = ? WHERE id = 'ic-ready'", ['d'.repeat(64)], /immutable/i);
+  await expectReject("UPDATE image_candidate SET media_object_id = NULL, status = 'failed' WHERE id = 'ic-ready'", [], /immutable|check|constraint/i);
   // Deleting a project with ledger history is blocked (RESTRICT) and leaves it intact; a clean project cascades.
   await expectReject("DELETE FROM project WHERE id = 'p1'", [], /foreign key/i);
   const p1Still = await exec("SELECT COUNT(*) AS n FROM shot WHERE project_id = 'p1'");
@@ -198,6 +220,8 @@ async function runContract(label, ctx) {
   assert.equal(Number(p2Quotes.rows[0].n), 0, label + ': p2 quotes cascaded');
   const p2Res = await exec("SELECT COUNT(*) AS n FROM budget_reservation WHERE project_id = 'p2'");
   assert.equal(Number(p2Res.rows[0].n), 0, label + ': p2 reservations cascaded');
+  const p2Images = await exec("SELECT (SELECT COUNT(*) FROM image_generation WHERE project_id = 'p2') AS g, (SELECT COUNT(*) FROM image_candidate WHERE project_id = 'p2') AS c");
+  assert.deepEqual({ ...p2Images.rows[0] }, { g: 0, c: 0 }, label + ': p2 image generations and candidates cascaded');
 }
 
 test('sqlite: P1 domain tables contract (local default driver)', async () => {

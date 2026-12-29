@@ -7,5 +7,6 @@ export { registerMediaRoutes } from './media.js';
 export { registerChannelRoutes } from './admin.js';
 export { registerEgressRoutes } from './egress.js';
 export { registerAssetGovernanceRoutes } from './asset-governance.js';
+export { registerImageGenerationRoutes } from './image-generation.js';
 export { registerSkillRoutes } from './skills.js';
 export { registerConversationRoutes } from './conversations.js';

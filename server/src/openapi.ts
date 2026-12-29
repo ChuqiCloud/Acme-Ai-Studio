@@ -798,6 +798,50 @@ export function buildOpenApi(version: string) {
           },
         },
       },
+      '/v1/projects/{projectId}/image-capabilities': {
+        get: {
+          operationId: 'listVerifiedImageCapabilities',
+          summary: 'Image generation catalog of a project: only routes and parameters that passed real verification are returned; unverified ones are omitted.',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'Verified image routes and their parameter support', content: json('ImageCapabilityList') },
+            '403': { description: 'Not a project member', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/image-generations': {
+        get: {
+          operationId: 'listImageGenerations',
+          summary: 'Recent image generations of a project, newest first, each with its candidates and their current state.',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: { '200': { description: 'Image generations', content: json('ImageGenerationList') } },
+        },
+        post: {
+          operationId: 'createImageGeneration',
+          summary: 'Freeze a text-to-image or image-to-image request after checking the route operation and every supplied parameter against real verification. One candidate job is enqueued per variant; reference order is part of the frozen request hash; a candidate failure never overwrites the referenced original.',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          requestBody: { required: true, content: json('CreateImageGenerationRequest') },
+          responses: {
+            '201': { description: 'Generation accepted with pending candidates', content: json('ImageGeneration') },
+            '400': { description: 'Validation failed or a parameter or capability was not verified (IMAGE_* codes)', content: json('ErrorEnvelope') },
+            '403': { description: 'No content_write permission', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/image-generations/{generationId}': {
+        get: {
+          operationId: 'readImageGeneration',
+          summary: 'One image generation with its candidates; a ready candidate is final and its file is a new immutable media object.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'generationId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          responses: {
+            '200': { description: 'Image generation', content: json('ImageGeneration') },
+            '404': { description: 'Generation not found in this project', content: json('ErrorEnvelope') },
+          },
+        },
+      },
       '/v1/projects/{projectId}/shots': {
         get: {
           operationId: 'listShots',
@@ -3205,6 +3249,84 @@ export function buildOpenApi(version: string) {
         FinalizeAssetRevisionRequest: {
           type: 'object', additionalProperties: false,
           properties: { note: { type: 'string', maxLength: 500 } },
+        },
+        ImageCapabilityParameters: {
+          type: 'object', additionalProperties: false,
+          required: ['operation', 'usable', 'reason', 'supported', 'maxReferences', 'maxVariants', 'sizes', 'aspects', 'verifiedAt'],
+          properties: {
+            operation: { type: 'string', enum: ['image.generate', 'image.reference'] },
+            usable: { type: 'boolean' }, reason: { type: ['string', 'null'] },
+            supported: { type: 'array', items: { type: 'string' } },
+            maxReferences: { type: 'integer' }, maxVariants: { type: 'integer' },
+            sizes: { type: 'array', items: { type: 'string' } }, aspects: { type: 'array', items: { type: 'string' } },
+            verifiedAt: { type: ['string', 'null'] },
+          },
+        },
+        VerifiedImageRoute: {
+          type: 'object', additionalProperties: false,
+          required: ['routeId', 'operation', 'channelId', 'channelName', 'protocol', 'region', 'zone', 'modelId', 'modelVersion', 'verifiedAt', 'parameters'],
+          properties: {
+            routeId: { type: 'string' }, operation: { type: 'string', enum: ['image.generate', 'image.reference'] },
+            channelId: { type: 'string' }, channelName: { type: 'string' }, protocol: { type: 'string' },
+            region: { type: 'string' }, zone: { type: 'string', enum: ['internal', 'external'] },
+            modelId: { type: 'string' }, modelVersion: { type: 'string' }, verifiedAt: { type: ['string', 'null'] },
+            parameters: { $ref: '#/components/schemas/ImageCapabilityParameters' },
+          },
+        },
+        ImageCapabilityList: {
+          type: 'object', additionalProperties: false, required: ['routes'],
+          properties: { routes: { type: 'array', items: { $ref: '#/components/schemas/VerifiedImageRoute' } } },
+        },
+        ImageRouteInput: {
+          type: 'object', additionalProperties: false, required: ['channelId', 'modelId', 'modelVersion', 'region'],
+          properties: { channelId: { type: 'string' }, modelId: { type: 'string' }, modelVersion: { type: 'string' }, region: { type: 'string' } },
+        },
+        CreateImageGenerationRequest: {
+          type: 'object', additionalProperties: false, required: ['operation', 'prompt', 'route'],
+          properties: {
+            operation: { type: 'string', enum: ['image.generate', 'image.reference'] },
+            prompt: { type: 'string', maxLength: 4000 }, negativePrompt: { type: 'string', maxLength: 2000 },
+            references: { type: 'array', items: { type: 'string' }, maxItems: 8 },
+            params: {
+              type: 'object', additionalProperties: false,
+              properties: { size: { type: 'string' }, aspect: { type: 'string' }, seed: { type: 'integer', minimum: 0 } },
+            },
+            candidates: { type: 'integer', minimum: 1, maximum: 4 },
+            route: { $ref: '#/components/schemas/ImageRouteInput' },
+          },
+        },
+        ImageCandidate: {
+          type: 'object', additionalProperties: false,
+          required: ['id', 'generationId', 'projectId', 'candidateIndex', 'status', 'mediaObjectId', 'fileId', 'checksum', 'contentType', 'byteSize', 'width', 'height', 'errorCode', 'errorMessage', 'jobId', 'createdAt', 'completedAt'],
+          properties: {
+            id: { type: 'string' }, generationId: { type: 'string' }, projectId: { type: 'string' }, candidateIndex: { type: 'integer' },
+            status: { type: 'string', enum: ['pending', 'ready', 'failed'] },
+            mediaObjectId: { type: ['string', 'null'] }, fileId: { type: ['string', 'null'] }, checksum: { type: ['string', 'null'] },
+            contentType: { type: ['string', 'null'] }, byteSize: { type: ['integer', 'null'] }, width: { type: ['integer', 'null'] }, height: { type: ['integer', 'null'] },
+            errorCode: { type: ['string', 'null'] }, errorMessage: { type: ['string', 'null'] }, jobId: { type: ['string', 'null'] },
+            createdAt: { type: 'string' }, completedAt: { type: ['string', 'null'] },
+          },
+        },
+        ImageGeneration: {
+          type: 'object', additionalProperties: false,
+          required: ['id', 'projectId', 'operation', 'prompt', 'negativePrompt', 'params', 'referenceIds', 'baseMediaObjectId', 'candidateCount', 'route', 'requestHash', 'status', 'errorCode', 'errorMessage', 'createdBy', 'createdAt', 'startedAt', 'completedAt', 'candidates'],
+          properties: {
+            id: { type: 'string' }, projectId: { type: 'string' }, operation: { type: 'string', enum: ['image.generate', 'image.reference'] },
+            prompt: { type: 'string' }, negativePrompt: { type: 'string' }, params: { type: 'object' }, referenceIds: { type: 'array', items: { type: 'string' } },
+            baseMediaObjectId: { type: ['string', 'null'] }, candidateCount: { type: 'integer' },
+            route: {
+              type: 'object', additionalProperties: false, required: ['routeId', 'channelId', 'modelId', 'modelVersion', 'region', 'zone'],
+              properties: { routeId: { type: 'string' }, channelId: { type: 'string' }, modelId: { type: 'string' }, modelVersion: { type: 'string' }, region: { type: 'string' }, zone: { type: 'string', enum: ['internal', 'external'] } },
+            },
+            requestHash: { type: 'string' }, status: { type: 'string', enum: ['pending', 'running', 'succeeded', 'partial', 'failed'] },
+            errorCode: { type: ['string', 'null'] }, errorMessage: { type: ['string', 'null'] }, createdBy: { type: ['string', 'null'] },
+            createdAt: { type: 'string' }, startedAt: { type: ['string', 'null'] }, completedAt: { type: ['string', 'null'] },
+            candidates: { type: 'array', items: { $ref: '#/components/schemas/ImageCandidate' } },
+          },
+        },
+        ImageGenerationList: {
+          type: 'object', additionalProperties: false, required: ['generations'],
+          properties: { generations: { type: 'array', items: { $ref: '#/components/schemas/ImageGeneration' } } },
         },
         SourceSpan: {
           type: 'object', additionalProperties: false, required: ['revisionId', 'paragraphId', 'startOffset', 'endOffset'],

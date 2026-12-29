@@ -17,6 +17,8 @@ import {
 import { drainOutbox, type OutboxMessage } from './outbox.js';
 import { blockBatchNodeForJob, repairStrandedBatchNodes, settleBatchNodeForJob } from './batch-run.js';
 import { guardNodeSubmit } from './asset-governance.js';
+import { repairImageCandidates, settleImageCandidateForJob } from './image-generation.js';
+import type { MediaStore } from '../media/store.js';
 
 /**
  * P1-08 worker: durable claim -> vendor submit -> accepted/unknown/rejected -> poll -> collect.
@@ -73,6 +75,8 @@ export interface WorkerOptions {
   /** Base backoff for collection retries. */
   collectRetryBaseMs?: number;
   maxAttempts?: number;
+  /** P3-04: used to measure/sniff collected image bytes when a candidate is registered. */
+  mediaStore?: MediaStore;
   now?: () => Date;
   onError?: (context: string, error: unknown) => void;
 }
@@ -101,6 +105,7 @@ export class JobWorker {
   private readonly maxPollBackoffMs: number;
   private readonly collectRetryBaseMs: number;
   private readonly maxAttempts: number;
+  private readonly mediaStore: MediaStore | undefined;
   private readonly now: () => Date;
   private readonly onError: (context: string, error: unknown) => void;
 
@@ -116,6 +121,7 @@ export class JobWorker {
     this.maxPollBackoffMs = options.maxPollBackoffMs ?? 60_000;
     this.collectRetryBaseMs = options.collectRetryBaseMs ?? 1000;
     this.maxAttempts = options.maxAttempts ?? 5;
+    this.mediaStore = options.mediaStore;
     this.now = options.now ?? (() => new Date());
     this.onError = options.onError ?? (() => undefined);
   }
@@ -145,6 +151,7 @@ export class JobWorker {
     const now = this.now();
     const result = await recoverExpiredLeases(this.db, { now });
     const repair = await repairStrandedBatchNodes(this.db, { now });
+    await repairImageCandidates(this.db, { now, ...(this.mediaStore === undefined ? {} : { mediaStore: this.mediaStore }) }).catch((error: unknown) => this.onError('repairImageCandidates', error));
     return { recovered: result.recovered.length, unknownAcceptances: result.unknownAcceptances, repairedBatchNodes: repair.repaired.length };
   }
 
@@ -199,6 +206,11 @@ export class JobWorker {
     } catch (error) {
       this.onError('settleBatchNodeForJob:' + jobId, error);
     }
+    try {
+      await settleImageCandidateForJob(this.db, { jobId, now, ...(this.mediaStore === undefined ? {} : { mediaStore: this.mediaStore }) });
+    } catch (error) {
+      this.onError('settleImageCandidateForJob:' + jobId, error);
+    }
   }
 
   private async drive(claimed: { job: import('./jobs.js').JobRecord; leaseToken: string }): Promise<string> {
@@ -236,6 +248,9 @@ export class JobWorker {
       }
       if (outcome.kind === 'accepted') {
         await markJobAccepted(this.db, { jobId: job.id, leaseToken, remoteId: outcome.remoteId, pollDelayMs: this.pollDelayMs, now: this.now() });
+        if (job.kind === 'image.candidate') {
+          await this.db.query("UPDATE image_generation SET status = 'running', started_at = COALESCE(started_at, ?) WHERE id = ?", [this.now().toISOString(), String(job.payload.generationId ?? '')]).catch(() => undefined);
+        }
         return 'accepted';
       }
       if (outcome.kind === 'rejected') {
