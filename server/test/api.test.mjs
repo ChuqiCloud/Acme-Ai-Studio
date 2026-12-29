@@ -245,6 +245,8 @@ test('openapi document is 3.1 and lists probes plus the error schema', async () 
     }
     for (const p of ['/v1/projects/{projectId}/pro-shots', '/v1/projects/{projectId}/shots/{shotId}/adoption']) assert.ok(doc.paths[p], 'missing path ' + p);
     for (const name of ['ShotAdoption', 'ShotCandidate', 'ShotAdoptionGeneration', 'ShotAdoptionCounts', 'ShotAdoptionState', 'ProShotState', 'ProShotList', 'AdoptCandidateRequest', 'AdoptCandidateResult']) assert.ok(doc.components.schemas[name], 'missing schema ' + name);
+    for (const p of ['/v1/projects/{projectId}/cut', '/v1/projects/{projectId}/cut/revisions', '/v1/projects/{projectId}/cut/revisions/{revisionId}', '/v1/projects/{projectId}/cut/revisions/{revisionId}/srt', '/v1/projects/{projectId}/cut/revisions/{revisionId}/manifest']) assert.ok(doc.paths[p], 'missing path ' + p);
+    for (const name of ['CutClip', 'CutCue', 'CutRevision', 'CutRevisionSummary', 'CutState', 'CutClipInput', 'CutCueInput', 'CreateCutRevisionRequest', 'MediaManifestClip', 'MediaManifestCue', 'MediaManifest']) assert.ok(doc.components.schemas[name], 'missing schema ' + name);
     assert.ok(doc.components.schemas.CreateImageGenerationRequest.properties.shotId);
     assert.ok(doc.paths['/v1/projects/{projectId}/assets/{assetId}/governance']);
     assert.ok(doc.paths['/v1/projects/{projectId}/assets/{assetId}/revisions/{revisionId}/license']);

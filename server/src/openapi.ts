@@ -950,6 +950,65 @@ export function buildOpenApi(version: string) {
           },
         },
       },
+      '/v1/projects/{projectId}/cut': {
+        get: {
+          operationId: 'getCutState',
+          summary: 'Rough cut timeline: latest immutable revision plus every past snapshot summary. Reading never writes state.',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'Latest cut revision and revision history', content: json('CutState') },
+            '403': { description: 'Project read permission required', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/cut/revisions': {
+        post: {
+          operationId: 'createCutRevision',
+          summary: 'Append the next immutable cut revision. Clip order (timeline position) is independent of shot numbers; trims and subtitle cues are stored in integer frames.',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/CreateCutRevisionRequest' } } } },
+          responses: {
+            '201': { description: 'Cut revision appended', content: json('CutRevision') },
+            '400': { description: 'CUT_INVALID, CUT_SHORTAGE_UNRESOLVED, CUT_TRIM_OUT_OF_RANGE, CUT_CUE_CLIP_NOT_FOUND, CUT_CUE_OUT_OF_RANGE, CANDIDATE_NOT_IN_SHOT or CANDIDATE_NOT_READY', content: json('ErrorEnvelope') },
+            '403': { description: 'Content write permission required', content: json('ErrorEnvelope') },
+            '404': { description: 'CUT_SHOT_NOT_FOUND', content: json('ErrorEnvelope') },
+            '409': { description: 'CUT_CONFLICT: the parent revision is no longer the latest', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/cut/revisions/{revisionId}': {
+        get: {
+          operationId: 'getCutRevision',
+          summary: 'One past cut snapshot in full, including its untrimmed definition.',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }, { name: 'revisionId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'Cut revision snapshot', content: json('CutRevision') },
+            '404': { description: 'CUT_REVISION_NOT_FOUND', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/cut/revisions/{revisionId}/srt': {
+        get: {
+          operationId: 'exportCutSrt',
+          summary: 'SRT for one snapshot. Clip cues follow their clip; SRT milliseconds are converted once from integer frames.',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }, { name: 'revisionId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'SubRip subtitle document (UTF-8)', content: { 'application/x-subrip': { schema: { type: 'string' } } } },
+            '404': { description: 'CUT_REVISION_NOT_FOUND', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/cut/revisions/{revisionId}/manifest': {
+        get: {
+          operationId: 'exportCutManifest',
+          summary: 'Media manifest of used files, source in/out points, resolved cues and exact durations.',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }, { name: 'revisionId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'Media manifest', content: json('MediaManifest') },
+            '404': { description: 'CUT_REVISION_NOT_FOUND', content: json('ErrorEnvelope') },
+          },
+        },
+      },
       '/v1/projects/{projectId}/pro-shots': {
         get: {
           operationId: 'listProShots',
@@ -3696,6 +3755,112 @@ export function buildOpenApi(version: string) {
             adoption: { $ref: '#/components/schemas/ShotAdoption' },
             previous: { anyOf: [{ $ref: '#/components/schemas/ShotAdoption' }, { type: 'null' }] },
             state: { $ref: '#/components/schemas/ShotAdoptionState' },
+          },
+        },
+        CutClip: {
+          type: 'object', additionalProperties: false,
+          required: ['id', 'revisionId', 'shotId', 'candidateId', 'shotNo', 'title', 'clipOrder', 'inFrame', 'outFrame', 'holdFrames', 'durationFrames', 'targetInFrame', 'targetOutFrame', 'shortageFrames'],
+          properties: {
+            id: { type: 'string' }, revisionId: { type: 'string' }, shotId: { type: 'string' }, candidateId: { type: ['string', 'null'] },
+            shotNo: { type: 'integer', minimum: 1 }, title: { type: 'string' }, clipOrder: { type: 'integer', minimum: 1 },
+            inFrame: { type: 'integer', minimum: 0 }, outFrame: { type: 'integer', minimum: 1 }, holdFrames: { type: 'integer', minimum: 0 },
+            durationFrames: { type: 'integer', minimum: 1 }, targetInFrame: { type: 'integer', minimum: 0 }, targetOutFrame: { type: 'integer', minimum: 1 },
+            shortageFrames: { type: 'integer', minimum: 0 },
+          },
+        },
+        CutCue: {
+          type: 'object', additionalProperties: false,
+          required: ['id', 'revisionId', 'clipId', 'scope', 'startFrame', 'endFrame', 'text', 'language'],
+          properties: {
+            id: { type: 'string' }, revisionId: { type: 'string' }, clipId: { type: ['string', 'null'] },
+            scope: { type: 'string', enum: ['clip', 'sequence'] }, startFrame: { type: 'integer', minimum: 0 }, endFrame: { type: 'integer', minimum: 1 },
+            text: { type: 'string' }, language: { type: 'string' },
+          },
+        },
+        CutRevision: {
+          type: 'object', additionalProperties: false,
+          required: ['id', 'projectId', 'revisionNo', 'parentRevisionId', 'note', 'fpsNum', 'fpsDen', 'totalFrames', 'createdBy', 'createdAt', 'clips', 'cues'],
+          properties: {
+            id: { type: 'string' }, projectId: { type: 'string' }, revisionNo: { type: 'integer', minimum: 1 }, parentRevisionId: { type: ['string', 'null'] },
+            note: { type: 'string' }, fpsNum: { type: 'integer', minimum: 1 }, fpsDen: { type: 'integer', minimum: 1 }, totalFrames: { type: 'integer', minimum: 0 },
+            createdBy: { type: ['string', 'null'] }, createdAt: { type: 'string' },
+            clips: { type: 'array', items: { $ref: '#/components/schemas/CutClip' } },
+            cues: { type: 'array', items: { $ref: '#/components/schemas/CutCue' } },
+          },
+        },
+        CutRevisionSummary: {
+          type: 'object', additionalProperties: false,
+          required: ['id', 'revisionNo', 'parentRevisionId', 'note', 'fpsNum', 'fpsDen', 'totalFrames', 'clipCount', 'cueCount', 'createdAt'],
+          properties: {
+            id: { type: 'string' }, revisionNo: { type: 'integer', minimum: 1 }, parentRevisionId: { type: ['string', 'null'] }, note: { type: 'string' },
+            fpsNum: { type: 'integer', minimum: 1 }, fpsDen: { type: 'integer', minimum: 1 }, totalFrames: { type: 'integer', minimum: 0 },
+            clipCount: { type: 'integer', minimum: 0 }, cueCount: { type: 'integer', minimum: 0 }, createdAt: { type: 'string' },
+          },
+        },
+        CutState: {
+          type: 'object', additionalProperties: false,
+          required: ['revision', 'revisions'],
+          properties: {
+            revision: { anyOf: [{ $ref: '#/components/schemas/CutRevision' }, { type: 'null' }] },
+            revisions: { type: 'array', items: { $ref: '#/components/schemas/CutRevisionSummary' } },
+          },
+        },
+        CutClipInput: {
+          type: 'object', additionalProperties: false,
+          required: ['shotId'],
+          properties: {
+            key: { type: 'string' }, shotId: { type: 'string' }, candidateId: { type: ['string', 'null'] },
+            inFrame: { type: 'integer', minimum: 0 }, outFrame: { type: 'integer', minimum: 1 },
+            durationFrames: { type: 'integer', minimum: 1 }, shortageAction: { type: 'string', enum: ['hold', 'shorten'] },
+          },
+        },
+        CutCueInput: {
+          type: 'object', additionalProperties: false,
+          required: ['scope', 'startFrame', 'endFrame', 'text'],
+          properties: {
+            scope: { type: 'string', enum: ['clip', 'sequence'] }, clipKey: { type: 'string' },
+            startFrame: { type: 'integer', minimum: 0 }, endFrame: { type: 'integer', minimum: 1 }, text: { type: 'string', maxLength: 500 }, language: { type: 'string' },
+          },
+        },
+        CreateCutRevisionRequest: {
+          type: 'object', additionalProperties: false,
+          required: ['clips'],
+          properties: {
+            parentRevisionId: { type: ['string', 'null'] }, note: { type: 'string', maxLength: 500 },
+            fpsNum: { type: 'integer', minimum: 1 }, fpsDen: { type: 'integer', minimum: 1 },
+            clips: { type: 'array', items: { $ref: '#/components/schemas/CutClipInput' } },
+            cues: { type: 'array', items: { $ref: '#/components/schemas/CutCueInput' } },
+          },
+        },
+        MediaManifestClip: {
+          type: 'object', additionalProperties: false,
+          required: ['clipOrder', 'shotId', 'shotNo', 'title', 'candidateId', 'fileId', 'mediaObjectId', 'checksum', 'contentType', 'byteSize', 'sourceInFrame', 'sourceOutFrame', 'holdFrames', 'durationFrames', 'targetInFrame', 'targetOutFrame', 'shortageFrames'],
+          properties: {
+            clipOrder: { type: 'integer', minimum: 1 }, shotId: { type: 'string' }, shotNo: { type: 'integer', minimum: 1 }, title: { type: 'string' },
+            candidateId: { type: ['string', 'null'] }, fileId: { type: ['string', 'null'] }, mediaObjectId: { type: ['string', 'null'] },
+            checksum: { type: ['string', 'null'] }, contentType: { type: ['string', 'null'] }, byteSize: { type: ['integer', 'null'] },
+            sourceInFrame: { type: 'integer', minimum: 0 }, sourceOutFrame: { type: 'integer', minimum: 1 }, holdFrames: { type: 'integer', minimum: 0 },
+            durationFrames: { type: 'integer', minimum: 1 }, targetInFrame: { type: 'integer', minimum: 0 }, targetOutFrame: { type: 'integer', minimum: 1 },
+            shortageFrames: { type: 'integer', minimum: 0 },
+          },
+        },
+        MediaManifestCue: {
+          type: 'object', additionalProperties: false,
+          required: ['startMs', 'endMs', 'sequenceStartFrame', 'sequenceEndFrame', 'text', 'language', 'scope', 'clipOrder'],
+          properties: {
+            startMs: { type: 'integer', minimum: 0 }, endMs: { type: 'integer', minimum: 1 },
+            sequenceStartFrame: { type: 'integer', minimum: 0 }, sequenceEndFrame: { type: 'integer', minimum: 1 },
+            text: { type: 'string' }, language: { type: 'string' }, scope: { type: 'string', enum: ['clip', 'sequence'] }, clipOrder: { type: ['integer', 'null'] },
+          },
+        },
+        MediaManifest: {
+          type: 'object', additionalProperties: false,
+          required: ['revisionId', 'revisionNo', 'projectId', 'fpsNum', 'fpsDen', 'totalFrames', 'durationMs', 'clips', 'cues'],
+          properties: {
+            revisionId: { type: 'string' }, revisionNo: { type: 'integer', minimum: 1 }, projectId: { type: 'string' },
+            fpsNum: { type: 'integer', minimum: 1 }, fpsDen: { type: 'integer', minimum: 1 }, totalFrames: { type: 'integer', minimum: 0 }, durationMs: { type: 'integer', minimum: 0 },
+            clips: { type: 'array', items: { $ref: '#/components/schemas/MediaManifestClip' } },
+            cues: { type: 'array', items: { $ref: '#/components/schemas/MediaManifestCue' } },
           },
         },
         JobCharge: {

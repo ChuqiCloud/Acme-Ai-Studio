@@ -3,7 +3,7 @@ import type {
   AuthSession, BatchConfirmation, BatchProgress, BudgetExceededDetails, BudgetSummary, CompiledPlan,
   Capability, CapabilityStatus, Channel, ContractDefinitions, ContractMatrix, ContractRun,
   AdoptCandidateRequest, AdoptCandidateResult, Conversation, ConversationEvent, CreateImageGenerationRequest, Episode, EventPage, FreshnessReport, FrozenQuote, ImageCapabilityList, ImageGeneration, MeEnvelope, Message, ProShotList, ShotAdoptionState,
-  DraftAttempt, DraftValidationResult, Plan, PlanningEnvelope, Project, ProjectEventPage, RunContractRequest, RunContractResult, ScriptRevision, Shot, ShotRevision, Skill, Turn,
+  CreateCutRevisionRequest, CutRevision, CutState, DraftAttempt, DraftValidationResult, MediaManifest, Plan, PlanningEnvelope, Project, ProjectEventPage, RunContractRequest, RunContractResult, ScriptRevision, Shot, ShotRevision, Skill, Turn,
 } from './types';
 
 /**
@@ -411,6 +411,32 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
 
   async createImageGeneration(projectId: string, input: CreateImageGenerationRequest): Promise<ImageGeneration> {
     return request<ImageGeneration>('/v1/projects/' + projectId + '/image-generations', { method: 'POST', body: input });
+  },
+
+  /** P3-08 rough cut: latest revision plus past snapshot summaries. */
+  async cutState(projectId: string): Promise<CutState> {
+    return request<CutState>('/v1/projects/' + projectId + '/cut');
+  },
+
+  async cutRevision(projectId: string, revisionId: string): Promise<CutRevision> {
+    return request<CutRevision>('/v1/projects/' + projectId + '/cut/revisions/' + revisionId);
+  },
+
+  async createCutRevision(projectId: string, input: CreateCutRevisionRequest): Promise<CutRevision> {
+    return request<CutRevision>('/v1/projects/' + projectId + '/cut/revisions', { method: 'POST', body: input });
+  },
+
+  /** Text attachment (SRT) with the bearer token; milliseconds are computed on the server. */
+  async cutSrt(projectId: string, revisionId: string): Promise<string> {
+    const response = await fetch('/v1/projects/' + projectId + '/cut/revisions/' + revisionId + '/srt', {
+      headers: token === null ? {} : { authorization: 'Bearer ' + token },
+    });
+    if (!response.ok) throw new ApiError(response.status, 'SRT_EXPORT_FAILED', '无法导出字幕（' + response.status + '）', '', null);
+    return response.text();
+  },
+
+  async cutManifest(projectId: string, revisionId: string): Promise<MediaManifest> {
+    return request<MediaManifest>('/v1/projects/' + projectId + '/cut/revisions/' + revisionId + '/manifest');
   },
 
   /** Fetches a project file with the bearer token so images never need a public URL. */

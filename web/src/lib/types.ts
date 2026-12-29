@@ -903,3 +903,138 @@ export interface AdoptCandidateResult {
   state: ShotAdoptionState;
 }
 
+// ---- P3-08 rough cut timeline ----
+
+export interface CutClip {
+  id: string;
+  revisionId: string;
+  shotId: string;
+  candidateId: string | null;
+  shotNo: number;
+  title: string;
+  clipOrder: number;
+  inFrame: number;
+  outFrame: number;
+  holdFrames: number;
+  durationFrames: number;
+  targetInFrame: number;
+  targetOutFrame: number;
+  shortageFrames: number;
+}
+
+export interface CutCue {
+  id: string;
+  revisionId: string;
+  clipId: string | null;
+  scope: 'clip' | 'sequence';
+  startFrame: number;
+  endFrame: number;
+  text: string;
+  language: string;
+}
+
+export interface CutRevision {
+  id: string;
+  projectId: string;
+  revisionNo: number;
+  parentRevisionId: string | null;
+  note: string;
+  fpsNum: number;
+  fpsDen: number;
+  totalFrames: number;
+  createdBy: string | null;
+  createdAt: string;
+  clips: CutClip[];
+  cues: CutCue[];
+}
+
+export interface CutRevisionSummary {
+  id: string;
+  revisionNo: number;
+  parentRevisionId: string | null;
+  note: string;
+  fpsNum: number;
+  fpsDen: number;
+  totalFrames: number;
+  clipCount: number;
+  cueCount: number;
+  createdAt: string;
+}
+
+export interface CutState {
+  revision: CutRevision | null;
+  revisions: CutRevisionSummary[];
+}
+
+export interface CutClipInput {
+  key?: string;
+  shotId: string;
+  candidateId?: string | null;
+  inFrame?: number;
+  outFrame?: number;
+  durationFrames?: number;
+  shortageAction?: 'hold' | 'shorten';
+}
+
+export interface CutCueInput {
+  scope: 'clip' | 'sequence';
+  clipKey?: string;
+  startFrame: number;
+  endFrame: number;
+  text: string;
+  language?: string;
+}
+
+export interface CreateCutRevisionRequest {
+  parentRevisionId?: string | null;
+  note?: string;
+  fpsNum?: number;
+  fpsDen?: number;
+  clips: CutClipInput[];
+  cues?: CutCueInput[];
+}
+
+export interface MediaManifestClip {
+  clipOrder: number;
+  shotId: string;
+  shotNo: number;
+  title: string;
+  candidateId: string | null;
+  fileId: string | null;
+  mediaObjectId: string | null;
+  checksum: string | null;
+  contentType: string | null;
+  byteSize: number | null;
+  sourceInFrame: number;
+  sourceOutFrame: number;
+  holdFrames: number;
+  durationFrames: number;
+  targetInFrame: number;
+  targetOutFrame: number;
+  shortageFrames: number;
+}
+
+export interface MediaManifestCue {
+  startMs: number;
+  endMs: number;
+  sequenceStartFrame: number;
+  sequenceEndFrame: number;
+  text: string;
+  language: string;
+  scope: 'clip' | 'sequence';
+  clipOrder: number | null;
+}
+
+export interface MediaManifest {
+  revisionId: string;
+  revisionNo: number;
+  projectId: string;
+  fpsNum: number;
+  fpsDen: number;
+  totalFrames: number;
+  durationMs: number;
+  clips: MediaManifestClip[];
+  cues: MediaManifestCue[];
+}
+
+
