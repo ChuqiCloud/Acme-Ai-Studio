@@ -7,6 +7,7 @@ import { readFrozenQuote, type FrozenQuote } from './frozen-quote.js';
 import { buildBatchNodes } from './batch-confirm.js';
 import { verifyFrozenQuoteDispatch } from './dispatch.js';
 import { enqueueJobWithin } from './jobs.js';
+import { unitPrompt } from './prompt-builder.js';
 
 /**
  * P2-07 batch dispatch, progress, partial success and cancellation.
@@ -95,6 +96,8 @@ interface BatchNodeRow {
   output_slot: string; output_index: number | string; state: string; job_id: string | null;
   attempt_count: number | string; result_ref: string | null; result_checksum: string | null;
   error_code: string | null; blocked_reason: string | null;
+  /** Frozen from quote_node at dispatch; null only for batches created before P3-12b. */
+  prompt?: string | null; prompt_hash?: string | null;
 }
 
 function iso(value: string | Date | null): string | null {
@@ -320,6 +323,46 @@ interface QuoteItemPlan {
   operation: string;
   quantity: number;
   channel_id: string | null;
+  model_id: string | null;
+}
+
+/** Resolves the media references an image node needs: upstream skill outputs and bound assets. */
+async function resolveImageReferences(
+  tx: DbExecutor,
+  lazy: { quoteId: string; batchId: string; nodeKey: string },
+): Promise<string[]> {
+  const edges = await tx.query<{ slot: string; source: string; from_key: string; asset_revision_id: string | null }>(
+    "SELECT slot, source, from_key, asset_revision_id FROM quote_input WHERE quote_id = ? AND node_key = ? AND slot NOT LIKE 'after:%' ORDER BY slot ASC, from_key ASC",
+    [lazy.quoteId, lazy.nodeKey],
+  );
+  const refs: string[] = [];
+  const add = (ref: string): void => {
+    if (!refs.includes(ref)) refs.push(ref);
+  };
+  for (const edge of edges.rows) {
+    if (edge.source === 'skill') {
+      // Only image outputs become references: local text skills (shot notes, style guide) are
+      // never uploaded to an image route as if they were pictures.
+      const artifact = await tx.query<{ result_ref: string | null; content_type: string }>(
+        'SELECT j.result_ref AS result_ref, l.content_type AS content_type FROM artifact_lineage l JOIN job j ON j.id = l.job_id WHERE l.batch_id = ? AND l.node_key = ? ORDER BY l.unit_index ASC LIMIT 1',
+        [lazy.batchId, edge.from_key],
+      );
+      const row = artifact.rows[0];
+      if (row !== undefined && row.content_type.startsWith('image/') && typeof row.result_ref === 'string' && row.result_ref.length > 0) add(row.result_ref);
+      continue;
+    }
+    if (edge.source === 'asset' && edge.asset_revision_id !== null) {
+      const media = await tx.query<{ storage_key: string | null }>(
+        'SELECT pf.storage_key AS storage_key FROM asset_revision_media arm ' +
+          'JOIN media_object mo ON mo.id = arm.media_object_id JOIN project_file pf ON pf.id = mo.file_id ' +
+          "WHERE arm.asset_revision_id = ? AND mo.kind = 'image' ORDER BY arm.sort_order ASC, arm.media_object_id ASC LIMIT 1",
+        [edge.asset_revision_id],
+      );
+      const key = media.rows[0]?.storage_key;
+      if (typeof key === 'string' && key.length > 0) add('private://' + key);
+    }
+  }
+  return refs;
 }
 
 interface FirstFrameRef {
@@ -362,6 +405,7 @@ async function syncBatch(
   const { nodes, deps } = await readNodes(tx, batchId);
   const derived = deriveState(nodes, deps);
   const nowIso = options.now.toISOString();
+
   for (const node of derived.nodes) {
     const original = nodes.find((n) => n.node_key === node.node_key)!;
     if (node.state !== original.state || node.blocked_reason !== original.blocked_reason) {
@@ -371,9 +415,16 @@ async function syncBatch(
     }
   }
   const batch = (await tx.query<BatchRow>('SELECT * FROM batch WHERE id = ?', [batchId])).rows[0]!;
+  // Prompts and hashes are read from the frozen quote_node rows, never copied onto batch_node,
+  // so the batch stays bound to the exact quote that was confirmed.
+  const frozenNodes = new Map<string, { prompt: string | null; promptHash: string | null }>();
+  const frozenRows = await tx.query<{ node_key: string; prompt: string | null; prompt_hash: string | null }>(
+    'SELECT node_key, prompt, prompt_hash FROM quote_node WHERE quote_id = ?', [batch.quote_id],
+  );
+  for (const row of frozenRows.rows) frozenNodes.set(row.node_key, { prompt: row.prompt, promptHash: row.prompt_hash });
   if (options.enqueue) {
-    const items = await tx.query<{ node_key: string; operation: string; quantity: number | string; channel_id: string | null }>(
-      'SELECT node_key, operation, quantity, channel_id FROM quote_item WHERE quote_id = ?',
+    const items = await tx.query<{ node_key: string; operation: string; quantity: number | string; channel_id: string | null; model_id: string | null }>(
+      'SELECT node_key, operation, quantity, channel_id, model_id FROM quote_item WHERE quote_id = ?',
       [batch.quote_id],
     );
     const itemByNode = new Map<string, QuoteItemPlan>();
@@ -382,6 +433,7 @@ async function syncBatch(
         operation: row.operation,
         quantity: Number(row.quantity),
         channel_id: row.channel_id,
+        model_id: row.model_id,
       });
     }
     for (const node of derived.nodes) {
@@ -396,6 +448,16 @@ async function syncBatch(
         ? await resolveFirstFrame(tx, { quoteId: batch.quote_id, batchId, nodeKey: node.node_key })
         : null;
       let firstJobId: string | null = null;
+      // The model is the one frozen on the priced quote item, and the prompt is the node's frozen
+      // prompt (plus the deterministic unit suffix). Neither is derived from a credential or a
+      // user message here; a confirmed batch submits exactly what the frozen plan decided.
+      const model = item?.model_id ?? (isVideo ? 'mock-video' : isImage ? 'mock-image' : 'local-derive');
+      const frozen = frozenNodes.get(node.node_key);
+      const frozenPrompt = frozen?.prompt ?? node.skill_package_id + ':' + node.output_slot + ':' + String(node.output_index);
+      const promptDigest = frozen?.promptHash ?? null;
+      const references = isImage
+        ? await resolveImageReferences(tx, { quoteId: batch.quote_id, batchId, nodeKey: node.node_key })
+        : [];
       for (let unit = 0; unit < unitCount; unit += 1) {
         const job = await enqueueJobWithin(tx, {
           projectId,
@@ -420,11 +482,13 @@ async function syncBatch(
             // The first frame is the only image a video route receives, and it is fixed to the
             // artifact the frozen board node produced.
             ...(firstFrame === null ? {} : { firstFrameRef: firstFrame.ref, firstFrameChecksum: firstFrame.checksum, firstFrameArtifactId: firstFrame.artifactId }),
-            // The vendor adapter needs a model and a prompt to submit anything. Both are derived
-            // from the node itself, never from a credential or a user message, so a queued job
-            // carries only what the frozen plan already decided.
-            model: isVideo ? 'mock-video' : isImage ? 'mock-image' : 'local-derive',
-            prompt: node.skill_package_id + ':' + node.output_slot + ':' + String(node.output_index) + (unitCount > 1 ? ':' + String(unit) : ''),
+            model,
+            prompt: unitPrompt(frozenPrompt, node.output_slot, unit, unitCount),
+            // An image route receives the setting and references this node needs; a video route
+            // never receives references, operation or skill metadata (sent.prompt + firstFrame only).
+            ...(isImage && references.length > 0 ? { references } : {}),
+            ...(isImage ? { operation } : {}),
+            ...(promptDigest !== null ? { promptHash: promptDigest } : {}),
           },
           ...(item?.channel_id === null || item?.channel_id === undefined ? {} : { channelId: item.channel_id }),
           ...(batch.reservation_id === null ? {} : { reservationId: batch.reservation_id }),

@@ -173,7 +173,16 @@ test('P3-11 full chain: six built-in skills run end to end with lineage, first f
     assert.equal(motionSubmitted.length, 1, 'the video route was called once');
     const sent = motionSubmitted[0].request;
     assert.equal(sent.firstFrameUrl, boardRef, 'the video route received the board artifact as its first frame');
-    assert.equal(sent.prompt, 'builtin.motion:videoTake:0');
+    // The video route receives the resolved prompt built from frozen facts (skill directive,
+    // shot, scene and bound asset revisions), never the old skill:slot:index placeholder.
+    assert.equal(videoPayload.prompt, sent.prompt, 'the queued job carries the same resolved prompt the vendor received');
+    assert.match(sent.prompt, /^镜头试拍（builtin\.motion · videoTake · 5 秒）/);
+    assert.match(sent.prompt, /镜 1「镜头1」，景别 全景，运镜 固定，时长 5 秒/);
+    assert.match(sent.prompt, /- 场景：南岬 · 南岬灯塔 · 夜/);
+    assert.match(sent.prompt, /- 角色：阿遥（橙色风衣）/);
+    assert.match(sent.prompt, /- 场景：南岬灯塔（夜）/);
+    assert.equal(sent.prompt.includes('builtin.motion:videoTake:0'), false);
+    assert.equal(sent.model, 'm-videofirstrame', 'the vendor receives the priced quote item model, not mock-video');
     assert.equal(sent.references, undefined, 'no extra reference images were sent to the video route');
     assert.equal(sent.operation, undefined, 'no skill instructions were sent to the video route');
     const videoRow = bySlot.get('videoTake')[0];

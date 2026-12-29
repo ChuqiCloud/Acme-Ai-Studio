@@ -31,7 +31,7 @@ import { resolveEffectiveSkill } from './skills.js';
  *   that lands slightly above the card cannot fail settlement.
  */
 
-export const FROZEN_QUOTE_VERSION = '2026-12-28.p2-04';
+export const FROZEN_QUOTE_VERSION = '2026-12-29.p3-12b';
 export const DEFAULT_QUOTE_TTL_MINUTES = 30;
 export const MAX_QUOTE_TTL_MINUTES = 1440;
 /** Largest accepted buffer over the itemised total, in basis points (100% = 10000). */
@@ -86,6 +86,10 @@ export interface FrozenQuoteNode {
   permissions: string[];
   limits: Record<string, number>;
   maxStepAmount: number;
+  /** Resolved prompt frozen at quote time; null only for quotes created before P3-12b. */
+  prompt: string | null;
+  /** sha256 of prompt, bound into the frozen digest. */
+  promptHash: string | null;
 }
 
 export interface FrozenQuoteItem {
@@ -253,6 +257,8 @@ interface NodeRow {
   permissions: unknown;
   limits: unknown;
   max_step_amount: number | string;
+  prompt: string | null;
+  prompt_hash: string | null;
 }
 
 interface ItemRow {
@@ -631,6 +637,8 @@ async function readStoredQuote(db: DbExecutor, quoteId: string): Promise<FrozenQ
     permissions: parseJsonList(row.permissions),
     limits: parseJsonRecord(row.limits),
     maxStepAmount: toNumber(row.max_step_amount),
+    prompt: row.prompt ?? null,
+    promptHash: row.prompt_hash ?? null,
   }));
 
   const itemRows = await db.query<ItemRow>('SELECT * FROM quote_item WHERE quote_id = ? ORDER BY node_key ASC, output_index ASC', [quoteId]);
@@ -851,6 +859,7 @@ export async function freezeSkillQuote(db: Database, actor: Actor, input: Freeze
         entry.route.channelId, entry.route.region, entry.quantity, entry.unitAmount, entry.amount,
       ]),
       inputs: plan.edges.map((edge) => [edge.from, edge.to, edge.slot, edge.outputIndex, edge.source]),
+      prompts: priced.map((entry) => [entry.node.nodeKey, entry.node.promptHash]),
     }));
 
     await tx.query(
@@ -896,12 +905,12 @@ export async function freezeSkillQuote(db: Database, actor: Actor, input: Freeze
       await tx.query(
         'INSERT INTO quote_node (quote_id, node_key, ordinal, project_id, skill_package_id, skill_id, skill_release_id, ' +
           'skill_version, content_hash, output_slot, output_index, shot_id, reuse_key, scope, units, depends_on, ' +
-          'permissions, limits, max_step_amount) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          'permissions, limits, max_step_amount, prompt, prompt_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         [
           quoteId, node.nodeKey, node.ordinal, input.projectId, node.skillPackageId, node.skillId, node.releaseId,
           node.version, node.contentHash, node.outputSlot, node.outputIndex, node.shotId, node.reuseKey, node.scope,
           node.units, JSON.stringify(node.dependsOn), JSON.stringify(node.permissions), JSON.stringify(node.limits),
-          entry.amount,
+          entry.amount, node.prompt, node.promptHash,
         ],
       );
       const itemId = randomUUID();

@@ -5,6 +5,7 @@ import { DomainError } from './errors.js';
 import { requireProjectPermission } from './projects.js';
 import { listProjectSkills, resolveEffectiveSkill, type SkillReleaseRecord } from './skills.js';
 import { scopeClause, type ShotScopeRecord } from './shot-scope.js';
+import { buildNodePrompt, promptHash, type PromptAssetFact, type PromptSceneFact, type PromptShotFact } from './prompt-builder.js';
 
 /**
  * P2-10 deterministic Skill input/output compiler.
@@ -24,7 +25,7 @@ import { scopeClause, type ShotScopeRecord } from './shot-scope.js';
  * - dependency cycles are reported with the cycle path instead of silently collapsing.
  */
 
-export const SKILL_COMPILE_VERSION = '2026-12-28.p3-12';
+export const SKILL_COMPILE_VERSION = '2026-12-29.p3-12b';
 
 export const MAX_COMPILE_SKILLS = 12;
 export const MAX_COMPILE_SHOTS = 200;
@@ -112,6 +113,10 @@ export interface CompiledNode {
   overridden: boolean;
   /** Reason of the per-shot override that changed this node, when any. */
   overrideReason: string | null;
+  /** Resolved prompt the vendor route receives for this node, built from frozen facts only. */
+  prompt: string;
+  /** sha256 of prompt; the quote digest binds to it so an edit to a fact invalidates the quote. */
+  promptHash: string;
 }
 
 export interface CompileIssue {
@@ -178,6 +183,8 @@ interface ShotFacts {
   sceneKey: string | null;
   lookKey: string | null;
   characters: number;
+  /** Structured facts the prompt builder resolves; never the whole script. */
+  prompt: PromptShotFact;
 }
 
 function nonEmpty(value: unknown): value is string {
@@ -277,8 +284,11 @@ async function readShotFacts(
     where += ' AND id IN (' + wanted.map(() => '?').join(', ') + ')';
     params.push(...wanted);
   }
-  const rows = await db.query<{ id: string; shot_no: number | string; scene_id: string | null }>(
-    'SELECT id, shot_no, scene_id FROM shot ' + where + ' ORDER BY shot_no ASC, id ASC LIMIT ?',
+  const rows = await db.query<{
+    id: string; shot_no: number | string; scene_id: string | null; title: string; description: string;
+    shot_size: string | null; camera_move: string | null; duration_frames: number | string;
+  }>(
+    'SELECT id, shot_no, scene_id, title, description, shot_size, camera_move, duration_frames FROM shot ' + where + ' ORDER BY shot_no ASC, id ASC LIMIT ?',
     [...params, MAX_COMPILE_SHOTS + 1],
   );
   if (rows.rows.length > MAX_COMPILE_SHOTS) {
@@ -297,6 +307,36 @@ async function readShotFacts(
     list.push({ role: b.role, revisionId: b.asset_revision_id });
     byShot.set(b.shot_id, list);
   }
+  // Structured scene and asset facts resolved on the server, so the prompt a node freezes is
+  // built from the exact revisions the shot binds and never from client input.
+  const sceneIds = [...new Set(rows.rows.map((r) => r.scene_id).filter((id): id is string => typeof id === 'string'))];
+  const sceneById = new Map<string, PromptSceneFact>();
+  if (sceneIds.length > 0) {
+    const sceneRows = await db.query<{ id: string; title: string; location: string; time_of_day: string; description: string }>(
+      'SELECT id, title, location, time_of_day, description FROM scene WHERE project_id = ? AND id IN (' + sceneIds.map(() => '?').join(', ') + ')',
+      [input.projectId, ...sceneIds],
+    );
+    for (const scene of sceneRows.rows) {
+      sceneById.set(scene.id, { title: scene.title, location: scene.location, timeOfDay: scene.time_of_day, description: scene.description });
+    }
+  }
+  const revisionIds = [...new Set(bindings.rows.map((b) => b.asset_revision_id))];
+  const revisionById = new Map<string, PromptAssetFact>();
+  if (revisionIds.length > 0) {
+    const revisionRows = await db.query<{
+      id: string; asset_id: string; label: string; description: string; kind: string; name: string; asset_description: string;
+    }>(
+      'SELECT r.id AS id, r.asset_id AS asset_id, r.label AS label, r.description AS description, a.kind AS kind, a.name AS name, a.description AS asset_description ' +
+        'FROM asset_revision r JOIN asset a ON a.id = r.asset_id WHERE r.project_id = ? AND r.id IN (' + revisionIds.map(() => '?').join(', ') + ')',
+      [input.projectId, ...revisionIds],
+    );
+    for (const rev of revisionRows.rows) {
+      revisionById.set(rev.id, {
+        role: '', assetId: rev.asset_id, assetName: rev.name, assetDescription: rev.asset_description,
+        revisionId: rev.id, revisionLabel: rev.label, revisionDescription: rev.description,
+      });
+    }
+  }
   return rows.rows.map((row) => {
     const list = byShot.get(row.id) ?? [];
     const characters = list.filter((b) => b.role === 'character');
@@ -307,12 +347,28 @@ async function readShotFacts(
     const costume = costumes[0]?.revisionId ?? null;
     const lookKey = identity === null ? null : 'character:' + identity + '|costume:' + (costume ?? 'none');
     const sceneKey = scenes[0]?.revisionId ? 'scene:' + scenes[0].revisionId : (row.scene_id ? 'scene:' + row.scene_id : null);
+    const assets: PromptAssetFact[] = [];
+    for (const binding of list) {
+      const base = revisionById.get(binding.revisionId);
+      if (base !== undefined) assets.push({ ...base, role: binding.role });
+    }
     return {
       shotId: row.id,
       shotNo: toNumber(row.shot_no, 0),
       sceneKey,
       lookKey,
       characters: characters.length,
+      prompt: {
+        shotId: row.id,
+        shotNo: toNumber(row.shot_no, 0),
+        title: row.title,
+        description: row.description,
+        shotSize: row.shot_size,
+        cameraMove: row.camera_move,
+        durationFrames: toNumber(row.duration_frames, 125),
+        scene: row.scene_id !== null ? (sceneById.get(row.scene_id) ?? null) : null,
+        assets,
+      },
     };
   });
 }
@@ -838,7 +894,28 @@ export async function compileSkillPlan(
     });
   }
 
-  const nodes: CompiledNode[] = graph.nodes.map((node, ordinal) => ({
+  const projectRow = await db.query<{ name: string }>('SELECT name FROM project WHERE id = ?', [input.projectId]);
+  const projectName = projectRow.rows[0]?.name ?? '';
+  const shotByKey = new Map(shots.map((s) => [s.shotId, s]));
+  const nodes: CompiledNode[] = graph.nodes.map((node, ordinal) => {
+    const units = node.unitsOverride ?? node.shape.units;
+    const override = node.shot === null ? undefined : shotOverrides[node.shot.shotId];
+    const isVideo = node.shape.tools.some((tool) => tool.startsWith('video.')) || node.shape.release.kind === 'video';
+    const prompt = buildNodePrompt({
+      skill: {
+        packageId: node.shape.release.packageId, title: node.shape.release.title,
+        description: node.shape.release.description, outputSlot: node.shape.output, scope: node.shape.scope,
+      },
+      shot: node.shot === null ? null : (shotByKey.get(node.shot.shotId)?.prompt ?? null),
+      range: shots.map((s) => s.prompt),
+      projectName,
+      units,
+      unitsUnit: isVideo ? '秒' : node.shape.release.kind === 'image' ? '张' : '',
+      outputIndex: node.outputIndex,
+      durationSeconds: isVideo && node.unitsOverride !== null ? node.unitsOverride : null,
+      overrideReason: override?.reason ?? null,
+    });
+    return {
     nodeKey: node.nodeKey,
     ordinal,
     skillPackageId: node.shape.release.packageId,
@@ -864,7 +941,10 @@ export async function compileSkillPlan(
     reusedAsset: node.reusedAsset,
     overridden: node.unitsOverride !== null,
     overrideReason: node.overrideReason,
-  }));
+    prompt,
+    promptHash: promptHash(prompt),
+    };
+  });
 
   // Shared counting is what makes a quote legible: a batch node used by three shots is charged
   // once, and the count only includes shots that really consume it through a data slot.
@@ -885,7 +965,7 @@ export async function compileSkillPlan(
     scriptRevisionId: input.scriptRevisionId ?? null,
     shotIds: shots.map((s) => s.shotId),
     selection: selection.map((s) => [s.packageId, s.releaseId, s.version, s.contentHash]),
-    nodes: nodes.map((n) => [n.nodeKey, n.ordinal, n.skillPackageId, n.releaseId, n.reuseKey, n.outputSlot, n.outputIndex, n.shotId, n.dependsOn, n.units]),
+    nodes: nodes.map((n) => [n.nodeKey, n.ordinal, n.skillPackageId, n.releaseId, n.reuseKey, n.outputSlot, n.outputIndex, n.shotId, n.dependsOn, n.units, n.promptHash]),
     edges: graph.edges.map((e) => [e.from, e.to, e.slot, e.outputIndex, e.source]),
     externalInputs,
     shotOverrides: Object.keys(shotOverrides).sort().map((shotId) => {

@@ -4696,7 +4696,7 @@ export function buildOpenApi(version: string) {
         },
         CompiledSkillNode: {
           type: 'object', additionalProperties: false,
-          required: ['nodeKey', 'ordinal', 'skillPackageId', 'skillId', 'releaseId', 'version', 'contentHash', 'title', 'kind', 'scope', 'units', 'shotId', 'shotNo', 'reuseKey', 'outputSlot', 'outputIndex', 'tools', 'limits', 'permissions', 'requires', 'dependsOn', 'missingInputs', 'reusedAsset', 'overridden', 'overrideReason'],
+          required: ['nodeKey', 'ordinal', 'skillPackageId', 'skillId', 'releaseId', 'version', 'contentHash', 'title', 'kind', 'scope', 'units', 'shotId', 'shotNo', 'reuseKey', 'outputSlot', 'outputIndex', 'tools', 'limits', 'permissions', 'requires', 'dependsOn', 'missingInputs', 'reusedAsset', 'overridden', 'overrideReason', 'prompt', 'promptHash'],
           properties: {
             nodeKey: { type: 'string' },
             ordinal: { type: 'integer', minimum: 0 },
@@ -4723,6 +4723,8 @@ export function buildOpenApi(version: string) {
             reusedAsset: { type: 'boolean' },
             overridden: { type: 'boolean' },
             overrideReason: { type: ['string', 'null'] },
+            prompt: { type: 'string', description: 'Resolved prompt the vendor route receives for this node.' },
+            promptHash: { type: 'string', description: 'sha256 of prompt; bound into the plan and quote digests.' },
           },
         },
         CompiledSkillEdge: {
@@ -4836,7 +4838,7 @@ export function buildOpenApi(version: string) {
         },
         FrozenQuoteNode: {
           type: 'object', additionalProperties: false,
-          required: ['nodeKey', 'ordinal', 'skillPackageId', 'skillId', 'skillReleaseId', 'skillVersion', 'contentHash', 'outputSlot', 'outputIndex', 'shotId', 'reuseKey', 'scope', 'units', 'dependsOn', 'permissions', 'limits', 'maxStepAmount'],
+          required: ['nodeKey', 'ordinal', 'skillPackageId', 'skillId', 'skillReleaseId', 'skillVersion', 'contentHash', 'outputSlot', 'outputIndex', 'shotId', 'reuseKey', 'scope', 'units', 'dependsOn', 'permissions', 'limits', 'maxStepAmount', 'prompt', 'promptHash'],
           properties: {
             nodeKey: { type: 'string' }, ordinal: { type: 'integer', minimum: 0 },
             skillPackageId: { type: 'string' }, skillId: { type: 'string' },
@@ -4849,6 +4851,8 @@ export function buildOpenApi(version: string) {
             permissions: { type: 'array', items: { type: 'string' } },
             limits: { type: 'object', additionalProperties: { type: 'integer' } },
             maxStepAmount: { type: 'integer', minimum: 0 },
+            prompt: { type: ['string', 'null'], description: 'Prompt frozen at quote time; null only for quotes created before P3-12b.' },
+            promptHash: { type: ['string', 'null'], description: 'sha256 of prompt, bound into the frozen quote digest.' },
           },
         },
         FrozenQuoteItem: {

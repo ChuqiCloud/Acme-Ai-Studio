@@ -174,7 +174,7 @@ test('P2-04 API: frozen quote prices every node on the server, deterministically
     assert.equal(quote.status, 'open');
     assert.equal(quote.permissionVersion, 13);
     assert.equal(quote.egressPolicy, 'external_allowed');
-    assert.equal(quote.skillCompileVersion, '2026-12-28.p3-12');
+    assert.equal(quote.skillCompileVersion, '2026-12-29.p3-12b');
     assert.equal(quote.budgetLimitAtQuote, 100000);
     assert.equal(quote.committedAtQuote, 0);
     assert.equal(quote.availableAtQuote, 100000);
