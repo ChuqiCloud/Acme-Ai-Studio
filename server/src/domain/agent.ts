@@ -707,7 +707,7 @@ function buildRawTools(ctx: ToolTurnContext): RawTool[] {
           projectId,
           ...(typeof args.intent === 'string' ? { intent: args.intent } : {}),
           ...(requested.length > 0 ? { requestedPackageIds: requested } : {}),
-          shotCount: scope.shotIds.length,
+          shotIds: scope.shotIds,
         });
         return {
           result: {

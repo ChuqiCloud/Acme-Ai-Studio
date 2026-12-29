@@ -1155,12 +1155,25 @@ export async function buildProjectContextSnapshot(
   );
   // Skill metadata for the context: bounded, metadata-only, and only packages this project can
   // actually use. A package whose body is disabled never appears here at all.
-  const usableSkills = await db.query<{ package_id: string; title: string; kind: string; scope: string; provides: unknown; requires: unknown; version: string }>(
-    "SELECT package_id, title, kind, scope, provides, requires, version FROM skill_release WHERE status = 'published' ORDER BY package_id ASC, version DESC",
+  // Same visibility rules as listProjectSkills: a built-in package is usable as published, a team
+  // package only through an active grant (or a pin to that exact release). A package nobody granted
+  // this project must not appear in the context, or the model would plan work it cannot price.
+  const usableSkills = await db.query<{ id: string; package_id: string; title: string; kind: string; scope: string; provides: unknown; requires: unknown; version: string; origin: string; granted: number | string | null; pinned: number | string | null }>(
+    "SELECT r.id, r.package_id, r.title, r.kind, r.scope, r.provides, r.requires, r.version, r.origin, " +
+      "(SELECT COUNT(*) FROM skill_grant g WHERE g.release_id = r.id AND g.project_id = ? AND g.status = 'active') AS granted, " +
+      "(SELECT COUNT(*) FROM skill_pin sp WHERE sp.project_id = ? AND sp.package_id = r.package_id AND sp.release_id = r.id) AS pinned " +
+      "FROM skill_release r WHERE r.status = 'published' ORDER BY r.package_id ASC, r.version DESC, r.id ASC",
+    [input.projectId, input.projectId],
   );
   const skillByPackage = new Map<string, ProjectContextSnapshot['skills'][number]>();
+  const pinnedPackages = new Set<string>();
   for (const row of usableSkills.rows) {
-    if (skillByPackage.has(row.package_id)) continue;
+    const visible = row.origin === 'builtin' || toNumber(row.granted ?? 0) > 0 || toNumber(row.pinned ?? 0) > 0;
+    if (!visible) continue;
+    // A pin wins over the newest usable release, exactly as the effective-release resolver does.
+    const isPinned = toNumber(row.pinned ?? 0) > 0;
+    if (skillByPackage.has(row.package_id) && (!isPinned || pinnedPackages.has(row.package_id))) continue;
+    if (isPinned) pinnedPackages.add(row.package_id);
     skillByPackage.set(row.package_id, {
       packageId: row.package_id,
       title: row.title,
