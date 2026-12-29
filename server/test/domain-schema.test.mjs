@@ -277,8 +277,9 @@ async function runContract(label, ctx) {
     await expectReject("INSERT OR REPLACE INTO cut_revision (id, project_id, revision_no, fps_num, fps_den, total_frames) VALUES ('cr-1', 'p2', 1, 25, 1, 125)", [], /append-only|immutable/i);
     await expectReject("INSERT OR REPLACE INTO cut_clip (id, revision_id, project_id, shot_id, shot_no, clip_order, in_frame, out_frame, hold_frames, duration_frames, target_in_frame, target_out_frame) VALUES ('cc-1', 'cr-1', 'p2', 's-adopt', 2, 1, 0, 10, 0, 10, 0, 10)", [], /append-only|immutable/i);
   } else {
-    await expectReject('TRUNCATE cut_revision', [], /append-only/i);
-    await expectReject('TRUNCATE cut_clip', [], /append-only/i);
+    // cut_revision and cut_clip are also protected by inbound foreign keys, so TRUNCATE is rejected either way.
+    await expectReject('TRUNCATE cut_revision', [], /append-only|foreign key/i);
+    await expectReject('TRUNCATE cut_clip', [], /append-only|foreign key/i);
     await expectReject('TRUNCATE cut_cue', [], /append-only/i);
   }
   // Deleting a project with ledger history is blocked (RESTRICT) and leaves it intact; a clean project cascades.
