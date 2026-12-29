@@ -1,0 +1,1137 @@
+﻿Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	﻿2026-12-29T02:50:13.4788730Z ##[group]Run npm test
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:13.4789009Z ^[[36;1mnpm test^[[0m
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:13.4817717Z shell: /usr/bin/bash -e {0}
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:13.4818222Z env:
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:13.4818699Z   DATABASE_URL: ***127.0.0.1:5432/acme_test
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:13.4819020Z   LOG_LEVEL: warn
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:13.4819254Z ##[endgroup]
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:13.5517093Z 
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:13.5517551Z > @acme/server@0.1.0 test
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:13.5518028Z > node --test "test/*.test.mjs"
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:13.5518252Z 
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:13.5973597Z TAP version 13
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:13.8056458Z # (node:2879) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:13.8077663Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.1186979Z # Subtest: P2-09: the instance switch refuses new turns without touching history or money
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.1187918Z ok 1 - P2-09: the instance switch refuses new turns without touching history or money
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.1188708Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.1189011Z   duration_ms: 361.035994
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.1189409Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.1189716Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.3473177Z # Subtest: P2-09: audit rows never store the prompt body and metrics count calls and turns
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.3474333Z ok 2 - P2-09: audit rows never store the prompt body and metrics count calls and turns
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.3481519Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.3482401Z   duration_ms: 230.017425
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.3482868Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.3483273Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5654833Z # Subtest: P2-09: retention prunes telemetry only and leaves audit, conversations and plans intact
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5671570Z ok 3 - P2-09: retention prunes telemetry only and leaves audit, conversations and plans intact
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5672573Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5672974Z   duration_ms: 218.091634
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5673839Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5674368Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5797484Z # Subtest: liveness answers 200 and echoes a well-formed request id only
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5798968Z ok 4 - liveness answers 200 and echoes a well-formed request id only
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5800033Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5800492Z   duration_ms: 55.275009
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5800941Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5801345Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5801952Z # Subtest: readiness reports not_configured, ok and unavailable explicitly
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5802672Z ok 5 - readiness reports not_configured, ok and unavailable explicitly
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5803354Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5803785Z   duration_ms: 7.16145
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5824572Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5825298Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5826121Z # Subtest: unknown routes and malformed JSON use the shared error envelope
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5827312Z ok 6 - unknown routes and malformed JSON use the shared error envelope
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5834006Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5834728Z   duration_ms: 9.011182
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5835364Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5835762Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5836517Z # Subtest: openapi document is 3.1 and lists probes plus the error schema
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5837291Z ok 7 - openapi document is 3.1 and lists probes plus the error schema
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5837769Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5838106Z   duration_ms: 17.239353
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5838531Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5839043Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5855598Z # Subtest: actual request logs are scrubbed: no bearer token, api key or prompt text reaches the sink
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5857309Z ok 8 - actual request logs are scrubbed: no bearer token, api key or prompt text reaches the sink
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5858027Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5858494Z   duration_ms: 24.801369
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5858921Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5859288Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5860596Z # {"level":30,"time":1798512613894,"pid":2880,"hostname":"ip-10-0-137-70","requestId":"3c2fd1c4-193c-4b98-a2b0-5ac9f111587c","prompt":"[redacted]","authorization":"[redacted]","msg":"default stream line"}
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5863054Z # {"level":30,"time":1798512613897,"pid":2880,"hostname":"ip-10-0-137-70","requestId":"3c2fd1c4-193c-4b98-a2b0-5ac9f111587c","method":"GET","route":"/v1/_default-probe","url":"/v1/_default-probe","statusCode":200,"durationMs":3,"msg":"request completed"}
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5864727Z # Subtest: the default logger path (no injected sink) also writes scrubbed lines to stdout
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5872930Z ok 9 - the default logger path (no injected sink) also writes scrubbed lines to stdout
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5873864Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5874606Z   duration_ms: 15.263833
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5875033Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5875459Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5876161Z # Subtest: log scrubbing removes bearer tokens, api keys, signed URLs and prompt fields
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5877375Z ok 10 - log scrubbing removes bearer tokens, api keys, signed URLs and prompt fields
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5878025Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5878442Z   duration_ms: 0.279486
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5878844Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.5879274Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.6386078Z # (node:2886) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.6391034Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.6392265Z # Subtest: P3-03 API: licence and finalization append only and the latest row is effective
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.6393267Z ok 11 - P3-03 API: licence and finalization append only and the latest row is effective
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.6393961Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.6394392Z   duration_ms: 523.848712
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.6394868Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.6395291Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.6396015Z # Subtest: P3-03 API: a reviewer can read governance but cannot change it, and a non-member sees FORBIDDEN
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.6397279Z ok 12 - P3-03 API: a reviewer can read governance but cannot change it, and a non-member sees FORBIDDEN
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.6397922Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.6398310Z   duration_ms: 484.01057
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.6398804Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.6399199Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.8293282Z # Subtest: P3-03 domain: internal_only allows internal routes while revoked blocks every route
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.8297326Z ok 13 - P3-03 domain: internal_only allows internal routes while revoked blocks every route
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.8297833Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.8298278Z   duration_ms: 190.366096
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.8298579Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.8298793Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:15.0484282Z # Subtest: P3-03 API: internal_only blocks the asset-reading node at dispatch and restoring clears it
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:15.0497971Z ok 14 - P3-03 API: internal_only blocks the asset-reading node at dispatch and restoring clears it
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:15.0498798Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:15.0499418Z   duration_ms: 220.076192
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:15.0500003Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:15.0500495Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:15.7611890Z # (node:2911) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:15.7637330Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:15.7653340Z # Subtest: sqlite: P2-07 concurrent settlement dispatches each node exactly once
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:15.7677451Z ok 15 - sqlite: P2-07 concurrent settlement dispatches each node exactly once
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:15.7678073Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:15.7678602Z   duration_ms: 395.187577
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:15.7679061Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:15.7679491Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:15.7680170Z # Subtest: postgres: P2-07 concurrent sibling settlement dispatches each node exactly once
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:15.7681089Z ok 16 - postgres: P2-07 concurrent sibling settlement dispatches each node exactly once
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:15.7681733Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:15.7682108Z   duration_ms: 1276.264523
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:15.7682607Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:15.7683008Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:15.7997364Z # (node:2945) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:15.8007428Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:15.8027347Z # Subtest: P2-05 API: one confirmation reserves the whole batch, replays and refuses a second key or another quote
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:15.8029618Z ok 17 - P2-05 API: one confirmation reserves the whole batch, replays and refuses a second key or another quote
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:15.8030238Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:15.8030649Z   duration_ms: 729.506247
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:15.8031070Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:15.8031430Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:15.8031863Z # Subtest: P2-05 API: authority and input checks
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:15.8032322Z ok 18 - P2-05 API: authority and input checks
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:15.8032624Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:15.8032866Z   duration_ms: 453.891682
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:15.8033109Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:15.8033336Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:16.7489083Z # Subtest: P2-05 API: expired, cancelled, rate-changed, policy-changed and short-budget quotes are refused with located differences
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:16.7508048Z ok 19 - P2-05 API: expired, cancelled, rate-changed, policy-changed and short-budget quotes are refused with located differences
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:16.7514569Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:16.7515178Z   duration_ms: 947.884143
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:16.7516029Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:16.7516782Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.2274245Z # Subtest: P2-05 API: concurrent double-click with the same key reserves once
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.2296967Z ok 20 - P2-05 API: concurrent double-click with the same key reserves once
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.2297835Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.2298239Z   duration_ms: 481.504198
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.2298665Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.2299057Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.2428592Z # (node:2957) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.2431574Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.2433306Z # Subtest: P2-07 API: a confirmed batch schedules in dependency order and reports整批 progress
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.2434366Z ok 21 - P2-07 API: a confirmed batch schedules in dependency order and reports整批 progress
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.2434947Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.2435360Z   duration_ms: 543.023286
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.2435802Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.2436217Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.2437114Z # Subtest: P2-07 API: a failed node blocks only its dependants and keeps the successful candidates
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.2438074Z ok 22 - P2-07 API: a failed node blocks only its dependants and keeps the successful candidates
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.2438740Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.2439159Z   duration_ms: 285.565244
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.2439586Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.2439950Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.2440776Z # Subtest: P2-07 API: cancelling stops only unsubmitted work, keeps produced candidates and promises no refund
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.2441929Z ok 23 - P2-07 API: cancelling stops only unsubmitted work, keeps produced candidates and promises no refund
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.2442581Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.2443038Z   duration_ms: 257.225338
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.2443446Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.2443850Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.2444673Z # Subtest: P2-07 API: an unconfirmed quote has no batch, a non-member sees nothing and the schema keeps a succeeded node final
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.2447766Z ok 24 - P2-07 API: an unconfirmed quote has no batch, a non-member sees nothing and the schema keeps a succeeded node final
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.2462976Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.2463443Z   duration_ms: 323.574854
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.2463937Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.2464313Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5128510Z # (node:2971) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5158092Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5159498Z # Subtest: P2-07 worker: a finished job settles its batch node and the next node is scheduled
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5161496Z ok 25 - P2-07 worker: a finished job settles its batch node and the next node is scheduled
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5162284Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5162584Z   duration_ms: 451.823969
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5162944Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5163251Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5163864Z # Subtest: P2-07 worker: a failed job settles the node, blocks its dependants and keeps the rest
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5164703Z ok 26 - P2-07 worker: a failed job settles the node, blocks its dependants and keeps the rest
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5165203Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5165542Z   duration_ms: 205.771919
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5165869Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5166180Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5166919Z # Subtest: P2-07 repair: a node stranded by a crash is settled from its terminal job
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5167666Z ok 27 - P2-07 repair: a node stranded by a crash is settled from its terminal job
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5168169Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5168468Z   duration_ms: 213.143507
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5168722Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5168951Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5169374Z # Subtest: P3-03 worker: a revoked asset licence blocks the node and nothing is sent to the vendor
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5170194Z ok 28 - P3-03 worker: a revoked asset licence blocks the node and nothing is sent to the vendor
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5170876Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5171212Z   duration_ms: 240.512549
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5171532Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5171825Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5172434Z # Subtest: P3-03 worker: internal_only licence blocks external routes before any vendor call
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5173180Z ok 29 - P3-03 worker: internal_only licence blocks external routes before any vendor call
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5173697Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5174021Z   duration_ms: 259.898135
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5174363Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5174669Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5175205Z # Subtest: P3-03 worker: revoking the confirming member permission blocks pending nodes
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5175971Z ok 30 - P3-03 worker: revoking the confirming member permission blocks pending nodes
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5176609Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5177233Z   duration_ms: 303.207541
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5177713Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5178030Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5307988Z # (node:2983) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5308804Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5309750Z # Subtest: budget API: quote -> confirm (idempotent) -> settle -> release -> ledger with shared error envelope
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5310619Z ok 31 - budget API: quote -> confirm (idempotent) -> settle -> release -> ledger with shared error envelope
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5311195Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5311565Z   duration_ms: 234.594512
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5311904Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5312247Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5312810Z # Subtest: budget API: malformed bodies and quote lookup errors use the shared envelope
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5313642Z ok 32 - budget API: malformed bodies and quote lookup errors use the shared envelope
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5314130Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5314475Z   duration_ms: 111.977534
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5314805Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:17.5315083Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0861990Z # (node:2995) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0865084Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0865989Z # Subtest: sqlite: P1-07 budget, reservations and ledger contract (local default driver)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0867464Z ok 33 - sqlite: P1-07 budget, reservations and ledger contract (local default driver)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0868105Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0868574Z   duration_ms: 79.564687
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0868992Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0869722Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0870324Z # Subtest: postgres: P1-07 budget, reservations and ledger contract (online / CI driver)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0871338Z ok 34 - postgres: P1-07 budget, reservations and ledger contract (online / CI driver)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0871999Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0872452Z   duration_ms: 906.422901
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0872885Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0873293Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0942940Z # (node:3008) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0951027Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0952096Z # Subtest: admin channels API: admin-only access, masked credentials, rotation/disable audit, rate history, capabilities
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0953264Z ok 35 - admin channels API: admin-only access, masked credentials, rotation/disable audit, rate history, capabilities
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0953926Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0954399Z   duration_ms: 307.889977
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0954773Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0955117Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0955697Z # Subtest: admin channels API: plaintext credentials never appear in request logs
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0956597Z ok 36 - admin channels API: plaintext credentials never appear in request logs
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0957185Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0957541Z   duration_ms: 127.918334
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0957938Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0958358Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0958923Z # Subtest: secrets: AES-256-GCM box round-trip, AAD binding and env key file generation
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0960127Z ok 37 - secrets: AES-256-GCM box round-trip, AAD binding and env key file generation
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0960685Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0961042Z   duration_ms: 3.1368
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0961420Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0961826Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.7995637Z # (node:3020) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.7997017Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.7997959Z # Subtest: sqlite: P1-05 channels, encrypted credentials, capabilities and versioned rate cards contract
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.7998845Z ok 38 - sqlite: P1-05 channels, encrypted credentials, capabilities and versioned rate cards contract
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.7999313Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.7999660Z   duration_ms: 165.387085
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.8000008Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.8000325Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.8001002Z # Subtest: postgres: P1-05 channels, encrypted credentials, capabilities and versioned rate cards contract
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.8002049Z ok 39 - postgres: P1-05 channels, encrypted credentials, capabilities and versioned rate cards contract
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.8002644Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.8003007Z   duration_ms: 1050.052418
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.8003316Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.8003602Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.8133330Z # (node:3037) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.8134366Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.8157414Z # Subtest: content API: episodes, scenes, scripts, shots with optimistic concurrency, assets and media objects
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.8161799Z ok 40 - content API: episodes, scenes, scripts, shots with optimistic concurrency, assets and media objects
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.8172606Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.8174036Z   duration_ms: 444.235031
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.8174454Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.8174782Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.8175166Z # Subtest: content API: cross-project isolation hides ids and blocks non-members
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.8175657Z ok 41 - content API: cross-project isolation hides ids and blocks non-members
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.8176037Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.8176444Z   duration_ms: 194.344226
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.8186922Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.8187485Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:19.4993927Z # (node:3049) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:19.4994981Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:19.4996196Z # Subtest: sqlite: P1-03 content, revisions, assets and media contract
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:19.4997278Z ok 42 - sqlite: P1-03 content, revisions, assets and media contract
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:19.4997831Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:19.5009445Z   duration_ms: 211.598548
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:19.5010597Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:19.5011389Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:19.5012023Z # Subtest: postgres: P1-03 content, revisions, assets and media contract
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:19.5012780Z ok 43 - postgres: P1-03 content, revisions, assets and media contract
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:19.5013308Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:19.5013647Z   duration_ms: 1133.635328
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:19.5014105Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:19.5014476Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:19.5603592Z # (node:3071) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:19.5612283Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:19.5613541Z # Subtest: conversation API: project ACL, idempotent submissions, streaming events and plan acceptance
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:19.5615134Z ok 44 - conversation API: project ACL, idempotent submissions, streaming events and plan acceptance
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:19.5615824Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:19.5616099Z   duration_ms: 580.868826
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:19.5616582Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:19.5616974Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:19.5617610Z # Subtest: conversation API: internal_only project blocks an external planning route with EGRESS_BLOCKED
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:19.5618552Z ok 45 - conversation API: internal_only project blocks an external planning route with EGRESS_BLOCKED
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:19.5619468Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:19.5620042Z   duration_ms: 180.499967
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:19.5620430Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:19.5620732Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6210163Z # (node:3083) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6238403Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6247792Z # Subtest: sqlite: P2-01 conversation store, event log, plans and planning configuration contract
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6248896Z ok 46 - sqlite: P2-01 conversation store, event log, plans and planning configuration contract
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6249634Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6250060Z   duration_ms: 291.566066
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6250494Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6250908Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6251561Z # Subtest: postgres: P2-01 conversation store, event log, plans and planning configuration contract
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6252424Z ok 47 - postgres: P2-01 conversation store, event log, plans and planning configuration contract
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6253033Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6253402Z   duration_ms: 1325.626314
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6253831Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6254236Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6329730Z # Subtest: migrations apply once, are idempotent, and create the skeleton tables
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6338298Z not ok 48 - migrations apply once, are idempotent, and create the skeleton tables
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6339017Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6339446Z   duration_ms: 962.335434
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6339854Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6340495Z   location: '/home/runner/work/Acme-Ai-Studio/Acme-Ai-Studio/server/test/db.test.mjs:27:1'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6341191Z   failureType: 'testCodeFailure'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6341632Z   error: |-
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6342131Z     Expected values to be strictly deep-equal:
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6342585Z     + actual - expected
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6342995Z     ... Skipped lines
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6343414Z     
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6343773Z       [
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6344147Z         '0001_init',
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6344581Z         '0002_p1_domain',
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6345003Z         '0003_p1_jobs',
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6345663Z         '0004_p1_identity',
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6346059Z     ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6346674Z         '0016_p2_agent_safety',
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6347395Z     +   '0017_p3_asset_governance'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6347886Z       ]
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6348246Z     
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6348590Z   code: 'ERR_ASSERTION'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6349047Z   name: 'AssertionError'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6349438Z   expected:
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6349811Z     0: '0001_init'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6350219Z     1: '0002_p1_domain'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6350612Z     2: '0003_p1_jobs'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6351033Z     3: '0004_p1_identity'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6351461Z     4: '0005_p1_content'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6351890Z     5: '0006_p1_media'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6352312Z     6: '0007_p1_channels'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6352717Z     7: '0008_p1_egress'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6353109Z     8: '0009_p1_skills'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6353576Z     9: '0010_p2_conversations'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6354011Z     10: '0011_p2_plan_schema'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6354436Z     11: '0012_p2_shot_scope'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6354904Z     12: '0013_p2_frozen_quote'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6355300Z     13: '0014_p2_requote'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6355692Z     14: '0015_p2_batch'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6356186Z     15: '0016_p2_agent_safety'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6356973Z   actual:
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6357357Z     0: '0001_init'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6357757Z     1: '0002_p1_domain'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6358176Z     2: '0003_p1_jobs'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6358566Z     3: '0004_p1_identity'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6359013Z     4: '0005_p1_content'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6359394Z     5: '0006_p1_media'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6359830Z     6: '0007_p1_channels'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6360236Z     7: '0008_p1_egress'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6360662Z     8: '0009_p1_skills'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6361170Z     9: '0010_p2_conversations'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6361605Z     10: '0011_p2_plan_schema'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6362087Z     11: '0012_p2_shot_scope'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6362518Z     12: '0013_p2_frozen_quote'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6362918Z     13: '0014_p2_requote'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6363368Z     14: '0015_p2_batch'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6363766Z     15: '0016_p2_agent_safety'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6364235Z     16: '0017_p3_asset_governance'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6364863Z   operator: 'deepStrictEqual'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6365285Z   stack: |-
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6365740Z     file:///home/runner/work/Acme-Ai-Studio/Acme-Ai-Studio/server/test/db.test.mjs:30:12
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6366577Z     process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6367568Z     async withSchema (file:///home/runner/work/Acme-Ai-Studio/Acme-Ai-Studio/server/test/db.test.mjs:19:5)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6368478Z     async TestContext.<anonymous> (file:///home/runner/work/Acme-Ai-Studio/Acme-Ai-Studio/server/test/db.test.mjs:28:3)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6369178Z     async Test.run (node:internal/test_runner/test:1054:7)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6369729Z     async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6370091Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6370491Z # Subtest: an upgrade keeps existing data and a changed checksum aborts startup
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6370955Z ok 49 - an upgrade keeps existing data and a changed checksum aborts startup
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6371710Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6372005Z   duration_ms: 68.838046
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6372352Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.6372616Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.7120450Z # (node:3133) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.7122393Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.7123332Z # Subtest: P2-12 API: a confirmed chain verifies versions, licences, output ordinals and step ceilings
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.7125518Z ok 50 - P2-12 API: a confirmed chain verifies versions, licences, output ordinals and step ceilings
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.7126108Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.7185292Z   duration_ms: 446.51964
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.7186178Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.7186728Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.7187344Z # Subtest: P2-12 API: a version switch blocks only the affected nodes and asks for a re-quote
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.7188412Z ok 51 - P2-12 API: a version switch blocks only the affected nodes and asks for a re-quote
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.7188989Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.7189288Z   duration_ms: 217.257594
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.7189674Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.7190017Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.7190655Z # Subtest: P2-12 API: revoking a grant stops the unpublished nodes and a deleted asset revision is located
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.7191665Z ok 52 - P2-12 API: revoking a grant stops the unpublished nodes and a deleted asset revision is located
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.7192246Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.7192561Z   duration_ms: 216.476332
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.7192946Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.7193247Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.7193995Z # Subtest: P2-12 API: paused route and tightened egress block with a fixed code, and a duplicate verify is not billed
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.7195041Z ok 53 - P2-12 API: paused route and tightened egress block with a fixed code, and a duplicate verify is not billed
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.7195731Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.7196052Z   duration_ms: 227.233765
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.7196623Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.7196920Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.0078481Z # Subtest: P2-12 API: an unconfirmed quote, a non-member and a cross-project id are refused
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.0094277Z ok 54 - P2-12 API: an unconfirmed quote, a non-member and a cross-project id are refused
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.0095008Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.0095477Z   duration_ms: 296.542815
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.0096214Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.0096791Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.8769442Z # (node:3159) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.8777715Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.8778817Z # Subtest: sqlite: P1 domain tables contract (local default driver)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.8779636Z ok 55 - sqlite: P1 domain tables contract (local default driver)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.8780421Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.8780841Z   duration_ms: 120.10458
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.8781331Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.8781694Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.8782259Z # Subtest: postgres: P1 domain tables contract (online / CI driver)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.8783096Z not ok 56 - postgres: P1 domain tables contract (online / CI driver)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.8783622Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.8784023Z   duration_ms: 1081.90705
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.8784472Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.8785193Z   location: '/home/runner/work/Acme-Ai-Studio/Acme-Ai-Studio/server/test/domain-schema.test.mjs:225:1'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.8785947Z   failureType: 'testCodeFailure'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.8787163Z   error: "Missing expected rejection: postgres: expected rejection for DELETE FROM asset_revision_license WHERE id = 'lic-1'"
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.8788058Z   code: 'ERR_ASSERTION'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.8788530Z   name: 'AssertionError'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.8788971Z   expected:
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.8789345Z   operator: 'rejects'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.8789786Z   stack: |-
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.8790381Z     process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.8791379Z     async expectReject (file:///home/runner/work/Acme-Ai-Studio/Acme-Ai-Studio/server/test/domain-schema.test.mjs:24:5)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.8792469Z     async runContract (file:///home/runner/work/Acme-Ai-Studio/Acme-Ai-Studio/server/test/domain-schema.test.mjs:173:3)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.8793601Z     async TestContext.<anonymous> (file:///home/runner/work/Acme-Ai-Studio/Acme-Ai-Studio/server/test/domain-schema.test.mjs:232:5)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.8794546Z     async Test.run (node:internal/test_runner/test:1054:7)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.8795250Z     async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.8796183Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.8957851Z # (node:3165) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.8959797Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.8960822Z # Subtest: egress API: project policy read/change permissions, revisions and events
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.8966650Z ok 57 - egress API: project policy read/change permissions, revisions and events
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.8968831Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.8981627Z   duration_ms: 532.608788
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.9017062Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.9017501Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.9047383Z # Subtest: egress API: route classification admin flow, allowed routes, quote and confirm blocking
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.9058185Z ok 58 - egress API: route classification admin flow, allowed routes, quote and confirm blocking
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.9058795Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.9059298Z   duration_ms: 212.454178
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.9059663Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.9060060Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.9060598Z # Subtest: egress API: capability gating via HTTP admin routes and channel zone freeze
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.9061296Z ok 59 - egress API: capability gating via HTTP admin routes and channel zone freeze
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.9061821Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.9062135Z   duration_ms: 188.799984
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.9062581Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.9062959Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:22.6305621Z # (node:3184) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:22.6307327Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:22.6308458Z # Subtest: sqlite: P1-06 project egress policy and route classification contract (local default driver)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:22.6309469Z ok 60 - sqlite: P1-06 project egress policy and route classification contract (local default driver)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:22.6310148Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:22.6310594Z   duration_ms: 260.806078
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:22.6311048Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:22.6311437Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:22.6312161Z # Subtest: postgres: P1-06 project egress policy and route classification contract (online / CI driver)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:22.6313193Z ok 61 - postgres: P1-06 project egress policy and route classification contract (online / CI driver)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:22.6313896Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:22.6314281Z   duration_ms: 1284.750791
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:22.6314699Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:22.6315098Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:22.8718905Z # (node:3248) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:22.8723139Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:22.8723765Z # Subtest: P2-04 API: frozen quote prices every node on the server, deterministically
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:22.8724519Z ok 62 - P2-04 API: frozen quote prices every node on the server, deterministically
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:22.8725032Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:22.8725496Z   duration_ms: 689.019341
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:22.8725912Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:22.8726514Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:22.8727263Z # Subtest: P2-04 API: a quote is never partial, never over budget and never over an unresolved plan
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:22.8728085Z ok 63 - P2-04 API: a quote is never partial, never over budget and never over an unresolved plan
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:22.8728736Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:22.8729246Z   duration_ms: 435.603814
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:22.8729726Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:22.8730131Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:23.3239980Z # Subtest: P2-04 API: freshness reports every bound field that moved
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:23.3264690Z ok 64 - P2-04 API: freshness reports every bound field that moved
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:23.3265469Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:23.3272839Z   duration_ms: 453.086559
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:23.3273404Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:23.3273804Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:23.3411231Z # (node:3260) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:23.3415399Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:23.3416849Z # Subtest: P2-04 schema: quote nodes are append-only and a frozen quote cannot be repriced
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:23.3421487Z ok 65 - P2-04 schema: quote nodes are append-only and a frozen quote cannot be repriced
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:23.3422412Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:23.3422922Z   duration_ms: 92.263883
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:23.3423661Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:23.3424044Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:23.3424765Z # (node:3274) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:23.3438461Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:23.3439551Z # Subtest: auth API: bootstrap once, login, bearer and cookie sessions, CSRF on cookie writes, logout revokes
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:23.3440587Z ok 66 - auth API: bootstrap once, login, bearer and cookie sessions, CSRF on cookie writes, logout revokes
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:23.3441288Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:23.3441731Z   duration_ms: 271.747538
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:23.3442179Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:23.3442630Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:23.3443803Z # Subtest: admin API: user administration, last-admin guard, session revocation and disable
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:23.3444755Z ok 67 - admin API: user administration, last-admin guard, session revocation and disable
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:23.3445315Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:23.3445626Z   duration_ms: 432.219418
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:23.3446045Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:23.3446483Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:23.3447057Z # Subtest: isolation API: reads, writes, events, jobs, quotes and downloads are separated per project and role
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:23.3448051Z ok 68 - isolation API: reads, writes, events, jobs, quotes and downloads are separated per project and role
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:23.3448532Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:23.3448858Z   duration_ms: 416.457224
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:23.3449209Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:23.3449623Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.6808412Z # (node:3304) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.6817840Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.6818835Z # Subtest: sqlite: P1-02 identity, roles, events and files contract
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.6819782Z ok 69 - sqlite: P1-02 identity, roles, events and files contract
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.6820329Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.6820737Z   duration_ms: 600.635632
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.6821174Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.6821563Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.6822104Z # Subtest: postgres: P1-02 identity, roles, events and files contract
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.6822833Z ok 70 - postgres: P1-02 identity, roles, events and files contract
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.6823407Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.6823799Z   duration_ms: 1375.179846
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.6824291Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.6824668Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.7852604Z # Subtest: sqlite: concurrent bootstrap races resolve to exactly one administrator and one conflict
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.7864523Z ok 71 - sqlite: concurrent bootstrap races resolve to exactly one administrator and one conflict
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.7865549Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.7866085Z   duration_ms: 105.185084
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.7866699Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.7867080Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8016922Z # (node:3316) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8022217Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8030749Z # Subtest: jobs API: enqueue is idempotent, jobs are readable/listed, queued jobs cancel, unknown acceptance reconciles
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8032096Z ok 72 - jobs API: enqueue is idempotent, jobs are readable/listed, queued jobs cancel, unknown acceptance reconciles
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8045359Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8049664Z   duration_ms: 217.499209
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8050406Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8054463Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8055368Z # (node:3323) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8064245Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8071071Z # Subtest: sqlite: P1-08 durable jobs, leases, recovery and outbox contract (local default driver)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8079291Z ok 73 - sqlite: P1-08 durable jobs, leases, recovery and outbox contract (local default driver)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8087999Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8092307Z   duration_ms: 134.38901
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8096120Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8100324Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8101194Z # Subtest: postgres: P1-08 durable jobs, leases, recovery and outbox contract (online / CI driver)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8102308Z ok 74 - postgres: P1-08 durable jobs, leases, recovery and outbox contract (online / CI driver)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8108118Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8112408Z   duration_ms: 1087.156478
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8117118Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8121197Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8135854Z # (node:3342) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8141244Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8145991Z # Subtest: worker: submit -> accepted -> poll -> collect -> succeeded with verified checksum, one attempt
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8152029Z ok 75 - worker: submit -> accepted -> poll -> collect -> succeeded with verified checksum, one attempt
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8156679Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8160773Z   duration_ms: 203.406022
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8164850Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8165508Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8166464Z # Subtest: worker: a retryable rate limit requeues with backoff and succeeds on the next attempt
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8172352Z ok 76 - worker: a retryable rate limit requeues with backoff and succeeds on the next attempt
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8177382Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8181475Z   duration_ms: 144.235573
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8182182Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8182684Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8191606Z # Subtest: worker: rejected is terminal and never polled or retried
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8196838Z ok 77 - worker: rejected is terminal and never polled or retried
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8201600Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8205607Z   duration_ms: 97.778148
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8209886Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8213980Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8214975Z # Subtest: worker: lost acceptance parks as acceptance_unknown, is never resubmitted, and can adopt the seeded remote handle
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8220595Z ok 78 - worker: lost acceptance parks as acceptance_unknown, is never resubmitted, and can adopt the seeded remote handle
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8226097Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8235338Z   duration_ms: 98.809406
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8235967Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8241257Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8247118Z # Subtest: worker: a worker killed while submitting is recovered as acceptance_unknown; a killed poller resumes polling
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8252225Z ok 79 - worker: a worker killed while submitting is recovered as acceptance_unknown; a killed poller resumes polling
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8259807Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8260586Z   duration_ms: 115.5446
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8264741Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8265360Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8270397Z # Subtest: worker: retryable failures exhaust maxAttempts into terminal failed, not acceptance_unknown
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8278591Z ok 80 - worker: retryable failures exhaust maxAttempts into terminal failed, not acceptance_unknown
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8283297Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8287341Z   duration_ms: 92.212132
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8287951Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8288472Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8297079Z # Subtest: worker: collection transiently fails then succeeds within one submission attempt
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8298717Z ok 81 - worker: collection transiently fails then succeeds within one submission attempt
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8314875Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8319443Z   duration_ms: 90.795968
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8320284Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8324504Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:25.3313397Z # (node:3373) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:25.3314537Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:25.3315636Z # Subtest: media API: chunked upload, resume, checksum mismatch, completion and derivatives with permissions
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:25.3316853Z ok 82 - media API: chunked upload, resume, checksum mismatch, completion and derivatives with permissions
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:25.3318942Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:25.3319481Z   duration_ms: 546.945829
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:25.3320090Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:25.3320478Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:25.5518228Z # Subtest: media API: cross-project upload and derivative ids never resolve from another project
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:25.5519788Z ok 83 - media API: cross-project upload and derivative ids never resolve from another project
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:25.5522000Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:25.5522613Z   duration_ms: 219.91477
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:25.5523223Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:25.5523632Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.2908203Z # (node:3380) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.2950328Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.2957854Z # Subtest: sqlite: P1-04 chunked uploads, resume, integrity and derivatives contract
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.2962226Z ok 84 - sqlite: P1-04 chunked uploads, resume, integrity and derivatives contract
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.2962926Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.2963320Z   duration_ms: 281.274008
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.2963746Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.2964084Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.2964708Z # Subtest: postgres: P1-04 chunked uploads, resume, integrity and derivatives contract
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.2965509Z ok 85 - postgres: P1-04 chunked uploads, resume, integrity and derivatives contract
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.2966021Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.2966580Z   duration_ms: 1295.20721
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.2966999Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.2967485Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3039244Z # Subtest: accept -> poll running -> done -> signed media matches checksum
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3057699Z ok 86 - accept -> poll running -> done -> signed media matches checksum
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3068781Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3069349Z   duration_ms: 134.179078
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3069820Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3070381Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3071148Z # Subtest: rate limit, rejection and timeout return explicit vendor errors without creating jobs
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3072094Z ok 87 - rate limit, rejection and timeout return explicit vendor errors without creating jobs
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3072776Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3073145Z   duration_ms: 24.653677
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3073541Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3074034Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3074766Z # Subtest: lost acceptance leaves an upstream job the caller must reconcile instead of resubmitting
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3075742Z ok 88 - lost acceptance leaves an upstream job the caller must reconcile instead of resubmitting
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3076613Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3077044Z   duration_ms: 24.426014
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3077461Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3077826Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3078409Z # Subtest: expired result URL returns 410 and media becomes unavailable
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3079149Z ok 89 - expired result URL returns 410 and media becomes unavailable
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3079743Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3080125Z   duration_ms: 19.723816
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3080603Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3080985Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3081866Z # Subtest: queued jobs can be cancelled once; finished jobs refuse cancellation
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3082734Z ok 90 - queued jobs can be cancelled once; finished jobs refuse cancellation
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3083554Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3084077Z   duration_ms: 11.757655
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3084504Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3086744Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3087478Z # Subtest: duplicate callbacks repeat the same event id so receivers can deduplicate
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3088352Z ok 91 - duplicate callbacks repeat the same event id so receivers can deduplicate
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3089159Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3089585Z   duration_ms: 34.234053
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3090007Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3090381Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3091153Z # Subtest: generation failure after acceptance reports failed with error code and never exposes media
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3092217Z ok 92 - generation failure after acceptance reports failed with error code and never exposes media
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3092925Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3093368Z   duration_ms: 18.079643
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3093791Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3094175Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3094891Z # Subtest: billed seconds can differ from requested seconds and are reported as usage
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3095711Z ok 93 - billed seconds can differ from requested seconds and are reported as usage
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3096530Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3117110Z   duration_ms: 15.879918
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3117675Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3118024Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3118673Z # Subtest: a stale running read after done cannot make the caller regress the job
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3119524Z ok 94 - a stale running read after done cannot make the caller regress the job
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3120090Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3120454Z   duration_ms: 8.691934
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3120822Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3121200Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3121809Z # Subtest: callbacks are refused for non-loopback destinations and short secrets
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3122608Z ok 95 - callbacks are refused for non-loopback destinations and short secrets
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3123215Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3123563Z   duration_ms: 6.745781
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3123943Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3124327Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3124950Z # Subtest: callback delivery does not follow redirects to another destination
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3125737Z ok 96 - callback delivery does not follow redirects to another destination
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3126447Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3126781Z   duration_ms: 110.839588
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3127120Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3127556Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3128242Z # (node:3407) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3129179Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3130281Z # Subtest: P2-02 API: invalid JSON keeps a preserved draft with hints, locked text cannot be rewritten, valid drafts are not displaced
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3131552Z ok 97 - P2-02 API: invalid JSON keeps a preserved draft with hints, locked text cannot be rewritten, valid drafts are not displaced
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3132364Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3132706Z   duration_ms: 433.736983
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3133146Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.3133480Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.7082310Z # (node:3419) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.7083389Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.7084055Z # Subtest: sqlite: P2-02 plan schemas, locked content and preserved drafts contract
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.7084785Z ok 98 - sqlite: P2-02 plan schemas, locked content and preserved drafts contract
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.7085284Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.7085688Z   duration_ms: 178.315323
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.7086041Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.7086513Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.7087089Z # Subtest: postgres: P2-02 plan schemas, locked content and preserved drafts contract
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.7087885Z ok 99 - postgres: P2-02 plan schemas, locked content and preserved drafts contract
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.7088692Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.7089048Z   duration_ms: 904.155957
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.7090385Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.7092740Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.7747995Z # (node:3435) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.7750165Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.7750902Z # Subtest: P2-06 API: a frozen quote keeps its selection and reports every moved binding
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.7751763Z ok 100 - P2-06 API: a frozen quote keeps its selection and reports every moved binding
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.7752262Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.7752606Z   duration_ms: 543.105793
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.7752933Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.7753219Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.7753848Z # Subtest: P2-06 API: model capability, asset revision, shot removal and script revision are located
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.7758721Z ok 101 - P2-06 API: model capability, asset revision, shot removal and script revision are located
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.7759449Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.7759788Z   duration_ms: 248.554632
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.7760120Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:26.7760465Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.0416739Z # Subtest: P2-06 API: re-quote applies the same buffer, versions and external inputs, and refuses quoted-over budget
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.0442223Z ok 102 - P2-06 API: re-quote applies the same buffer, versions and external inputs, and refuses quoted-over budget
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.0467678Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.0468183Z   duration_ms: 267.309368
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.0468679Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.0469099Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.0621206Z # (node:3452) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.0622655Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.0638360Z # Subtest: P2-06 schema: the frozen selection is append-only and a superseded quote stays readable
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.0639435Z ok 103 - P2-06 schema: the frozen selection is append-only and a superseded quote stays readable
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.0639995Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.0640311Z   duration_ms: 58.030694
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.0640680Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.0640994Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.1543763Z # (node:3464) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.1549598Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.1550663Z # Subtest: P2-03 API: read-only tools are bounded by the server-held shot scope
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.1551480Z ok 104 - P2-03 API: read-only tools are bounded by the server-held shot scope
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.1552037Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.1552425Z   duration_ms: 585.158495
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.1552885Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.1553278Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.3730676Z # Subtest: P2-03 domain: SQL scope filter runs before the row limit
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.3737638Z ok 105 - P2-03 domain: SQL scope filter runs before the row limit
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.3738215Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.3738768Z   duration_ms: 218.715299
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.3744415Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.3744917Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.6877906Z # (node:3480) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.6879119Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.6879883Z # Subtest: P2-03 domain: listScopedShots, readPendingReview and listScopedAssets respect the scope
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.6880722Z ok 106 - P2-03 domain: listScopedShots, readPendingReview and listScopedAssets respect the scope
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.6881220Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.6881646Z   duration_ms: 124.148302
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.6882069Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.6882341Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.6882856Z # Subtest: postgres: P2-03 scoped shot lists, review counts and asset usages respect the scope
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.6883683Z ok 107 - postgres: P2-03 scoped shot lists, review counts and asset usages respect the scope
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.6884144Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.6884370Z   duration_ms: 803.786587
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.6884623Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.6884896Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.7000360Z # (node:3493) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.7002248Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.7003228Z # Subtest: P2-10 Agent: compile_skill_plan is read-only and refuses shots outside the conversation scope
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.7004281Z ok 108 - P2-10 Agent: compile_skill_plan is read-only and refuses shots outside the conversation scope
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.7004956Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.7005355Z   duration_ms: 337.123681
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.7005873Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.7006495Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.9502856Z # (node:3505) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.9518028Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.9518990Z # Subtest: P2-10 API: selection order, shared looks, empty shots and located dependencies
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.9519852Z ok 109 - P2-10 API: selection order, shared looks, empty shots and located dependencies
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.9520501Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.9520813Z   duration_ms: 530.037265
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.9521180Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.9521482Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.2438158Z # Subtest: P2-10 API: two skills writing one output slot and a declared cycle are both located
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.2448357Z ok 110 - P2-10 API: two skills writing one output slot and a declared cycle are both located
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.2465068Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.2470557Z   duration_ms: 291.107958
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.2497657Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.2527808Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.4711319Z # (node:3513) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.4712655Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.4713591Z # Subtest: P2-10 domain: the compiled graph is identical on SQLite and PostgreSQL
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.4714443Z ok 111 - P2-10 domain: the compiled graph is identical on SQLite and PostgreSQL
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.4715109Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.4715579Z   duration_ms: 883.966155
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.4716008Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.4716676Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.4804236Z # (node:3528) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.4808545Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.4809705Z # Subtest: P2-11 Agent: a disabled package body never reaches the model and demands are answered by reason codes
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.4810878Z ok 112 - P2-11 Agent: a disabled package body never reaches the model and demands are answered by reason codes
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.4811588Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.4811964Z   duration_ms: 305.998529
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.4812386Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.4812743Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.5378427Z # (node:3542) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.5387642Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.5393488Z # Subtest: P2-11 discovery: metadata-only candidates, deterministic ranked reasons and asked-for packages the project cannot use
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.5394972Z ok 113 - P2-11 discovery: metadata-only candidates, deterministic ranked reasons and asked-for packages the project cannot use
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.5395744Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.5396214Z   duration_ms: 205.693567
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.5396895Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.5397289Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.6912181Z # Subtest: P2-11 discovery: a non-member cannot enumerate a project's skills
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.6913838Z ok 114 - P2-11 discovery: a non-member cannot enumerate a project's skills
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.6927456Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.6928166Z   duration_ms: 153.469065
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.6928711Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.6929150Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.9062043Z # Subtest: P2-11 discovery: the context snapshot advertises only packages this project may use
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.9066963Z ok 115 - P2-11 discovery: the context snapshot advertises only packages this project may use
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.9067743Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.9068106Z   duration_ms: 214.096716
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.9068622Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.9068968Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.9223413Z # (node:3549) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.9227185Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.9228190Z # Subtest: skills API: admin registry, manifest validation, lifecycle, grants, pins and rollback
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.9229340Z ok 116 - skills API: admin registry, manifest validation, lifecycle, grants, pins and rollback
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.9230026Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.9230435Z   duration_ms: 498.707341
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.9231423Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.9231840Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6606037Z # (node:3566) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6608280Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6609038Z # Subtest: sqlite: P1-09 skill registry contract (local default driver)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6609592Z ok 117 - sqlite: P1-09 skill registry contract (local default driver)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6610038Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6610318Z   duration_ms: 217.622263
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6610615Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6610937Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6611359Z # Subtest: postgres: P1-09 skill registry contract (online / CI driver)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6611949Z ok 118 - postgres: P1-09 skill registry contract (online / CI driver)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6612354Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6612646Z   duration_ms: 909.99769
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6612929Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6613177Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6709694Z # (node:3579) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6710722Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6711527Z # Subtest: sqlite: migrations apply once, are idempotent, and create skeleton tables
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6712382Z ok 119 - sqlite: migrations apply once, are idempotent, and create skeleton tables
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6712918Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6713253Z   duration_ms: 81.630167
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6713595Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6713882Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6714399Z # Subtest: sqlite: upgrade keeps existing data and a changed checksum aborts startup
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6715124Z ok 120 - sqlite: upgrade keeps existing data and a changed checksum aborts startup
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6715594Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6715940Z   duration_ms: 9.688599
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6716518Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6716856Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6717420Z # Subtest: sqlite: upgrading from 0005 to 0006 preserves existing files, media objects and uploads
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6718248Z ok 121 - sqlite: upgrading from 0005 to 0006 preserves existing files, media objects and uploads
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6718754Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6719061Z   duration_ms: 28.522584
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6719429Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6719714Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6720195Z # Subtest: sqlite: the database file is created on disk and survives reopen
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6720913Z ok 122 - sqlite: the database file is created on disk and survives reopen
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6721362Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6721693Z   duration_ms: 74.945919
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6722307Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6722592Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6723214Z # Subtest: config: postgres when DATABASE_URL is a pg url, sqlite by default or via sqlite: url / SQLITE_PATH
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6724212Z ok 123 - config: postgres when DATABASE_URL is a pg url, sqlite by default or via sqlite: url / SQLITE_PATH
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6724736Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6725003Z   duration_ms: 0.63715
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6725361Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6725605Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6726123Z # (node:3585) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6727020Z # (Use `node --trace-warnings ...` to show where the warning was created)
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6727623Z # Subtest: P1-08 runtime: the worker loop drives a queued job to succeeded and stores the artifact
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6728257Z ok 124 - P1-08 runtime: the worker loop drives a queued job to succeeded and stores the artifact
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6728663Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6728911Z   duration_ms: 194.005052
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6729196Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6729623Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6730120Z # Subtest: P1-08 runtime: start repairs a node stranded by a crashed process before ticking
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6730829Z ok 125 - P1-08 runtime: start repairs a node stranded by a crashed process before ticking
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6731312Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6731580Z   duration_ms: 91.458245
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6731908Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6732213Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6732631Z # Subtest: P1-08 runtime: the loop is opt-in and stays off without a vendor URL
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6733267Z ok 126 - P1-08 runtime: the loop is opt-in and stays off without a vendor URL
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6733746Z   ---
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6734045Z   duration_ms: 0.457335
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6734336Z   type: 'test'
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6734615Z   ...
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6734870Z 1..126
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6735146Z # tests 126
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6735459Z # suites 0
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6735715Z # pass 124
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6735963Z # fail 2
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6736222Z # cancelled 0
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6736707Z # skipped 0
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6736994Z # todo 0
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6737270Z # duration_ms 16091.630627
+Build & test (Node 22)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:29.6822452Z ##[error]Process completed with exit code 1.
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	﻿2026-12-29T02:50:06.4326812Z ##[group]Run npm test
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:06.4327063Z ^[[36;1mnpm test^[[0m
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:06.4361180Z shell: /usr/bin/bash -e {0}
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:06.4361410Z env:
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:06.4362044Z   DATABASE_URL: ***127.0.0.1:5432/acme_test
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:06.4362288Z   LOG_LEVEL: warn
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:06.4362467Z ##[endgroup]
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:06.5287765Z 
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:06.5288557Z > @acme/server@0.1.0 test
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:06.5289165Z > node --test "test/*.test.mjs"
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:06.5289510Z 
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:07.3082606Z ✔ P2-09: the instance switch refuses new turns without touching history or money (512.340809ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:07.5682338Z ✔ P2-09: audit rows never store the prompt body and metrics count calls and turns (261.261687ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:07.8942445Z ✔ P2-09: retention prunes telemetry only and leaves audit, conversations and plans intact (327.393029ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:07.9112008Z ✔ liveness answers 200 and echoes a well-formed request id only (78.89261ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:07.9113262Z ✔ readiness reports not_configured, ok and unavailable explicitly (9.564996ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:07.9114482Z ✔ unknown routes and malformed JSON use the shared error envelope (6.382967ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:07.9115747Z ✔ openapi document is 3.1 and lists probes plus the error schema (38.956111ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:07.9124354Z ✔ actual request logs are scrubbed: no bearer token, api key or prompt text reaches the sink (21.008575ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:07.9126214Z {"level":30,"time":1798512606927,"pid":2710,"hostname":"runnervmee2he","requestId":"534521c0-990c-41f7-8370-a636e5b189fc","prompt":"[redacted]","authorization":"[redacted]","msg":"default stream line"}
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:07.9128683Z {"level":30,"time":1798512606928,"pid":2710,"hostname":"runnervmee2he","requestId":"534521c0-990c-41f7-8370-a636e5b189fc","method":"GET","route":"/v1/_default-probe","url":"/v1/_default-probe","statusCode":200,"durationMs":1,"msg":"request completed"}
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:07.9130545Z ✔ the default logger path (no injected sink) also writes scrubbed lines to stdout (4.57452ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:07.9131911Z ✔ log scrubbing removes bearer tokens, api keys, signed URLs and prompt fields (0.39677ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:08.0357391Z ✔ P3-03 API: licence and finalization append only and the latest row is effective (675.966208ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:08.0359617Z ✔ P3-03 API: a reviewer can read governance but cannot change it, and a non-member sees FORBIDDEN (524.589099ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:08.0361472Z ✔ P3-03 domain: internal_only allows internal routes while revoked blocks every route (213.621488ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:08.2924117Z ✔ P3-03 API: internal_only blocks the asset-reading node at dispatch and restoring clears it (257.103727ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:10.1979025Z ✔ sqlite: P2-07 concurrent settlement dispatches each node exactly once (905.329439ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:10.1981071Z ✔ postgres: P2-07 concurrent sibling settlement dispatches each node exactly once (2138.128965ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:10.2732751Z ✔ P2-05 API: one confirmation reserves the whole batch, replays and refuses a second key or another quote (767.981792ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:10.2734205Z ✔ P2-05 API: authority and input checks (520.840152ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:10.2762072Z ✔ P2-05 API: expired, cancelled, rate-changed, policy-changed and short-budget quotes are refused with located differences (1029.428419ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:10.7745957Z ✔ P2-05 API: concurrent double-click with the same key reserves once (503.146013ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:10.7926080Z ✔ P2-07 API: a confirmed batch schedules in dependency order and reports整批 progress (517.56191ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:10.7927321Z ✔ P2-07 API: a failed node blocks only its dependants and keeps the successful candidates (259.084271ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:10.7928616Z ✔ P2-07 API: cancelling stops only unsubmitted work, keeps produced candidates and promises no refund (235.983115ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:10.7930488Z ✔ P2-07 API: an unconfirmed quote has no batch, a non-member sees nothing and the schema keeps a succeeded node final (288.470868ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:10.9418378Z ✔ P2-07 worker: a finished job settles its batch node and the next node is scheduled (441.609941ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:10.9420300Z ✔ P2-07 worker: a failed job settles the node, blocks its dependants and keeps the rest (258.812617ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:10.9422121Z ✔ P2-07 repair: a node stranded by a crash is settled from its terminal job (251.617006ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:10.9423348Z ✔ P3-03 worker: a revoked asset licence blocks the node and nothing is sent to the vendor (265.911267ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:11.1772672Z ✔ P3-03 worker: internal_only licence blocks external routes before any vendor call (234.778831ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:11.7950790Z ✔ P3-03 worker: revoking the confirming member permission blocks pending nodes (618.009436ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:11.8144974Z ✔ budget API: quote -> confirm (idempotent) -> settle -> release -> ledger with shared error envelope (218.793771ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:11.8145765Z ✔ budget API: malformed bodies and quote lookup errors use the shared envelope (110.952836ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:13.3252644Z ✔ sqlite: P1-07 budget, reservations and ledger contract (local default driver) (120.128199ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:13.3253536Z ✔ postgres: P1-07 budget, reservations and ledger contract (online / CI driver) (2432.338108ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:13.3403057Z ✔ admin channels API: admin-only access, masked credentials, rotation/disable audit, rate history, capabilities (352.823692ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:13.3404143Z ✔ admin channels API: plaintext credentials never appear in request logs (109.120998ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:13.3405024Z ✔ secrets: AES-256-GCM box round-trip, AAD binding and env key file generation (349.934881ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.3922304Z ✔ sqlite: P1-05 channels, encrypted credentials, capabilities and versioned rate cards contract (196.319901ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.3923818Z ✔ postgres: P1-05 channels, encrypted credentials, capabilities and versioned rate cards contract (2306.025191ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.4059841Z ✔ content API: episodes, scenes, scripts, shots with optimistic concurrency, assets and media objects (494.621931ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:14.4061442Z ✔ content API: cross-project isolation hides ids and blocks non-members (216.03784ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:15.7212821Z ✔ sqlite: P1-03 content, revisions, assets and media contract (221.742238ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:15.7214746Z ✔ postgres: P1-03 content, revisions, assets and media contract (2719.161166ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:15.7390888Z ✔ conversation API: project ACL, idempotent submissions, streaming events and plan acceptance (616.346747ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:15.7391875Z ✔ conversation API: internal_only project blocks an external planning route with EGRESS_BLOCKED (191.383704ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0221668Z ✔ sqlite: P2-01 conversation store, event log, plans and planning configuration contract (300.820526ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0223561Z ✔ postgres: P2-01 conversation store, event log, plans and planning configuration contract (3202.294595ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0430097Z ✖ migrations apply once, are idempotent, and create the skeleton tables (1824.061317ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0432574Z ✔ an upgrade keeps existing data and a changed checksum aborts startup (364.677138ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0434118Z ✔ P2-12 API: a confirmed chain verifies versions, licences, output ordinals and step ceilings (528.764955ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0435630Z ✔ P2-12 API: a version switch blocks only the affected nodes and asks for a re-quote (217.986837ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0437147Z ✔ P2-12 API: revoking a grant stops the unpublished nodes and a deleted asset revision is located (242.340364ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0439081Z ✔ P2-12 API: paused route and tightened egress block with a fixed code, and a duplicate verify is not billed (217.970678ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:18.0440539Z ✔ P2-12 API: an unconfirmed quote, a non-member and a cross-project id are refused (296.076782ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:19.6206631Z ✔ sqlite: P1 domain tables contract (local default driver) (173.238988ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:19.6207800Z ✖ postgres: P1 domain tables contract (online / CI driver) (2726.857017ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:19.6367204Z ✔ egress API: project policy read/change permissions, revisions and events (496.471165ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:19.6396393Z ✔ egress API: route classification admin flow, allowed routes, quote and confirm blocking (224.77674ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:19.6397848Z ✔ egress API: capability gating via HTTP admin routes and channel zone freeze (188.844331ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.8695654Z ✔ sqlite: P1-06 project egress policy and route classification contract (local default driver) (261.206909ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.8699068Z ✔ postgres: P1-06 project egress policy and route classification contract (online / CI driver) (2478.546982ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.8832751Z ✔ P2-04 API: frozen quote prices every node on the server, deterministically (718.825305ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.8834227Z ✔ P2-04 API: a quote is never partial, never over budget and never over an unresolved plan (482.008742ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.8835301Z ✔ P2-04 API: freshness reports every bound field that moved (430.611338ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:20.8836385Z ✔ P2-04 schema: quote nodes are append-only and a frozen quote cannot be repriced (89.799997ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.2460362Z ✔ auth API: bootstrap once, login, bearer and cookie sessions, CSRF on cookie writes, logout revokes (325.971692ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.2462234Z ✔ admin API: user administration, last-admin guard, session revocation and disable (603.124077ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:21.2464571Z ✔ isolation API: reads, writes, events, jobs, quotes and downloads are separated per project and role (370.548969ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.5919549Z ✔ sqlite: P1-02 identity, roles, events and files contract (812.76241ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.5921043Z ✔ postgres: P1-02 identity, roles, events and files contract (3580.592183ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.8983802Z ✔ sqlite: concurrent bootstrap races resolve to exactly one administrator and one conflict (304.526536ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:24.9129462Z ✔ jobs API: enqueue is idempotent, jobs are readable/listed, queued jobs cancel, unknown acceptance reconciles (238.881864ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:25.1706577Z ✔ sqlite: P1-08 durable jobs, leases, recovery and outbox contract (local default driver) (857.441806ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:25.1708238Z ✔ postgres: P1-08 durable jobs, leases, recovery and outbox contract (online / CI driver) (2987.143324ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:25.1884496Z ✔ worker: submit -> accepted -> poll -> collect -> succeeded with verified checksum, one attempt (652.367994ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:25.1926480Z ✔ worker: a retryable rate limit requeues with backoff and succeeds on the next attempt (226.79603ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:25.1952069Z ✔ worker: rejected is terminal and never polled or retried (250.250908ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:25.1983510Z ✔ worker: lost acceptance parks as acceptance_unknown, is never resubmitted, and can adopt the seeded remote handle (320.582375ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:25.1986572Z ✔ worker: a worker killed while submitting is recovered as acceptance_unknown; a killed poller resumes polling (405.290225ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:25.1990046Z ✔ worker: retryable failures exhaust maxAttempts into terminal failed, not acceptance_unknown (206.019333ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:25.1991566Z ✔ worker: collection transiently fails then succeeds within one submission attempt (308.411254ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:25.1993741Z ✔ media API: chunked upload, resume, checksum mismatch, completion and derivatives with permissions (609.013906ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:25.1995681Z ✔ media API: cross-project upload and derivative ids never resolve from another project (362.148011ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:25.2950576Z ✔ sqlite: P1-04 chunked uploads, resume, integrity and derivatives contract (286.433683ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.7943279Z ✔ postgres: P1-04 chunked uploads, resume, integrity and derivatives contract (2501.481148ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.8152576Z ✔ accept -> poll running -> done -> signed media matches checksum (118.860207ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.8154271Z ✔ rate limit, rejection and timeout return explicit vendor errors without creating jobs (30.407633ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.8177433Z ✔ lost acceptance leaves an upstream job the caller must reconcile instead of resubmitting (44.045233ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.8191801Z ✔ expired result URL returns 410 and media becomes unavailable (29.462477ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.8213191Z ✔ queued jobs can be cancelled once; finished jobs refuse cancellation (30.490588ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.8214425Z ✔ duplicate callbacks repeat the same event id so receivers can deduplicate (31.107674ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.8215709Z ✔ generation failure after acceptance reports failed with error code and never exposes media (7.046431ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.8218756Z ✔ billed seconds can differ from requested seconds and are reported as usage (7.344946ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.8219911Z ✔ a stale running read after done cannot make the caller regress the job (7.86817ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.8221179Z ✔ callbacks are refused for non-loopback destinations and short secrets (4.612576ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.8223922Z ✔ callback delivery does not follow redirects to another destination (108.018354ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:27.8225447Z ✔ P2-02 API: invalid JSON keeps a preserved draft with hints, locked text cannot be rewritten, valid drafts are not displaced (432.499121ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.5314485Z ✔ sqlite: P2-02 plan schemas, locked content and preserved drafts contract (227.119848ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.5317003Z ✔ postgres: P2-02 plan schemas, locked content and preserved drafts contract (2712.547479ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.5465806Z ✔ P2-06 API: a frozen quote keeps its selection and reports every moved binding (524.754093ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.5467387Z ✔ P2-06 API: model capability, asset revision, shot removal and script revision are located (255.149558ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.5468733Z ✔ P2-06 API: re-quote applies the same buffer, versions and external inputs, and refuses quoted-over budget (238.296495ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.5470006Z ✔ P2-06 schema: the frozen selection is append-only and a superseded quote stays readable (61.468718ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.5471241Z ✔ P2-03 API: read-only tools are bounded by the server-held shot scope (588.517369ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:28.5472130Z ✔ P2-03 domain: SQL scope filter runs before the row limit (236.597539ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:30.1703638Z ✔ P2-03 domain: listScopedShots, readPendingReview and listScopedAssets respect the scope (179.57412ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:30.1713174Z ✔ postgres: P2-03 scoped shot lists, review counts and asset usages respect the scope (2127.00068ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:30.1834857Z ✔ P2-10 Agent: compile_skill_plan is read-only and refuses shots outside the conversation scope (392.048008ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:30.1839769Z ✔ P2-10 API: selection order, shared looks, empty shots and located dependencies (493.233329ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:30.1841045Z ✔ P2-10 API: two skills writing one output slot and a declared cycle are both located (234.954344ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:31.0612117Z ✔ P2-10 domain: the compiled graph is identical on SQLite and PostgreSQL (2381.506719ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:31.0733895Z ✔ P2-11 Agent: a disabled package body never reaches the model and demands are answered by reason codes (350.830124ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:31.0737048Z ✔ P2-11 discovery: metadata-only candidates, deterministic ranked reasons and asked-for packages the project cannot use (178.798314ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:31.0739015Z ✔ P2-11 discovery: a non-member cannot enumerate a project's skills (136.741303ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:31.0740452Z ✔ P2-11 discovery: the context snapshot advertises only packages this project may use (244.18618ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:31.2132613Z ✔ skills API: admin registry, manifest validation, lifecycle, grants, pins and rollback (560.04606ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3723626Z ✔ sqlite: P1-09 skill registry contract (local default driver) (311.759544ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3725449Z ✔ postgres: P1-09 skill registry contract (online / CI driver) (2325.756579ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3862355Z ✔ sqlite: migrations apply once, are idempotent, and create skeleton tables (254.90049ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3863383Z ✔ sqlite: upgrade keeps existing data and a changed checksum aborts startup (18.686668ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3864938Z ✔ sqlite: upgrading from 0005 to 0006 preserves existing files, media objects and uploads (172.987734ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3865939Z ✔ sqlite: the database file is created on disk and survives reopen (185.297921ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3866993Z ✔ config: postgres when DATABASE_URL is a pg url, sqlite by default or via sqlite: url / SQLITE_PATH (0.667827ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3868092Z ✔ P1-08 runtime: the worker loop drives a queued job to succeeded and stores the artifact (432.04643ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3869090Z ✔ P1-08 runtime: start repairs a node stranded by a crashed process before ticking (130.823561ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3869896Z ✔ P1-08 runtime: the loop is opt-in and stays off without a vendor URL (0.52721ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3870409Z ℹ tests 126
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3870860Z ℹ suites 0
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3871137Z ℹ pass 124
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3871395Z ℹ fail 2
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3871671Z ℹ cancelled 0
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3871954Z ℹ skipped 0
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3872226Z ℹ todo 0
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3872574Z ℹ duration_ms 26828.550817
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3882352Z 
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3882630Z ✖ failing tests:
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3882819Z 
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3883023Z test at test/db.test.mjs:27:1
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3883785Z ✖ migrations apply once, are idempotent, and create the skeleton tables (1824.061317ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3884542Z   AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3885084Z   + actual - expected
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3885366Z   ... Skipped lines
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3885616Z   
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3885833Z     [
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3886074Z       '0001_init',
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3886335Z       '0002_p1_domain',
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3886616Z       '0003_p1_jobs',
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3886898Z       '0004_p1_identity',
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3887174Z   ...
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3887422Z       '0016_p2_agent_safety',
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3887758Z   +   '0017_p3_asset_governance'
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3888065Z     ]
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3888304Z   
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3888810Z       at file:///home/runner/work/Acme-Ai-Studio/Acme-Ai-Studio/server/test/db.test.mjs:30:12
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3889641Z       at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3890568Z       at async withSchema (file:///home/runner/work/Acme-Ai-Studio/Acme-Ai-Studio/server/test/db.test.mjs:19:5)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3891856Z       at async TestContext.<anonymous> (file:///home/runner/work/Acme-Ai-Studio/Acme-Ai-Studio/server/test/db.test.mjs:28:3)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3892718Z       at async Test.run (node:internal/test_runner/test:1439:7)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3893390Z       at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3893955Z     generatedMessage: true,
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3894285Z     code: 'ERR_ASSERTION',
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3895873Z     actual: [ '0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity', '0005_p1_content', '0006_p1_media', '0007_p1_channels', '0008_p1_egress', '0009_p1_skills', '0010_p2_conversations', '0011_p2_plan_schema', '0012_p2_shot_scope', '0013_p2_frozen_quote', '0014_p2_requote', '0015_p2_batch', '0016_p2_agent_safety', '0017_p3_asset_governance' ],
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3898532Z     expected: [ '0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity', '0005_p1_content', '0006_p1_media', '0007_p1_channels', '0008_p1_egress', '0009_p1_skills', '0010_p2_conversations', '0011_p2_plan_schema', '0012_p2_shot_scope', '0013_p2_frozen_quote', '0014_p2_requote', '0015_p2_batch', '0016_p2_agent_safety' ],
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3900170Z     operator: 'deepStrictEqual',
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3900478Z     diff: 'simple'
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3900890Z   }
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3901013Z 
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3901256Z test at test/domain-schema.test.mjs:225:1
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3901993Z ✖ postgres: P1 domain tables contract (online / CI driver) (2726.857017ms)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3903047Z   AssertionError [ERR_ASSERTION]: Missing expected rejection: postgres: expected rejection for DELETE FROM asset_revision_license WHERE id = 'lic-1'
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3904298Z       at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3905301Z       at async expectReject (file:///home/runner/work/Acme-Ai-Studio/Acme-Ai-Studio/server/test/domain-schema.test.mjs:24:5)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3906430Z       at async runContract (file:///home/runner/work/Acme-Ai-Studio/Acme-Ai-Studio/server/test/domain-schema.test.mjs:173:3)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3907659Z       at async TestContext.<anonymous> (file:///home/runner/work/Acme-Ai-Studio/Acme-Ai-Studio/server/test/domain-schema.test.mjs:232:5)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3908538Z       at async Test.run (node:internal/test_runner/test:1439:7)
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3909220Z       at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3909776Z     generatedMessage: false,
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3910107Z     code: 'ERR_ASSERTION',
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3910420Z     actual: undefined,
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3910925Z     expected: /append-only|immutable/i,
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3911263Z     operator: 'rejects',
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3911560Z     diff: 'simple'
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.3911818Z   }
+Build & test (Node 24)	Run server tests (mock vendor, API skeleton, migrations)	2026-12-29T02:50:33.4025908Z ##[error]Process completed with exit code 1.

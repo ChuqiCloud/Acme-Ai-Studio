@@ -39,9 +39,10 @@ $$ LANGUAGE plpgsql;
 
 CREATE FUNCTION asset_governance_no_delete() RETURNS trigger AS $$
 BEGIN
-  -- ON DELETE CASCADE from asset/asset_revision runs with trigger depth > 0 and must pass;
-  -- a direct DELETE (depth 0) is refused so the ledger is append-only.
-  IF pg_trigger_depth() > 0 THEN
+  -- This trigger runs at depth 1 for a direct DELETE; an ON DELETE CASCADE from asset /
+  -- asset_revision reaches it from inside the RI trigger, so depth is 2 or more. Direct deletes
+  -- are refused, cascaded ones pass and the clean project still deletes.
+  IF pg_trigger_depth() > 1 THEN
     RETURN OLD;
   END IF;
   RAISE EXCEPTION 'append-only: DELETE is not allowed on asset governance rows' USING ERRCODE = 'restrict_violation';
