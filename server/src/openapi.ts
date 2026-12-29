@@ -1058,6 +1058,102 @@ export function buildOpenApi(version: string) {
           },
         },
       },
+      '/v1/projects/{projectId}/review': {
+        get: {
+          operationId: 'getProjectReviewState',
+          summary: 'Project review state: per-shot summaries (latest reviewer assignment, latest decision, annotation counts, needsRecheck), per-candidate summaries, and every candidate or cut annotation with its stale flag.',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'Whole-project review state', content: json('ProjectReviewState') },
+            '403': { description: 'FORBIDDEN: read permission is required', content: json('ErrorEnvelope') },
+            '404': { description: 'Project not found', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/shots/{shotId}/review-assignments': {
+        post: {
+          operationId: 'assignReviewer',
+          summary: 'Assign one active project member as the reviewer of an exact ready candidate version of a shot. Appends an assignment row and notifies the assignee unless they assigned themselves; older assignment rows stay as history.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'shotId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          requestBody: { required: true, content: json('AssignReviewerRequest') },
+          responses: {
+            '201': { description: 'Assignment appended', content: json('AssignReviewerResult') },
+            '400': { description: 'REVIEW_INVALID, CANDIDATE_NOT_IN_SHOT, CANDIDATE_NOT_READY or REVIEW_ASSIGNEE_NOT_MEMBER', content: json('ErrorEnvelope') },
+            '403': { description: 'FORBIDDEN: content_write is required', content: json('ErrorEnvelope') },
+            '404': { description: 'SHOT_NOT_FOUND', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/review/annotations': {
+        post: {
+          operationId: 'createReviewAnnotation',
+          summary: 'Append a review annotation anchored to the exact candidate version (shotId + candidateId + sourceFrame) or to a saved cut revision (cutRevisionId + sequenceFrame). When expectedAdoptionId is given and the shot adoption pointer moved, the call is refused with 409 REVIEW_VERSION_CHANGED so the reviewer re-compares.',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          requestBody: { required: true, content: json('CreateReviewAnnotationRequest') },
+          responses: {
+            '201': { description: 'Annotation appended', content: json('CreateReviewAnnotationResult') },
+            '400': { description: 'REVIEW_INVALID, CANDIDATE_NOT_IN_SHOT or CUT_REVISION_NOT_FOUND', content: json('ErrorEnvelope') },
+            '403': { description: 'FORBIDDEN: review_write is required', content: json('ErrorEnvelope') },
+            '404': { description: 'SHOT_NOT_FOUND or CUT_REVISION_NOT_FOUND', content: json('ErrorEnvelope') },
+            '409': { description: 'REVIEW_VERSION_CHANGED: the shot adoption pointer moved since the reviewer looked at it', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/shots/{shotId}/review-decisions': {
+        post: {
+          operationId: 'decideReview',
+          summary: 'Append an approved or rejected decision for a ready candidate of a shot, recording the candidate version and the adoption pointer it was judged against. A moved pointer with a stale expectedAdoptionId is a 409 REVIEW_VERSION_CHANGED; older decisions stay untouched.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'shotId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          requestBody: { required: true, content: json('DecideReviewRequest') },
+          responses: {
+            '201': { description: 'Decision appended with the refreshed shot summary', content: json('DecideReviewResult') },
+            '400': { description: 'REVIEW_INVALID, CANDIDATE_NOT_IN_SHOT or CANDIDATE_NOT_READY', content: json('ErrorEnvelope') },
+            '403': { description: 'FORBIDDEN: review_write is required', content: json('ErrorEnvelope') },
+            '404': { description: 'SHOT_NOT_FOUND', content: json('ErrorEnvelope') },
+            '409': { description: 'REVIEW_VERSION_CHANGED: the shot version changed; re-compare before deciding', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/notifications': {
+        get: {
+          operationId: 'listNotifications',
+          summary: 'The caller\'s own in-app notifications, newest first. Payloads stay symbolic (ids, versions, frames) and never carry annotation text or decision reasons.',
+          parameters: [
+            { name: 'unreadOnly', in: 'query', required: false, schema: { type: 'boolean' } },
+            { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 200 } },
+          ],
+          responses: {
+            '200': { description: 'Notification list with unread count', content: json('NotificationList') },
+            '400': { description: 'Validation failed (limit out of range)', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/notifications/{notificationId}/read': {
+        post: {
+          operationId: 'markNotificationRead',
+          summary: 'Mark one of the caller\'s notifications read by appending a notification_read row. Reading an already-read notification is idempotent.',
+          parameters: [{ name: 'notificationId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'Notification with readAt set and whether it was already read', content: json('MarkNotificationReadResult') },
+            '404': { description: 'NOTIFICATION_NOT_FOUND (unknown id or not addressed to the caller)', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/notifications/read-all': {
+        post: {
+          operationId: 'markAllNotificationsRead',
+          summary: 'Mark every unread notification of the caller read.',
+          responses: {
+            '200': { description: 'How many notifications were newly marked read', content: json('MarkAllNotificationsReadResult') },
+          },
+        },
+      },
       '/v1/projects/{projectId}/pro-shots': {
         get: {
           operationId: 'listProShots',
@@ -3973,6 +4069,158 @@ export function buildOpenApi(version: string) {
             revisionId: { type: ['string', 'null'] }, kind: { type: 'string', enum: ['review', 'delivery'] }, format: { type: 'string', enum: ['mp4', 'package'] },
             width: { type: 'integer', minimum: 16, maximum: 8192 }, height: { type: 'integer', minimum: 16, maximum: 8192 }, burnSubtitles: { type: 'boolean' },
           },
+        },
+        ReviewAssignment: {
+          type: 'object', additionalProperties: false,
+          required: ['id', 'projectId', 'shotId', 'candidateId', 'candidateVersion', 'assigneeUserId', 'assigneeUsername', 'assigneeDisplayName', 'assignedBy', 'note', 'sequence', 'createdAt'],
+          properties: {
+            id: { type: 'string' }, projectId: { type: 'string' }, shotId: { type: 'string' }, candidateId: { type: 'string' },
+            candidateVersion: { type: 'integer', minimum: 1 },
+            assigneeUserId: { type: 'string' }, assigneeUsername: { type: 'string' }, assigneeDisplayName: { type: 'string' },
+            assignedBy: { type: ['string', 'null'] }, note: { type: 'string' }, sequence: { type: 'integer', minimum: 1 }, createdAt: { type: 'string' },
+          },
+        },
+        ReviewAnnotation: {
+          type: 'object', additionalProperties: false,
+          required: ['id', 'projectId', 'ord', 'scope', 'shotId', 'candidateId', 'candidateVersion', 'sourceFrame', 'cutRevisionId', 'cutRevisionNo', 'sequenceFrame', 'body', 'blocking', 'authorUserId', 'authorUsername', 'authorDisplayName', 'createdAt', 'stale', 'currentCandidateVersion', 'candidateAdopted'],
+          properties: {
+            id: { type: 'string' }, projectId: { type: 'string' }, ord: { type: 'integer', minimum: 1 },
+            scope: { type: 'string', enum: ['candidate', 'cut'] },
+            shotId: { type: ['string', 'null'] }, candidateId: { type: ['string', 'null'] }, candidateVersion: { type: ['integer', 'null'] },
+            sourceFrame: { type: ['integer', 'null'] }, cutRevisionId: { type: ['string', 'null'] }, cutRevisionNo: { type: ['integer', 'null'] }, sequenceFrame: { type: ['integer', 'null'] },
+            body: { type: 'string' }, blocking: { type: 'boolean' },
+            authorUserId: { type: ['string', 'null'] }, authorUsername: { type: 'string' }, authorDisplayName: { type: 'string' }, createdAt: { type: 'string' },
+            stale: { type: 'boolean' }, currentCandidateVersion: { type: ['integer', 'null'] }, candidateAdopted: { type: 'boolean' },
+          },
+        },
+        ReviewDecision: {
+          type: 'object', additionalProperties: false,
+          required: ['id', 'projectId', 'shotId', 'candidateId', 'candidateVersion', 'decision', 'reason', 'adoptionId', 'sequence', 'decidedBy', 'decidedByUsername', 'decidedByDisplayName', 'createdAt', 'stale'],
+          properties: {
+            id: { type: 'string' }, projectId: { type: 'string' }, shotId: { type: 'string' }, candidateId: { type: 'string' },
+            candidateVersion: { type: 'integer', minimum: 1 },
+            decision: { type: 'string', enum: ['approved', 'rejected'] }, reason: { type: 'string' }, adoptionId: { type: ['string', 'null'] },
+            sequence: { type: 'integer', minimum: 1 }, decidedBy: { type: ['string', 'null'] }, decidedByUsername: { type: 'string' }, decidedByDisplayName: { type: 'string' },
+            createdAt: { type: 'string' }, stale: { type: 'boolean' },
+          },
+        },
+        ShotReviewSummary: {
+          type: 'object', additionalProperties: false,
+          required: ['shotId', 'shotNo', 'title', 'assignment', 'assignments', 'latestDecision', 'decisions', 'annotationCount', 'blockingAnnotationCount', 'adoptionId', 'adoptedCandidateId', 'adoptedCandidateVersion', 'needsRecheck'],
+          properties: {
+            shotId: { type: 'string' }, shotNo: { type: 'integer', minimum: 1 }, title: { type: 'string' },
+            assignment: { anyOf: [{ $ref: '#/components/schemas/ReviewAssignment' }, { type: 'null' }] },
+            assignments: { type: 'array', items: { $ref: '#/components/schemas/ReviewAssignment' } },
+            latestDecision: { anyOf: [{ $ref: '#/components/schemas/ReviewDecision' }, { type: 'null' }] },
+            decisions: { type: 'array', items: { $ref: '#/components/schemas/ReviewDecision' } },
+            annotationCount: { type: 'integer', minimum: 0 }, blockingAnnotationCount: { type: 'integer', minimum: 0 },
+            adoptionId: { type: ['string', 'null'] }, adoptedCandidateId: { type: ['string', 'null'] }, adoptedCandidateVersion: { type: ['integer', 'null'] },
+            needsRecheck: { type: 'boolean' },
+          },
+        },
+        CandidateReviewSummary: {
+          type: 'object', additionalProperties: false,
+          required: ['candidateId', 'shotId', 'version', 'adoptionId', 'adopted', 'assignment', 'latestDecision', 'annotationCount', 'blockingAnnotationCount', 'needsRecheck'],
+          properties: {
+            candidateId: { type: 'string' }, shotId: { type: 'string' }, version: { type: 'integer', minimum: 1 },
+            adoptionId: { type: ['string', 'null'] }, adopted: { type: 'boolean' },
+            assignment: { anyOf: [{ $ref: '#/components/schemas/ReviewAssignment' }, { type: 'null' }] },
+            latestDecision: { anyOf: [{ $ref: '#/components/schemas/ReviewDecision' }, { type: 'null' }] },
+            annotationCount: { type: 'integer', minimum: 0 }, blockingAnnotationCount: { type: 'integer', minimum: 0 }, needsRecheck: { type: 'boolean' },
+          },
+        },
+        ProjectReviewState: {
+          type: 'object', additionalProperties: false,
+          required: ['projectId', 'shots', 'candidates', 'annotations', 'decisions', 'counts'],
+          properties: {
+            projectId: { type: 'string' },
+            shots: { type: 'array', items: { $ref: '#/components/schemas/ShotReviewSummary' } },
+            candidates: { type: 'array', items: { $ref: '#/components/schemas/CandidateReviewSummary' } },
+            annotations: { type: 'array', items: { $ref: '#/components/schemas/ReviewAnnotation' } },
+            decisions: { type: 'array', items: { $ref: '#/components/schemas/ReviewDecision' } },
+            counts: {
+              type: 'object', additionalProperties: false,
+              required: ['assignments', 'annotations', 'blockingAnnotations', 'decisions', 'needsRecheck'],
+              properties: {
+                assignments: { type: 'integer', minimum: 0 }, annotations: { type: 'integer', minimum: 0 }, blockingAnnotations: { type: 'integer', minimum: 0 },
+                decisions: { type: 'integer', minimum: 0 }, needsRecheck: { type: 'integer', minimum: 0 },
+              },
+            },
+          },
+        },
+        AssignReviewerRequest: {
+          type: 'object', additionalProperties: false, required: ['candidateId', 'assigneeUserId'],
+          properties: {
+            candidateId: { type: 'string' }, assigneeUserId: { type: 'string' }, note: { type: 'string', maxLength: 500 },
+          },
+        },
+        AssignReviewerResult: {
+          type: 'object', additionalProperties: false, required: ['assignment', 'assignments', 'notified'],
+          properties: {
+            assignment: { $ref: '#/components/schemas/ReviewAssignment' },
+            assignments: { type: 'array', items: { $ref: '#/components/schemas/ReviewAssignment' } },
+            notified: { type: 'boolean' },
+          },
+        },
+        CreateReviewAnnotationRequest: {
+          type: 'object', additionalProperties: false, required: ['scope', 'body'],
+          properties: {
+            scope: { type: 'string', enum: ['candidate', 'cut'] },
+            shotId: { type: 'string' }, candidateId: { type: 'string' }, sourceFrame: { type: 'integer', minimum: 0 },
+            cutRevisionId: { type: 'string' }, sequenceFrame: { type: 'integer', minimum: 0 },
+            body: { type: 'string', minLength: 1, maxLength: 2000 }, blocking: { type: 'boolean' },
+            expectedAdoptionId: { type: ['string', 'null'] },
+          },
+        },
+        CreateReviewAnnotationResult: {
+          type: 'object', additionalProperties: false, required: ['annotation', 'notificationIds'],
+          properties: {
+            annotation: { $ref: '#/components/schemas/ReviewAnnotation' },
+            notificationIds: { type: 'array', items: { type: 'string' } },
+          },
+        },
+        DecideReviewRequest: {
+          type: 'object', additionalProperties: false, required: ['candidateId', 'decision'],
+          properties: {
+            candidateId: { type: 'string' }, decision: { type: 'string', enum: ['approved', 'rejected'] },
+            reason: { type: 'string', maxLength: 1000 }, expectedAdoptionId: { type: ['string', 'null'] },
+          },
+        },
+        DecideReviewResult: {
+          type: 'object', additionalProperties: false, required: ['decision', 'decisions', 'state', 'notificationIds'],
+          properties: {
+            decision: { $ref: '#/components/schemas/ReviewDecision' },
+            decisions: { type: 'array', items: { $ref: '#/components/schemas/ReviewDecision' } },
+            state: { $ref: '#/components/schemas/ShotReviewSummary' },
+            notificationIds: { type: 'array', items: { type: 'string' } },
+          },
+        },
+        Notification: {
+          type: 'object', additionalProperties: false,
+          required: ['id', 'projectId', 'recipientUserId', 'kind', 'payload', 'actorUserId', 'createdAt', 'readAt'],
+          properties: {
+            id: { type: 'string' }, projectId: { type: ['string', 'null'] }, recipientUserId: { type: 'string' },
+            kind: { type: 'string', enum: ['review.assigned', 'review.annotated', 'review.decided', 'review.version_changed'] },
+            payload: { type: 'object' }, actorUserId: { type: ['string', 'null'] }, createdAt: { type: 'string' }, readAt: { type: ['string', 'null'] },
+          },
+        },
+        NotificationList: {
+          type: 'object', additionalProperties: false, required: ['notifications', 'unread'],
+          properties: {
+            notifications: { type: 'array', items: { $ref: '#/components/schemas/Notification' } },
+            unread: { type: 'integer', minimum: 0 },
+          },
+        },
+        MarkNotificationReadResult: {
+          type: 'object', additionalProperties: false, required: ['notification', 'alreadyRead'],
+          properties: {
+            notification: { $ref: '#/components/schemas/Notification' },
+            alreadyRead: { type: 'boolean' },
+          },
+        },
+        MarkAllNotificationsReadResult: {
+          type: 'object', additionalProperties: false, required: ['marked', 'unread'],
+          properties: { marked: { type: 'integer', minimum: 0 }, unread: { type: 'integer', minimum: 0 } },
         },
         JobCharge: {
           type: 'object', additionalProperties: false,

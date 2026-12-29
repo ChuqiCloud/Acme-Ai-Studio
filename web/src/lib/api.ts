@@ -2,7 +2,7 @@ import type {
   Asset, AssetGovernanceSummary, AssetGovernanceView, AssetKind, AssetLicenseChange, AssetLicenseScope, AssetLicenseStatus, AssetFinalization, AssetRevision,
   AuthSession, BatchConfirmation, BatchProgress, BudgetExceededDetails, BudgetSummary, CompiledPlan,
   Capability, CapabilityStatus, Channel, ContractDefinitions, ContractMatrix, ContractRun,
-  AdoptCandidateRequest, AdoptCandidateResult, Conversation, ConversationEvent, CreateImageGenerationRequest, Episode, EventPage, FreshnessReport, FrozenQuote, ImageCapabilityList, ImageGeneration, MeEnvelope, Message, ProShotList, ShotAdoptionState,
+  AdoptCandidateRequest, AdoptCandidateResult, AssignReviewerRequest, AssignReviewerResult, Conversation, ConversationEvent, CreateImageGenerationRequest, CreateReviewAnnotationRequest, CreateReviewAnnotationResult, DecideReviewRequest, DecideReviewResult, Episode, EventPage, FreshnessReport, FrozenQuote, ImageCapabilityList, ImageGeneration, MarkAllNotificationsReadResult, MarkNotificationReadResult, MeEnvelope, Message, NotificationList, ProjectMemberRecord, ProjectReviewState, ProShotList, ShotAdoptionState,
   CreateCutRevisionRequest, CreateRenderRequest, CutRevision, CutState, DraftAttempt, DraftValidationResult, MediaManifest, Plan, PlanningEnvelope, Project, ProjectEventPage, Render, RenderList, RunContractRequest, RunContractResult, ScriptRevision, Shot, ShotRevision, Skill, Turn,
 } from './types';
 
@@ -459,6 +459,39 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
 
   async cutManifest(projectId: string, revisionId: string): Promise<MediaManifest> {
     return request<MediaManifest>('/v1/projects/' + projectId + '/cut/revisions/' + revisionId + '/manifest');
+  },
+
+  /** P3-10 review, decisions and notifications. */
+  async reviewState(projectId: string): Promise<ProjectReviewState> {
+    return request<ProjectReviewState>('/v1/projects/' + projectId + '/review');
+  },
+
+  async assignReviewer(projectId: string, shotId: string, input: AssignReviewerRequest): Promise<AssignReviewerResult> {
+    return request<AssignReviewerResult>('/v1/projects/' + projectId + '/shots/' + shotId + '/review-assignments', { method: 'POST', body: input });
+  },
+
+  async createReviewAnnotation(projectId: string, input: CreateReviewAnnotationRequest): Promise<CreateReviewAnnotationResult> {
+    return request<CreateReviewAnnotationResult>('/v1/projects/' + projectId + '/review/annotations', { method: 'POST', body: input });
+  },
+
+  async decideReview(projectId: string, shotId: string, input: DecideReviewRequest): Promise<DecideReviewResult> {
+    return request<DecideReviewResult>('/v1/projects/' + projectId + '/shots/' + shotId + '/review-decisions', { method: 'POST', body: input });
+  },
+
+  async notifications(input?: { unreadOnly?: boolean; limit?: number }): Promise<NotificationList> {
+    return request<NotificationList>('/v1/notifications' + query({ unreadOnly: input?.unreadOnly === true ? 'true' : undefined, limit: input?.limit }));
+  },
+
+  async markNotificationRead(notificationId: string): Promise<MarkNotificationReadResult> {
+    return request<MarkNotificationReadResult>('/v1/notifications/' + notificationId + '/read', { method: 'POST' });
+  },
+
+  async markAllNotificationsRead(): Promise<MarkAllNotificationsReadResult> {
+    return request<MarkAllNotificationsReadResult>('/v1/notifications/read-all', { method: 'POST' });
+  },
+
+  async projectMembers(projectId: string): Promise<{ members: ProjectMemberRecord[] }> {
+    return request<{ members: ProjectMemberRecord[] }>('/v1/projects/' + projectId + '/members');
   },
 
   /** Fetches a project file with the bearer token so images never need a public URL. */

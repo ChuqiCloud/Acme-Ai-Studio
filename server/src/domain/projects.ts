@@ -20,6 +20,7 @@ export type ProjectRole = (typeof PROJECT_ROLES)[number];
 export type ProjectPermission =
   | 'read'
   | 'content_write'
+  | 'review_write'
   | 'budget_view'
   | 'budget_confirm'
   | 'budget_manage'
@@ -30,9 +31,9 @@ export type ProjectPermission =
 
 // Reviewer may read project metadata and preview proxy samples, never write, generate or download originals.
 const ROLE_PERMISSIONS: Record<ProjectRole, readonly ProjectPermission[]> = {
-  owner: ['read', 'content_write', 'budget_view', 'budget_confirm', 'budget_manage', 'member_manage', 'job_reconcile', 'file_download', 'file_download_original'],
-  editor: ['read', 'content_write', 'budget_view', 'budget_confirm', 'file_download', 'file_download_original'],
-  reviewer: ['read', 'file_download'],
+  owner: ['read', 'content_write', 'review_write', 'budget_view', 'budget_confirm', 'budget_manage', 'member_manage', 'job_reconcile', 'file_download', 'file_download_original'],
+  editor: ['read', 'content_write', 'review_write', 'budget_view', 'budget_confirm', 'file_download', 'file_download_original'],
+  reviewer: ['read', 'review_write', 'file_download'],
 };
 
 export const MAX_FILE_BYTES = 4 * 1024 * 1024;

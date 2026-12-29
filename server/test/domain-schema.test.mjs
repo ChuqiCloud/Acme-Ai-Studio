@@ -25,12 +25,12 @@ async function runContract(label, ctx) {
   };
 
   const first = await ctx.migrate();
-  assert.deepEqual(first, ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity', '0005_p1_content', '0006_p1_media', '0007_p1_channels', '0008_p1_egress', '0009_p1_skills', '0010_p2_conversations', '0011_p2_plan_schema', '0012_p2_shot_scope', '0013_p2_frozen_quote', '0014_p2_requote', '0015_p2_batch', '0016_p2_agent_safety', '0017_p3_asset_governance', '0018_p3_image_generation', '0019_p3_video_adapters', '0020_p3_vendor_contracts', '0021_p3_shot_adoption', '0022_p3_cut_timeline', '0023_p3_render_export'], label + ': first migration run');
+  assert.deepEqual(first, ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity', '0005_p1_content', '0006_p1_media', '0007_p1_channels', '0008_p1_egress', '0009_p1_skills', '0010_p2_conversations', '0011_p2_plan_schema', '0012_p2_shot_scope', '0013_p2_frozen_quote', '0014_p2_requote', '0015_p2_batch', '0016_p2_agent_safety', '0017_p3_asset_governance', '0018_p3_image_generation', '0019_p3_video_adapters', '0020_p3_vendor_contracts', '0021_p3_shot_adoption', '0022_p3_cut_timeline', '0023_p3_render_export', '0024_p3_review'], label + ': first migration run');
   const second = await ctx.migrate();
   assert.deepEqual(second, [], label + ': migrations are idempotent');
 
   const names = await ctx.tables();
-  for (const table of ['project', 'shot', 'quote', 'quote_item', 'budget_reservation', 'ledger_entry', 'app_user', 'auth_session', 'project_member', 'project_event', 'project_file', 'episode', 'scene', 'script_revision', 'script_paragraph', 'shot_revision', 'shot_source_span', 'shot_binding', 'asset', 'asset_revision', 'asset_revision_media', 'media_object', 'upload_session', 'upload_part', 'media_derivative', 'provider_channel', 'channel_key', 'channel_key_audit', 'rate_version', 'rate_version_item', 'route_capability', 'route_capability_trial_project', 'schema_migrations', 'project_policy_revision', 'route_classification', 'skill_release', 'skill_grant', 'skill_pin', 'skill_audit', 'agent_planning_config', 'conversation', 'conversation_turn', 'conversation_message', 'conversation_event', 'conversation_plan', 'agent_tool_audit', 'agent_planning_config_audit', 'plan_locked_span', 'plan_locked_fact', 'agent_draft_attempt', 'asset_revision_license', 'asset_finalization', 'image_generation', 'image_candidate', 'job_charge', 'contract_run', 'shot_generation', 'shot_adoption', 'cut_revision', 'cut_clip', 'cut_cue', 'render_snapshot', 'render_output', 'render_report']) {
+  for (const table of ['project', 'shot', 'quote', 'quote_item', 'budget_reservation', 'ledger_entry', 'app_user', 'auth_session', 'project_member', 'project_event', 'project_file', 'episode', 'scene', 'script_revision', 'script_paragraph', 'shot_revision', 'shot_source_span', 'shot_binding', 'asset', 'asset_revision', 'asset_revision_media', 'media_object', 'upload_session', 'upload_part', 'media_derivative', 'provider_channel', 'channel_key', 'channel_key_audit', 'rate_version', 'rate_version_item', 'route_capability', 'route_capability_trial_project', 'schema_migrations', 'project_policy_revision', 'route_classification', 'skill_release', 'skill_grant', 'skill_pin', 'skill_audit', 'agent_planning_config', 'conversation', 'conversation_turn', 'conversation_message', 'conversation_event', 'conversation_plan', 'agent_tool_audit', 'agent_planning_config_audit', 'plan_locked_span', 'plan_locked_fact', 'agent_draft_attempt', 'asset_revision_license', 'asset_finalization', 'image_generation', 'image_candidate', 'job_charge', 'contract_run', 'shot_generation', 'shot_adoption', 'cut_revision', 'cut_clip', 'cut_cue', 'render_snapshot', 'render_output', 'render_report', 'review_assignment', 'review_annotation', 'review_decision', 'notification', 'notification_read']) {
     assert.ok(names.includes(table), label + ': missing table ' + table + ' in ' + names.join(','));
   }
 
@@ -302,6 +302,43 @@ async function runContract(label, ctx) {
     await expectReject('TRUNCATE render_output', [], /append-only|foreign key/i);
     await expectReject('TRUNCATE render_report', [], /append-only|foreign key/i);
   }
+  // P3-10 review: assignments, annotations, decisions and notifications are append-only.
+  await exec("INSERT INTO app_user (id, username, display_name, password_hash) VALUES ('u-gov', 'reviewer-gov', '审片治理用户', 'hash-u-gov')");
+  await exec("INSERT INTO review_assignment (id, project_id, shot_id, candidate_id, candidate_version, assignee_user_id, sequence) VALUES ('rva-1', 'p2', 's-adopt', 'ic-ready', 1, 'u-gov', 1)");
+  await expectReject("INSERT INTO review_assignment (id, project_id, shot_id, candidate_id, candidate_version, assignee_user_id, sequence) VALUES ('rva-dup', 'p2', 's-adopt', 'ic-ready', 1, 'u-gov', 1)", [], /unique|duplicate|append-only/i);
+  await expectReject("UPDATE review_assignment SET sequence = 2 WHERE id = 'rva-1'", [], /append-only|immutable/i);
+  await expectReject("DELETE FROM review_assignment WHERE id = 'rva-1'", [], /append-only|immutable/i);
+  await exec("INSERT INTO review_annotation (id, project_id, ord, scope, shot_id, candidate_id, candidate_version, source_frame, body, blocking) VALUES ('rna-1', 'p2', 1, 'candidate', 's-adopt', 'ic-ready', 1, 10, '这里要重新打光', 1)");
+  await exec("INSERT INTO review_annotation (id, project_id, ord, scope, cut_revision_id, cut_revision_no, sequence_frame, body) VALUES ('rna-2', 'p2', 2, 'cut', 'cr-1', 1, 20, '序列字幕晚了')");
+  await expectReject("INSERT INTO review_annotation (id, project_id, ord, scope, shot_id, candidate_id, candidate_version, source_frame, body) VALUES ('rna-bad', 'p2', 3, 'candidate', 's-adopt', 'ic-ready', 1, 10, '   ')", [], /check|constraint/i);
+  await expectReject("INSERT INTO review_annotation (id, project_id, ord, scope, shot_id, candidate_id, candidate_version, source_frame, body) VALUES ('rna-shape', 'p2', 4, 'candidate', NULL, 'ic-ready', 1, 10, 'x')", [], /check|constraint/i);
+  await expectReject("INSERT INTO review_annotation (id, project_id, ord, scope, cut_revision_id, cut_revision_no, sequence_frame, body) VALUES ('rna-shape2', 'p2', 5, 'cut', 'cr-1', 1, -1, 'x')", [], /check|constraint/i);
+  await expectReject("UPDATE review_annotation SET body = '改' WHERE id = 'rna-1'", [], /append-only|immutable/i);
+  await expectReject("DELETE FROM review_annotation WHERE id = 'rna-1'", [], /append-only|immutable/i);
+  await exec("INSERT INTO review_decision (id, project_id, shot_id, candidate_id, candidate_version, decision, reason, adoption_id, sequence) VALUES ('rvd-1', 'p2', 's-adopt', 'ic-ready', 1, 'rejected', '光源方向反了', 'sa-1', 1)");
+  await expectReject("INSERT INTO review_decision (id, project_id, shot_id, candidate_id, candidate_version, decision, adoption_id, sequence) VALUES ('rvd-bad', 'p2', 's-adopt', 'ic-ready', 1, 'maybe', 'sa-1', 2)", [], /check|constraint/i);
+  await expectReject("INSERT INTO review_decision (id, project_id, shot_id, candidate_id, candidate_version, decision, adoption_id, sequence) VALUES ('rvd-dup', 'p2', 's-adopt', 'ic-ready', 1, 'approved', 'sa-1', 1)", [], /unique|duplicate|append-only/i);
+  await expectReject("UPDATE review_decision SET decision = 'approved' WHERE id = 'rvd-1'", [], /append-only|immutable/i);
+  await expectReject("DELETE FROM review_decision WHERE id = 'rvd-1'", [], /append-only|immutable/i);
+  await exec("INSERT INTO notification (id, project_id, recipient_user_id, kind, payload) VALUES ('nt-1', 'p2', 'u-gov', 'review.assigned', '{}')");
+  await expectReject("INSERT INTO notification (id, project_id, recipient_user_id, kind, payload) VALUES ('nt-bad', 'p2', 'u-gov', 'review.assigned', '[]')", [], /check|constraint|json/i);
+  await expectReject("INSERT INTO notification (id, project_id, recipient_user_id, kind, payload) VALUES ('nt-bad2', 'p2', 'u-gov', 'made.up', '{}')", [], /check|constraint/i);
+  await expectReject("UPDATE notification SET kind = 'review.decided' WHERE id = 'nt-1'", [], /append-only|immutable/i);
+  await expectReject("DELETE FROM notification WHERE id = 'nt-1'", [], /append-only|immutable/i);
+  await exec("INSERT INTO notification_read (notification_id, user_id, read_at) VALUES ('nt-1', 'u-gov', '2026-12-29T08:00:00.000Z')");
+  await expectReject("INSERT INTO notification_read (notification_id, user_id, read_at) VALUES ('nt-1', 'u-gov', '2026-12-29T08:00:01.000Z')", [], /unique|duplicate|append-only/i);
+  await expectReject("UPDATE notification_read SET read_at = '2026-12-29T08:00:02.000Z' WHERE notification_id = 'nt-1'", [], /append-only|immutable/i);
+  await expectReject("DELETE FROM notification_read WHERE notification_id = 'nt-1'", [], /append-only|immutable/i);
+  if (dialect === 'sqlite') {
+    await expectReject("INSERT OR REPLACE INTO review_annotation (id, project_id, ord, scope, shot_id, candidate_id, candidate_version, source_frame, body) VALUES ('rna-1', 'p2', 1, 'candidate', 's-adopt', 'ic-ready', 1, 10, 'x')", [], /append-only|immutable/i);
+    await expectReject("INSERT OR REPLACE INTO review_decision (id, project_id, shot_id, candidate_id, candidate_version, decision, adoption_id, sequence) VALUES ('rvd-1', 'p2', 's-adopt', 'ic-ready', 1, 'approved', 'sa-1', 1)", [], /append-only|immutable/i);
+    await expectReject("INSERT OR REPLACE INTO notification_read (notification_id, user_id, read_at) VALUES ('nt-1', 'u-gov', '2026-12-29T08:00:01.000Z')", [], /append-only|immutable/i);
+  } else {
+    await expectReject('TRUNCATE review_assignment', [], /append-only|foreign key/i);
+    await expectReject('TRUNCATE review_annotation', [], /append-only|foreign key/i);
+    await expectReject('TRUNCATE review_decision', [], /append-only|foreign key/i);
+    await expectReject('TRUNCATE notification', [], /append-only|foreign key/i);
+  }
   // Deleting a project with ledger history is blocked (RESTRICT) and leaves it intact; a clean project cascades.
   await expectReject("DELETE FROM project WHERE id = 'p1'", [], /foreign key/i);
   const p1Still = await exec("SELECT COUNT(*) AS n FROM shot WHERE project_id = 'p1'");
@@ -321,6 +358,10 @@ async function runContract(label, ctx) {
   assert.deepEqual({ r: Number(p2Cut.rows[0].r), c: Number(p2Cut.rows[0].c), q: Number(p2Cut.rows[0].q) }, { r: 0, c: 0, q: 0 }, label + ': p2 cut revisions cascaded');
   const p2Render = await exec("SELECT (SELECT COUNT(*) FROM render_snapshot WHERE project_id = 'p2') AS s, (SELECT COUNT(*) FROM render_output WHERE project_id = 'p2') AS o, (SELECT COUNT(*) FROM render_report WHERE project_id = 'p2') AS p");
   assert.deepEqual({ s: Number(p2Render.rows[0].s), o: Number(p2Render.rows[0].o), p: Number(p2Render.rows[0].p) }, { s: 0, o: 0, p: 0 }, label + ': p2 render snapshots, outputs and reports cascaded');
+  const p2Review = await exec("SELECT (SELECT COUNT(*) FROM review_assignment WHERE project_id = 'p2') AS a, (SELECT COUNT(*) FROM review_annotation WHERE project_id = 'p2') AS n, (SELECT COUNT(*) FROM review_decision WHERE project_id = 'p2') AS d, (SELECT COUNT(*) FROM notification WHERE project_id = 'p2') AS t");
+  assert.deepEqual({ a: Number(p2Review.rows[0].a), n: Number(p2Review.rows[0].n), d: Number(p2Review.rows[0].d), t: Number(p2Review.rows[0].t) }, { a: 0, n: 0, d: 0, t: 0 }, label + ': p2 review rows and notifications cascaded');
+  const p2NotificationRead = await exec("SELECT COUNT(*) AS n FROM notification_read WHERE user_id = 'u-gov'");
+  assert.equal(Number(p2NotificationRead.rows[0].n), 0, label + ': notification reads cascade with their notification');
 }
 
 test('sqlite: P1 domain tables contract (local default driver)', async () => {

@@ -1114,6 +1114,182 @@ export interface CreateRenderRequest {
   burnSubtitles?: boolean;
 }
 
+// ---- P3-10 review, decisions and notifications ----
+
+export interface ReviewAssignment {
+  id: string;
+  projectId: string;
+  shotId: string;
+  candidateId: string;
+  candidateVersion: number;
+  assigneeUserId: string;
+  assigneeUsername: string;
+  assigneeDisplayName: string;
+  assignedBy: string | null;
+  note: string;
+  sequence: number;
+  createdAt: string;
+}
+
+export interface ReviewAnnotation {
+  id: string;
+  projectId: string;
+  ord: number;
+  scope: 'candidate' | 'cut';
+  shotId: string | null;
+  candidateId: string | null;
+  candidateVersion: number | null;
+  sourceFrame: number | null;
+  cutRevisionId: string | null;
+  cutRevisionNo: number | null;
+  sequenceFrame: number | null;
+  body: string;
+  blocking: boolean;
+  authorUserId: string | null;
+  authorUsername: string;
+  authorDisplayName: string;
+  createdAt: string;
+  stale: boolean;
+  currentCandidateVersion: number | null;
+  candidateAdopted: boolean;
+}
+
+export interface ReviewDecision {
+  id: string;
+  projectId: string;
+  shotId: string;
+  candidateId: string;
+  candidateVersion: number;
+  decision: 'approved' | 'rejected';
+  reason: string;
+  adoptionId: string | null;
+  sequence: number;
+  decidedBy: string | null;
+  decidedByUsername: string;
+  decidedByDisplayName: string;
+  createdAt: string;
+  stale: boolean;
+}
+
+export interface ShotReviewSummary {
+  shotId: string;
+  shotNo: number;
+  title: string;
+  assignment: ReviewAssignment | null;
+  assignments: ReviewAssignment[];
+  latestDecision: ReviewDecision | null;
+  decisions: ReviewDecision[];
+  annotationCount: number;
+  blockingAnnotationCount: number;
+  adoptionId: string | null;
+  adoptedCandidateId: string | null;
+  adoptedCandidateVersion: number | null;
+  needsRecheck: boolean;
+}
+
+export interface CandidateReviewSummary {
+  candidateId: string;
+  shotId: string;
+  version: number;
+  adoptionId: string | null;
+  adopted: boolean;
+  assignment: ReviewAssignment | null;
+  latestDecision: ReviewDecision | null;
+  annotationCount: number;
+  blockingAnnotationCount: number;
+  needsRecheck: boolean;
+}
+
+export interface ProjectReviewState {
+  projectId: string;
+  shots: ShotReviewSummary[];
+  candidates: CandidateReviewSummary[];
+  annotations: ReviewAnnotation[];
+  decisions: ReviewDecision[];
+  counts: { assignments: number; annotations: number; blockingAnnotations: number; decisions: number; needsRecheck: number };
+}
+
+export interface AssignReviewerRequest {
+  candidateId: string;
+  assigneeUserId: string;
+  note?: string;
+}
+
+export interface AssignReviewerResult {
+  assignment: ReviewAssignment;
+  assignments: ReviewAssignment[];
+  notified: boolean;
+}
+
+export interface CreateReviewAnnotationRequest {
+  scope: 'candidate' | 'cut';
+  shotId?: string;
+  candidateId?: string;
+  sourceFrame?: number;
+  cutRevisionId?: string;
+  sequenceFrame?: number;
+  body: string;
+  blocking?: boolean;
+  expectedAdoptionId?: string | null;
+}
+
+export interface CreateReviewAnnotationResult {
+  annotation: ReviewAnnotation;
+  notificationIds: string[];
+}
+
+export interface DecideReviewRequest {
+  candidateId: string;
+  decision: 'approved' | 'rejected';
+  reason?: string;
+  expectedAdoptionId?: string | null;
+}
+
+export interface DecideReviewResult {
+  decision: ReviewDecision;
+  decisions: ReviewDecision[];
+  state: ShotReviewSummary;
+  notificationIds: string[];
+}
+
+export type NotificationKind = 'review.assigned' | 'review.annotated' | 'review.decided' | 'review.version_changed';
+
+export interface NotificationRecord {
+  id: string;
+  projectId: string | null;
+  recipientUserId: string;
+  kind: NotificationKind;
+  payload: Record<string, unknown>;
+  actorUserId: string | null;
+  createdAt: string;
+  readAt: string | null;
+}
+
+export interface NotificationList {
+  notifications: NotificationRecord[];
+  unread: number;
+}
+
+export interface MarkNotificationReadResult {
+  notification: NotificationRecord;
+  alreadyRead: boolean;
+}
+
+export interface MarkAllNotificationsReadResult {
+  marked: number;
+  unread: number;
+}
+
+export interface ProjectMemberRecord {
+  projectId: string;
+  userId: string;
+  username: string;
+  displayName: string;
+  role: 'owner' | 'editor' | 'reviewer';
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface MediaManifest {
   revisionId: string;
   revisionNo: number;

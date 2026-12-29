@@ -8,6 +8,7 @@ import {
   type CueDraft, type CutClipDraft,
 } from '../lib/timeline';
 import { RenderPanel } from './RenderPanel';
+import { ReviewPanel } from './ReviewPanel';
 import { useStudio } from '../state/store';
 import type { CutRevision, MediaManifest, Shot } from '../lib/types';
 
@@ -434,6 +435,13 @@ export function CutWorkspace({ projectId }: { projectId: string }): JSX.Element 
 
           <RenderPanel
             projectId={projectId}
+            latestRevisionNo={displayedRevision?.revisionNo ?? null}
+            revisions={cut.data?.revisions ?? []}
+          />
+
+          <ReviewPanel
+            projectId={projectId}
+            latestRevisionId={displayedRevision?.id ?? null}
             latestRevisionNo={displayedRevision?.revisionNo ?? null}
             revisions={cut.data?.revisions ?? []}
           />

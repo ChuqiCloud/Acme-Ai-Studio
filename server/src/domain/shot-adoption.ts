@@ -4,6 +4,7 @@ import type { Actor } from './identity.js';
 import { DomainError } from './errors.js';
 import { appendProjectEvent, requireProjectPermission } from './projects.js';
 import { readImageGeneration, type ImageCandidateRecord, type ImageGenerationRecord } from './image-generation.js';
+import { notifyVersionChangedAfterAdoption } from './review.js';
 
 /**
  * P3-07 professional mode: shot-linked generations and the append-only adoption pointer.
@@ -254,6 +255,16 @@ export async function adoptShotCandidate(
         adoptionId, sequence, previousAdoptionId: previous?.id ?? null, previousCandidateId: previous?.candidateId ?? null,
       },
       now,
+    });
+    // Tell the latest assigned reviewer that the shot version moved; the notification carries ids
+    // and version numbers only, so an old decision can never be applied to this new version.
+    const versionRows = await tx.query<{ generation_id: string }>(
+      'SELECT generation_id FROM shot_generation WHERE shot_id = ? AND project_id = ? ORDER BY sequence ASC', [shotId, projectId],
+    );
+    const candidateVersion = Math.max(1, versionRows.rows.findIndex((r) => r.generation_id === candidate.generation_id) + 1);
+    await notifyVersionChangedAfterAdoption(tx, {
+      projectId, shotId, shotNo: shot.shotNo, candidateId, candidateVersion,
+      previousCandidateId: previous?.candidateId ?? null, adoptionId, actorUserId: actor.userId, now,
     });
     const state = await getShotAdoptionState(tx, projectId, shotId);
     const adoption = state.history.find((row) => row.id === adoptionId) ?? null;
