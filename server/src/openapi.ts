@@ -2078,6 +2078,118 @@ export function buildOpenApi(version: string) {
           },
         },
       },
+      '/v1/projects/{projectId}/assets/{assetId}/setting-card': {
+        get: {
+          operationId: 'getSettingCard',
+          summary: 'Setting card for one asset: immutable revisions with lock and final flags, every shot bound to the asset with its produced board/video artifacts and cut use, and the shared setup artifacts produced from its revisions.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'assetId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          responses: { '200': { description: 'Setting card', content: json('ContinuitySettingCard') }, '403': { description: 'Not a project member', content: json('ErrorEnvelope') }, '404': { description: 'Asset not found', content: json('ErrorEnvelope') } },
+        },
+      },
+      '/v1/projects/{projectId}/assets/{assetId}/impact': {
+        get: {
+          operationId: 'previewAssetImpact',
+          summary: 'Downstream preview for replacing an asset look: every shot bound to the revision (with its board/video artifacts and whether it is in a cut), the empty shots explicitly left unchanged and the cut revisions that would be affected. Read-only.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'assetId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'revisionId', in: 'query', required: false, schema: { type: 'string' } },
+          ],
+          responses: { '200': { description: 'Impact preview', content: json('ImpactPreview') }, '403': { description: 'Not a project member', content: json('ErrorEnvelope') }, '404': { description: 'Asset not found', content: json('ErrorEnvelope') } },
+        },
+      },
+      '/v1/projects/{projectId}/asset-locks': {
+        get: {
+          operationId: 'listAssetLocks',
+          summary: 'Append-only asset lock ledger for the project (optionally filtered by asset), newest sequence first per asset.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'assetId', in: 'query', required: false, schema: { type: 'string' } },
+          ],
+          responses: { '200': { description: 'Lock ledger', content: json('AssetLockList') }, '403': { description: 'Not a project member', content: json('ErrorEnvelope') } },
+        },
+      },
+      '/v1/projects/{projectId}/assets/{assetId}/lock': {
+        post: {
+          operationId: 'lockAssetRevision',
+          summary: 'Append a lock row pinning one asset to one exact revision. While locked, binding another revision of the asset (shot edit, repair plan or quote external input) is refused with ASSET_LOCKED.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'assetId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          requestBody: { required: true, content: json('LockAssetRequest') },
+          responses: {
+            '201': { description: 'Lock appended', content: json('AssetLock') },
+            '403': { description: 'No content_write permission', content: json('ErrorEnvelope') },
+            '404': { description: 'Asset or revision not found', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/assets/{assetId}/unlock': {
+        post: {
+          operationId: 'unlockAsset',
+          summary: 'Append an unlock row for a locked asset; the pinned revision is kept on the row so the history stays legible.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'assetId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          requestBody: { required: false, content: json('UnlockAssetRequest') },
+          responses: {
+            '201': { description: 'Unlock appended', content: json('AssetLock') },
+            '403': { description: 'No content_write permission', content: json('ErrorEnvelope') },
+            '409': { description: 'Asset is not locked (ASSET_NOT_LOCKED)', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/repair-plans': {
+        get: {
+          operationId: 'listRepairPlans',
+          summary: 'Frozen partial repair plans of the project, newest first, each with its redo/reuse node decisions and the repair quote it created.',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: { '200': { description: 'Repair plans', content: json('RepairPlanList') }, '403': { description: 'Not a project member', content: json('ErrorEnvelope') } },
+        },
+        post: {
+          operationId: 'createRepairPlan',
+          summary: 'Create a partial repair plan for a changed asset revision or produced artifact. The server derives the affected scope from frozen records; only the ticked node keys are redone, every other in-scope node is frozen as reused, a repair quote is created for the ticked items only and no cut revision is modified.',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          requestBody: {
+            required: true,
+            content: json('CreateRepairPlanRequest'),
+          },
+          responses: {
+            '201': { description: 'Repair plan with its repair quote', content: json('RepairPlan') },
+            '400': { description: 'A ticked node is not affected by the change (REPAIR_NODE_NOT_AFFECTED)', content: json('ErrorEnvelope') },
+            '403': { description: 'No content_write permission', content: json('ErrorEnvelope') },
+            '409': { description: 'No dispatched batch, or the asset is locked to the revision being repaired (REPAIR_BASE_MISSING, ASSET_LOCKED)', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/repair-plans/{planId}': {
+        get: {
+          operationId: 'getRepairPlan',
+          summary: 'One frozen repair plan with its redo/reuse node decisions and repair quote id.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'planId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          responses: { '200': { description: 'Repair plan', content: json('RepairPlan') }, '403': { description: 'Not a project member', content: json('ErrorEnvelope') }, '404': { description: 'Plan not found in this project', content: json('ErrorEnvelope') } },
+        },
+      },
+      '/v1/projects/{projectId}/artifact-versions': {
+        get: {
+          operationId: 'listArtifactVersions',
+          summary: 'Version history of produced artifacts across batches, oldest first, with the quote/batch that produced each version and the asset revision it was adopted as. Filterable by nodeKey or shotId.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'nodeKey', in: 'query', required: false, schema: { type: 'string' } },
+            { name: 'shotId', in: 'query', required: false, schema: { type: 'string' } },
+          ],
+          responses: { '200': { description: 'Artifact versions', content: json('ArtifactVersionList') }, '403': { description: 'Not a project member', content: json('ErrorEnvelope') } },
+        },
+      },
       '/v1/projects/{projectId}/conversations': {
         get: {
           operationId: 'listConversations',
@@ -3781,6 +3893,153 @@ export function buildOpenApi(version: string) {
             revisionId: { type: 'string' }, revisionNo: { type: 'integer' }, label: { type: 'string' },
             effectiveLicense: { $ref: '#/components/schemas/EffectiveAssetLicense' }, isFinal: { type: 'boolean' },
           },
+        },
+        CreateRepairPlanRequest: {
+          type: 'object', additionalProperties: false,
+          required: ['sourceKind', 'sourceId', 'selectedNodeKeys'],
+          properties: {
+            sourceKind: { type: 'string', enum: ['asset_revision', 'artifact'] },
+            sourceId: { type: 'string' },
+            baseQuoteId: { type: 'string', description: 'Frozen quote the repair starts from; server derives it from the latest dispatched batch when omitted.' },
+            selectedNodeKeys: { type: 'array', items: { type: 'string' }, description: 'Node keys ticked by the user; every other in-scope node is frozen as reused.' },
+            reason: { type: 'string', maxLength: 500 },
+            ttlMinutes: { type: 'integer', description: 'Optional lifetime for the created repair quote; clamped to 1..1440.' },
+          },
+        },
+        AssetLock: {
+          type: 'object', additionalProperties: false,
+          required: ['id', 'projectId', 'assetId', 'assetRevisionId', 'sequence', 'action', 'reason', 'actorUserId', 'createdAt'],
+          properties: {
+            id: { type: 'string' }, projectId: { type: 'string' }, assetId: { type: 'string' }, assetRevisionId: { type: 'string' },
+            sequence: { type: 'integer' }, action: { type: 'string', enum: ['lock', 'unlock'] },
+            reason: { type: 'string' }, actorUserId: { type: ['string', 'null'] }, createdAt: { type: 'string' },
+          },
+        },
+        AssetLockList: {
+          type: 'object', additionalProperties: false, required: ['locks'],
+          properties: { locks: { type: 'array', items: { $ref: '#/components/schemas/AssetLock' } } },
+        },
+        LockAssetRequest: {
+          type: 'object', additionalProperties: false, required: ['revisionId'],
+          properties: { revisionId: { type: 'string' }, reason: { type: 'string', maxLength: 500 } },
+        },
+        UnlockAssetRequest: {
+          type: 'object', additionalProperties: false,
+          properties: { reason: { type: 'string', maxLength: 500 } },
+        },
+        ContinuityShot: {
+          type: 'object', additionalProperties: false,
+          required: ['shotId', 'shotNo', 'title', 'role', 'assetRevisionId', 'revisionNo', 'isEmptyShot', 'boardArtifactIds', 'videoArtifactIds', 'inCut'],
+          properties: {
+            shotId: { type: 'string' }, shotNo: { type: 'integer' }, title: { type: 'string' }, role: { type: 'string' },
+            assetRevisionId: { type: 'string' }, revisionNo: { type: 'integer' }, isEmptyShot: { type: 'boolean' },
+            boardArtifactIds: { type: 'array', items: { type: 'string' } },
+            videoArtifactIds: { type: 'array', items: { type: 'string' } },
+            inCut: { type: 'boolean' },
+          },
+        },
+        ContinuitySettingCard: {
+          type: 'object', additionalProperties: false,
+          required: ['assetId', 'name', 'kind', 'lockedRevisionId', 'lockedRevisionNo', 'finalizedRevisionId', 'revisions', 'shots', 'producedArtifacts'],
+          properties: {
+            assetId: { type: 'string' }, name: { type: 'string' }, kind: { type: 'string' },
+            lockedRevisionId: { type: ['string', 'null'] }, lockedRevisionNo: { type: ['integer', 'null'] },
+            finalizedRevisionId: { type: ['string', 'null'] },
+            revisions: {
+              type: 'array',
+              items: {
+                type: 'object', additionalProperties: false,
+                required: ['revisionId', 'revisionNo', 'label', 'description', 'isLocked', 'isFinalized'],
+                properties: {
+                  revisionId: { type: 'string' }, revisionNo: { type: 'integer' }, label: { type: 'string' },
+                  description: { type: 'string' }, isLocked: { type: 'boolean' }, isFinalized: { type: 'boolean' },
+                },
+              },
+            },
+            shots: { type: 'array', items: { $ref: '#/components/schemas/ContinuityShot' } },
+            producedArtifacts: {
+              type: 'array',
+              items: {
+                type: 'object', additionalProperties: false,
+                required: ['artifactId', 'outputSlot', 'unitIndex', 'checksum', 'adoptedRevisionId'],
+                properties: {
+                  artifactId: { type: 'string' }, outputSlot: { type: 'string' }, unitIndex: { type: 'integer' },
+                  checksum: { type: 'string' }, adoptedRevisionId: { type: ['string', 'null'] },
+                },
+              },
+            },
+          },
+        },
+        ImpactPreviewShot: {
+          type: 'object', additionalProperties: false,
+          required: ['shotId', 'shotNo', 'title', 'role', 'assetRevisionId', 'isEmptyShot', 'inCut', 'boardArtifactIds', 'videoArtifactIds', 'affectedNodeKeys'],
+          properties: {
+            shotId: { type: 'string' }, shotNo: { type: 'integer' }, title: { type: 'string' }, role: { type: 'string' },
+            assetRevisionId: { type: 'string' }, isEmptyShot: { type: 'boolean' }, inCut: { type: 'boolean' },
+            boardArtifactIds: { type: 'array', items: { type: 'string' } },
+            videoArtifactIds: { type: 'array', items: { type: 'string' } },
+            affectedNodeKeys: { type: 'array', items: { type: 'string' } },
+          },
+        },
+        ImpactPreview: {
+          type: 'object', additionalProperties: false,
+          required: ['projectId', 'sourceKind', 'assetId', 'assetRevisionId', 'label', 'affectedShots', 'unaffectedEmptyShotIds', 'cutRevisionIds', 'hasAdoptedCut'],
+          properties: {
+            projectId: { type: 'string' }, sourceKind: { type: 'string', enum: ['asset_revision', 'asset'] },
+            assetId: { type: 'string' }, assetRevisionId: { type: ['string', 'null'] }, label: { type: 'string' },
+            affectedShots: { type: 'array', items: { $ref: '#/components/schemas/ImpactPreviewShot' } },
+            unaffectedEmptyShotIds: { type: 'array', items: { type: 'string' } },
+            cutRevisionIds: { type: 'array', items: { type: 'string' } },
+            hasAdoptedCut: { type: 'boolean' },
+          },
+        },
+        RepairPlanNode: {
+          type: 'object', additionalProperties: false,
+          required: ['planId', 'nodeKey', 'ordinal', 'action', 'skillPackageId', 'outputSlot', 'outputIndex', 'shotId', 'operation', 'modelId', 'prompt', 'promptHash', 'maxStepAmount', 'sourceArtifactId', 'sourceChecksum'],
+          properties: {
+            planId: { type: 'string' }, nodeKey: { type: 'string' }, ordinal: { type: 'integer' },
+            action: { type: 'string', enum: ['redo', 'reuse'] }, skillPackageId: { type: 'string' },
+            outputSlot: { type: 'string' }, outputIndex: { type: 'integer' }, shotId: { type: ['string', 'null'] },
+            operation: { type: ['string', 'null'] }, modelId: { type: ['string', 'null'] },
+            prompt: { type: ['string', 'null'] }, promptHash: { type: ['string', 'null'] },
+            maxStepAmount: { type: 'integer' },
+            sourceArtifactId: { type: ['string', 'null'] }, sourceChecksum: { type: ['string', 'null'] },
+          },
+        },
+        RepairPlan: {
+          type: 'object', additionalProperties: false,
+          required: ['id', 'projectId', 'sourceKind', 'sourceId', 'assetId', 'assetRevisionId', 'artifactId', 'baseQuoteId', 'baseBatchId', 'reason', 'selectedNodeKeys', 'reusedArtifacts', 'totalAmount', 'currency', 'createdBy', 'createdAt', 'repairQuoteId', 'nodes'],
+          properties: {
+            id: { type: 'string' }, projectId: { type: 'string' },
+            sourceKind: { type: 'string', enum: ['asset_revision', 'artifact'] }, sourceId: { type: 'string' },
+            assetId: { type: ['string', 'null'] }, assetRevisionId: { type: ['string', 'null'] },
+            artifactId: { type: ['string', 'null'] }, baseQuoteId: { type: ['string', 'null'] },
+            baseBatchId: { type: ['string', 'null'] }, reason: { type: 'string' },
+            selectedNodeKeys: { type: 'array', items: { type: 'string' } },
+            reusedArtifacts: { type: 'array', items: { type: 'string' } },
+            totalAmount: { type: 'integer' }, currency: { type: 'string' },
+            createdBy: { type: ['string', 'null'] }, createdAt: { type: 'string' },
+            repairQuoteId: { type: ['string', 'null'] },
+            nodes: { type: 'array', items: { $ref: '#/components/schemas/RepairPlanNode' } },
+          },
+        },
+        RepairPlanList: {
+          type: 'object', additionalProperties: false, required: ['plans'],
+          properties: { plans: { type: 'array', items: { $ref: '#/components/schemas/RepairPlan' } } },
+        },
+        ArtifactVersion: {
+          type: 'object', additionalProperties: false,
+          required: ['nodeKey', 'shotId', 'outputSlot', 'batchId', 'quoteId', 'artifactId', 'unitIndex', 'checksum', 'contentType', 'createdAt', 'adoptedRevisionId'],
+          properties: {
+            nodeKey: { type: 'string' }, shotId: { type: ['string', 'null'] }, outputSlot: { type: 'string' },
+            batchId: { type: 'string' }, quoteId: { type: 'string' }, artifactId: { type: 'string' },
+            unitIndex: { type: 'integer' }, checksum: { type: 'string' }, contentType: { type: 'string' },
+            createdAt: { type: 'string' }, adoptedRevisionId: { type: ['string', 'null'] },
+          },
+        },
+        ArtifactVersionList: {
+          type: 'object', additionalProperties: false, required: ['versions'],
+          properties: { versions: { type: 'array', items: { $ref: '#/components/schemas/ArtifactVersion' } } },
         },
         AssetGovernanceView: {
           type: 'object', additionalProperties: false,

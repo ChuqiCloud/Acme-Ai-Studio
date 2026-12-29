@@ -306,6 +306,13 @@ table.lines { width: 100%; border-collapse: collapse; font-size: 12px; }
 .alhistory small, .algov small { font-size: 11px; overflow-wrap: anywhere; }
 .altwo { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
 
+/* ---- P3-13 continuity ---- */
+.continuity .tick { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--muted); }
+.continuity .tick input { margin: 0; }
+.continuity .arevactions .link { font-size: 11px; padding: 2px 4px; }
+.continuity .scside { min-width: 0; }
+.continuity .scaffected small, .continuity .alhistory small { overflow-wrap: anywhere; }
+
 @media (max-width: 960px) {
   .scgrid, .altwo { grid-template-columns: minmax(0, 1fr); }
 }

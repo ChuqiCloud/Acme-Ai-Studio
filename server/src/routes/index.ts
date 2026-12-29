@@ -16,3 +16,4 @@ export { registerReviewRoutes } from './review.js';
 export { registerVendorContractRoutes } from './vendor-contracts.js';
 export { registerSkillRoutes } from './skills.js';
 export { registerConversationRoutes } from './conversations.js';
+export { registerContinuityRoutes } from './continuity.js';

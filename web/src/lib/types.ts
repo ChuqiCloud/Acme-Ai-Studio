@@ -1363,4 +1363,142 @@ export interface MediaManifest {
   cues: MediaManifestCue[];
 }
 
+export interface AssetLockRecord {
+  id: string;
+  projectId: string;
+  assetId: string;
+  assetRevisionId: string;
+  sequence: number;
+  action: 'lock' | 'unlock';
+  reason: string;
+  actorUserId: string | null;
+  createdAt: string;
+}
 
+export interface AssetLockList {
+  locks: AssetLockRecord[];
+}
+
+export interface ContinuityShot {
+  shotId: string;
+  shotNo: number;
+  title: string;
+  role: string;
+  assetRevisionId: string;
+  revisionNo: number;
+  isEmptyShot: boolean;
+  boardArtifactIds: string[];
+  videoArtifactIds: string[];
+  inCut: boolean;
+}
+
+export interface ContinuitySettingCard {
+  assetId: string;
+  name: string;
+  kind: AssetKind;
+  lockedRevisionId: string | null;
+  lockedRevisionNo: number | null;
+  finalizedRevisionId: string | null;
+  revisions: Array<{
+    revisionId: string;
+    revisionNo: number;
+    label: string;
+    description: string;
+    isLocked: boolean;
+    isFinalized: boolean;
+  }>;
+  shots: ContinuityShot[];
+  producedArtifacts: Array<{
+    artifactId: string;
+    outputSlot: string;
+    unitIndex: number;
+    checksum: string;
+    adoptedRevisionId: string | null;
+  }>;
+}
+
+export interface ImpactPreviewShot {
+  shotId: string;
+  shotNo: number;
+  title: string;
+  role: string;
+  assetRevisionId: string;
+  isEmptyShot: boolean;
+  inCut: boolean;
+  boardArtifactIds: string[];
+  videoArtifactIds: string[];
+  affectedNodeKeys: string[];
+}
+
+export interface ImpactPreview {
+  projectId: string;
+  sourceKind: 'asset_revision' | 'asset';
+  assetId: string;
+  assetRevisionId: string | null;
+  label: string;
+  affectedShots: ImpactPreviewShot[];
+  unaffectedEmptyShotIds: string[];
+  cutRevisionIds: string[];
+  hasAdoptedCut: boolean;
+}
+
+export interface RepairPlanNode {
+  planId: string;
+  nodeKey: string;
+  ordinal: number;
+  action: 'redo' | 'reuse';
+  skillPackageId: string;
+  outputSlot: string;
+  outputIndex: number;
+  shotId: string | null;
+  operation: string | null;
+  modelId: string | null;
+  prompt: string | null;
+  promptHash: string | null;
+  maxStepAmount: number;
+  sourceArtifactId: string | null;
+  sourceChecksum: string | null;
+}
+
+export interface RepairPlan {
+  id: string;
+  projectId: string;
+  sourceKind: 'asset_revision' | 'artifact';
+  sourceId: string;
+  assetId: string | null;
+  assetRevisionId: string | null;
+  artifactId: string | null;
+  baseQuoteId: string | null;
+  baseBatchId: string | null;
+  reason: string;
+  selectedNodeKeys: string[];
+  reusedArtifacts: string[];
+  totalAmount: number;
+  currency: string;
+  createdBy: string | null;
+  createdAt: string;
+  repairQuoteId: string | null;
+  nodes: RepairPlanNode[];
+}
+
+export interface RepairPlanList {
+  plans: RepairPlan[];
+}
+
+export interface ArtifactVersion {
+  nodeKey: string;
+  shotId: string | null;
+  outputSlot: string;
+  batchId: string;
+  quoteId: string;
+  artifactId: string;
+  unitIndex: number;
+  checksum: string;
+  contentType: string;
+  createdAt: string;
+  adoptedRevisionId: string | null;
+}
+
+export interface ArtifactVersionList {
+  versions: ArtifactVersion[];
+}

@@ -100,6 +100,21 @@ export function describeProjectEvent(event: ProjectEvent): EventLine {
       return { title: '固定 Skill 版本', detail: join([text(p, 'packageId'), text(p, 'version')]) };
     case 'skill.unpinned':
       return { title: '取消固定 Skill 版本', detail: text(p, 'packageId') };
+    case 'asset.locked': {
+      const seq = text(p, 'sequence');
+      const detail = join([seq === '' ? '' : '第 ' + seq + ' 次记录', text(p, 'reason')].filter((part) => part.length > 0));
+      return { title: '锁定资产版本', detail };
+    }
+    case 'asset.unlocked': {
+      const seq = text(p, 'sequence');
+      const detail = join([seq === '' ? '' : '第 ' + seq + ' 次记录', text(p, 'reason')].filter((part) => part.length > 0));
+      return { title: '解锁资产版本', detail };
+    }
+    case 'repair.plan_created': {
+      const redo = Array.isArray(p.redo) ? p.redo.length : 0;
+      const reuse = Array.isArray(p.reuse) ? p.reuse.length : 0;
+      return { title: '创建局部返修计划', detail: '重做 ' + redo + ' 项 · 沿用 ' + reuse + ' 项' };
+    }
     default:
       return { title: event.type, detail: '' };
   }

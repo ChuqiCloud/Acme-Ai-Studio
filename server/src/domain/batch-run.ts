@@ -349,6 +349,21 @@ async function resolveImageReferences(
       );
       const row = artifact.rows[0];
       if (row !== undefined && row.content_type.startsWith('image/') && typeof row.result_ref === 'string' && row.result_ref.length > 0) add(row.result_ref);
+      if (row === undefined) {
+        // P3-13 partial repair: an upstream node that was not redone is frozen as a reuse input
+        // of this quote, pointing at the artifact the base batch already produced.
+        const reused = await tx.query<{ content_type: string; storage_key: string | null }>(
+          'SELECT l.content_type AS content_type, pf.storage_key AS storage_key FROM quote_reuse_input r ' +
+            'JOIN artifact_lineage l ON l.id = r.artifact_id ' +
+            'LEFT JOIN project_file pf ON pf.id = r.file_id ' +
+            'WHERE r.quote_id = ? AND r.node_key = ? AND r.slot = ?',
+          [lazy.quoteId, lazy.nodeKey, edge.slot],
+        );
+        const reuseRow = reused.rows[0];
+        if (reuseRow !== undefined && reuseRow.content_type.startsWith('image/') && typeof reuseRow.storage_key === 'string' && reuseRow.storage_key.length > 0) {
+          add('private://' + reuseRow.storage_key);
+        }
+      }
       continue;
     }
     if (edge.source === 'asset' && edge.asset_revision_id !== null) {
@@ -386,6 +401,18 @@ async function resolveFirstFrame(
   );
   const fromKey = edge.rows[0]?.from_key;
   if (fromKey === undefined) return null;
+  // P3-13 partial repair: when the board node was not redone its frozen reuse input is the
+  // first frame, so the video node still receives exactly this shot's board artifact.
+  const reused = await tx.query<{ artifact_id: string; checksum: string; result_ref: string | null }>(
+    'SELECT r.artifact_id AS artifact_id, r.checksum AS checksum, j.result_ref AS result_ref ' +
+      'FROM quote_reuse_input r JOIN artifact_lineage l ON l.id = r.artifact_id JOIN job j ON j.id = l.job_id ' +
+      "WHERE r.quote_id = ? AND r.node_key = ? AND r.slot = 'boardFrame'",
+    [lazy.quoteId, lazy.nodeKey],
+  );
+  const reusedRow = reused.rows[0];
+  if (reusedRow !== undefined && typeof reusedRow.result_ref === 'string' && reusedRow.result_ref.length > 0) {
+    return { ref: reusedRow.result_ref, checksum: reusedRow.checksum, artifactId: reusedRow.artifact_id };
+  }
   const artifact = await tx.query<{ id: string; checksum: string; result_ref: string | null }>(
     'SELECT l.id AS id, l.checksum AS checksum, j.result_ref AS result_ref FROM artifact_lineage l ' +
       'JOIN job j ON j.id = l.job_id WHERE l.batch_id = ? AND l.node_key = ? ORDER BY l.unit_index ASC LIMIT 1',

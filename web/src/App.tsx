@@ -12,6 +12,7 @@ import { ImportWizard } from './components/ImportWizard';
 import { ActivityFeed } from './components/ActivityFeed';
 import { ScriptWorkbench } from './components/ScriptWorkbench';
 import { AssetLibrary } from './components/AssetLibrary';
+import { ContinuityPanel } from './components/ContinuityPanel';
 import { CapabilityCatalog } from './components/CapabilityCatalog';
 import { ProWorkspace } from './components/ProWorkspace';
 import { CutWorkspace } from './components/CutWorkspace';
@@ -188,6 +189,7 @@ export function App(): JSX.Element {
                 <button type="button" role="tab" aria-selected={panel === 'chat'} className={panel === 'chat' ? 'on' : ''} onClick={() => setPanel('chat')}>对话</button>
                 <button type="button" role="tab" aria-selected={panel === 'script'} className={panel === 'script' ? 'on' : ''} onClick={() => setPanel('script')}>编剧</button>
                 <button type="button" role="tab" aria-selected={panel === 'assets'} className={panel === 'assets' ? 'on' : ''} onClick={() => setPanel('assets')}>资产</button>
+                <button type="button" role="tab" aria-selected={panel === 'continuity'} className={panel === 'continuity' ? 'on' : ''} onClick={() => setPanel('continuity')}>连续性</button>
                 <button type="button" role="tab" aria-selected={panel === 'pro'} className={panel === 'pro' ? 'on' : ''} onClick={() => setPanel('pro')}>专业模式</button>
                 <button type="button" role="tab" aria-selected={panel === 'cut'} className={panel === 'cut' ? 'on' : ''} onClick={() => setPanel('cut')}>粗剪</button>
               </>
@@ -279,7 +281,7 @@ export function App(): JSX.Element {
         </ul>
       </aside>
 
-      <main className={(panel === 'script' || panel === 'assets' || panel === 'pro' || panel === 'cut') && project !== undefined ? 'workspace fullscript' : panel === 'catalog' && isAdmin ? 'workspace fullscript' : 'workspace'}>
+      <main className={(panel === 'script' || panel === 'assets' || panel === 'continuity' || panel === 'pro' || panel === 'cut') && project !== undefined ? 'workspace fullscript' : panel === 'catalog' && isAdmin ? 'workspace fullscript' : 'workspace'}>
         {wizardTemplate === null ? null : <ImportWizard templateId={wizardTemplate} />}
         {panel === 'cut' && project !== undefined ? (
           <CutWorkspace projectId={project.id} />
@@ -291,6 +293,8 @@ export function App(): JSX.Element {
           <ScriptWorkbench projectId={project.id} conversationId={conversation?.id} />
         ) : panel === 'assets' && project !== undefined ? (
           <AssetLibrary projectId={project.id} />
+        ) : panel === 'continuity' && project !== undefined ? (
+          <ContinuityPanel projectId={project.id} />
         ) : conversation === undefined ? (
           <p className="empty big">
             选择一个项目与对话开始。Agent 会先给出计划，再由你确认一张整批报价。

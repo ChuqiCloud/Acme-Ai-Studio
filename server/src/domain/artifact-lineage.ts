@@ -108,6 +108,20 @@ export async function collectNodeInputSnapshots(
           sourceSkillVersion = up.skill_version;
         }
       }
+      if (resolvedChecksum === null) {
+        // P3-13 partial repair: this skill input is a frozen reuse input pointing at the artifact
+        // the base batch produced, so the lineage row still records the exact version it read.
+        const reused = await tx.query<{ checksum: string; storage_key: string | null }>(
+          'SELECT r.checksum AS checksum, pf.storage_key AS storage_key FROM quote_reuse_input r ' +
+            'LEFT JOIN project_file pf ON pf.id = r.file_id WHERE r.quote_id = ? AND r.node_key = ? AND r.slot = ?',
+          [input.quoteId, input.nodeKey, row.slot],
+        );
+        const reuseRow = reused.rows[0];
+        if (reuseRow !== undefined) {
+          resolvedChecksum = reuseRow.checksum;
+          if (typeof reuseRow.storage_key === 'string' && reuseRow.storage_key.length > 0) resolvedRef = 'private://' + reuseRow.storage_key;
+        }
+      }
     }
     out.push({
       slot: row.slot, source: row.source as LineageInputRecord['source'], fromKey: row.from_key,

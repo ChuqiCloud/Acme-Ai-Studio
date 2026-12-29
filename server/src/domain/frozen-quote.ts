@@ -128,6 +128,16 @@ export interface FrozenQuoteInputEdge {
   contentHash: string | null;
 }
 
+export interface FrozenQuoteReuseInput {
+  nodeKey: string;
+  slot: string;
+  /** Artifact produced by the base batch that this repair quote node reads instead of a new node. */
+  artifactId: string;
+  checksum: string;
+  mediaObjectId: string | null;
+  fileId: string | null;
+}
+
 export interface FrozenQuote {
   id: string;
   projectId: string;
@@ -156,6 +166,8 @@ export interface FrozenQuote {
   nodes: FrozenQuoteNode[];
   items: FrozenQuoteItem[];
   inputs: FrozenQuoteInputEdge[];
+  /** P3-13: produced artifacts frozen as direct inputs of this quote (partial repairs). */
+  reuseInputs: FrozenQuoteReuseInput[];
   budget: BudgetSummary;
   /** Frozen selection, so the quote can be re-priced with the same range, versions and overrides. */
   selectionInputs: FrozenQuoteSelection | null;
@@ -555,13 +567,38 @@ async function resolveAssetRevision(
   const columns = 'SELECT id, asset_id, revision_no, label, description FROM asset_revision';
   const direct = await tx.query<AssetRevisionRow>(columns + ' WHERE id = ? AND project_id = ?', [rawValue, projectId]);
   const byRevision = direct.rows[0];
-  if (byRevision !== undefined) return assetRevisionHash(byRevision);
+  if (byRevision !== undefined) {
+    // P3-13 locked asset: a quote may not name another revision while the asset is pinned.
+    const lock = await tx.query<{ action: string; asset_revision_id: string }>(
+      'SELECT action, asset_revision_id FROM asset_lock WHERE project_id = ? AND asset_id = ? ORDER BY sequence DESC LIMIT 1',
+      [projectId, byRevision.asset_id],
+    );
+    const lockRow = lock.rows[0];
+    if (lockRow !== undefined && lockRow.action === 'lock' && lockRow.asset_revision_id !== byRevision.id) {
+      throw new DomainError('CONFLICT', 'asset is locked to another revision', {
+        code: 'ASSET_LOCKED', assetId: byRevision.asset_id, lockedRevisionId: lockRow.asset_revision_id, requestedRevisionId: byRevision.id,
+      });
+    }
+    return assetRevisionHash(byRevision);
+  }
   const latest = await tx.query<AssetRevisionRow>(
     columns + ' WHERE asset_id = ? AND project_id = ? ORDER BY revision_no DESC LIMIT 1',
     [rawValue, projectId],
   );
   const byAsset = latest.rows[0];
-  if (byAsset !== undefined) return assetRevisionHash(byAsset);
+  if (byAsset !== undefined) {
+    // P3-13 locked asset: naming the asset resolves to its pinned revision, not the latest one.
+    const lock = await tx.query<{ asset_revision_id: string }>(
+      "SELECT asset_revision_id FROM asset_lock WHERE project_id = ? AND asset_id = ? AND action = 'lock' ORDER BY sequence DESC LIMIT 1",
+      [projectId, byAsset.asset_id],
+    );
+    const lockedId = lock.rows[0]?.asset_revision_id;
+    if (lockedId !== undefined) {
+      const pinned = await tx.query<AssetRevisionRow>(columns + ' WHERE id = ? AND project_id = ?', [lockedId, projectId]);
+      if (pinned.rows[0] !== undefined) return assetRevisionHash(pinned.rows[0]);
+    }
+    return assetRevisionHash(byAsset);
+  }
   return null;
 }
 
@@ -671,6 +708,10 @@ async function readStoredQuote(db: DbExecutor, quoteId: string): Promise<FrozenQ
     'SELECT * FROM quote_input WHERE quote_id = ? ORDER BY node_key ASC, slot ASC, from_key ASC',
     [quoteId],
   );
+  const reuseRows = await db.query<{ node_key: string; slot: string; artifact_id: string; checksum: string; media_object_id: string | null; file_id: string | null }>(
+    'SELECT node_key, slot, artifact_id, checksum, media_object_id, file_id FROM quote_reuse_input WHERE quote_id = ? ORDER BY node_key ASC, slot ASC',
+    [quoteId],
+  );
   const inputs: FrozenQuoteInputEdge[] = inputRows.rows.map((row) => ({
     nodeKey: row.node_key,
     slot: row.slot,
@@ -680,6 +721,10 @@ async function readStoredQuote(db: DbExecutor, quoteId: string): Promise<FrozenQ
     licenseState: row.license_state === 'asset' ? 'asset' : row.license_state === 'produced' ? 'produced' : 'project',
     assetRevisionId: row.asset_revision_id,
     contentHash: row.content_hash,
+  }));
+  const reuseInputs: FrozenQuoteReuseInput[] = reuseRows.rows.map((row) => ({
+    nodeKey: row.node_key, slot: row.slot, artifactId: row.artifact_id, checksum: row.checksum,
+    mediaObjectId: row.media_object_id, fileId: row.file_id,
   }));
 
   const totalAmount = toNumber(quote.total_amount);
@@ -712,6 +757,7 @@ async function readStoredQuote(db: DbExecutor, quoteId: string): Promise<FrozenQ
     nodes,
     items,
     inputs,
+    reuseInputs,
     budget: await getBudgetSummary(db, quote.project_id),
     selectionInputs: await readSelectionInputs(db, quoteId),
     supersededByQuoteId: quote.superseded_by_quote_id ?? null,

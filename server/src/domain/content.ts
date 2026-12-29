@@ -1047,6 +1047,18 @@ async function insertBindings(tx: DbExecutor, actor: Actor, projectId: string, s
     );
     const revRow = revision.rows[0];
     if (!revRow) throw new DomainError('NOT_FOUND', 'asset revision not found', { assetRevisionId: binding.assetRevisionId });
+    // P3-13 locked asset: a lock pins one asset revision, so a shot can never bind another
+    // revision of that asset while the lock is in force.
+    const lock = await tx.query<{ action: string; asset_revision_id: string }>(
+      'SELECT action, asset_revision_id FROM asset_lock WHERE project_id = ? AND asset_id = ? ORDER BY sequence DESC LIMIT 1',
+      [projectId, revRow.asset_id],
+    );
+    const lockRow = lock.rows[0];
+    if (lockRow !== undefined && lockRow.action === 'lock' && lockRow.asset_revision_id !== binding.assetRevisionId) {
+      throw new DomainError('CONFLICT', 'asset is locked to another revision', {
+        code: 'ASSET_LOCKED', assetId: revRow.asset_id, lockedRevisionId: lockRow.asset_revision_id, requestedRevisionId: binding.assetRevisionId,
+      });
+    }
     const role = binding.role === undefined ? (revRow.kind as BindingRole) : parseBindingRole(binding.role);
     if (role !== revRow.kind) {
       throw new DomainError('VALIDATION_FAILED', 'binding role ' + role + ' does not match asset kind ' + revRow.kind, { assetRevisionId: binding.assetRevisionId });

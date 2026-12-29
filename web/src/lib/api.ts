@@ -4,6 +4,7 @@ import type {
   Capability, CapabilityStatus, Channel, ContractDefinitions, ContractMatrix, ContractRun,
   AdoptCandidateRequest, AdoptCandidateResult, AssignReviewerRequest, AssignReviewerResult, Conversation, ConversationEvent, CreateImageGenerationRequest, CreateReviewAnnotationRequest, CreateReviewAnnotationResult, DecideReviewRequest, DecideReviewResult, Episode, EventPage, FreshnessReport, FrozenQuote, ImageCapabilityList, ImageGeneration, MarkAllNotificationsReadResult, MarkNotificationReadResult, MeEnvelope, Message, NotificationList, ProjectMemberRecord, ProjectReviewState, ProShotList, ShotAdoptionState,
   CreateCutRevisionRequest, CreateRenderRequest, CutRevision, CutState, DraftAttempt, DraftValidationResult, MediaManifest, Plan, PlanningEnvelope, Project, ProjectEventPage, Render, RenderList, RunContractRequest, RunContractResult, ScriptRevision, Shot, ShotRevision, SkillListResponse, SkillPreset, ShotOverrideInput, Turn,
+  ArtifactVersionList, AssetLockList, AssetLockRecord, ContinuitySettingCard, ImpactPreview, RepairPlan, RepairPlanList,
 } from './types';
 
 /**
@@ -493,6 +494,43 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
 
   async markAllNotificationsRead(): Promise<MarkAllNotificationsReadResult> {
     return request<MarkAllNotificationsReadResult>('/v1/notifications/read-all', { method: 'POST' });
+  },
+
+
+  async settingCard(projectId: string, assetId: string): Promise<ContinuitySettingCard> {
+    return request<ContinuitySettingCard>('/v1/projects/' + projectId + '/assets/' + assetId + '/setting-card');
+  },
+
+  async assetImpact(projectId: string, assetId: string, revisionId?: string): Promise<ImpactPreview> {
+    return request<ImpactPreview>('/v1/projects/' + projectId + '/assets/' + assetId + '/impact' + query({ revisionId }));
+  },
+
+  async assetLocks(projectId: string, assetId?: string): Promise<AssetLockList> {
+    return request<AssetLockList>('/v1/projects/' + projectId + '/asset-locks' + query({ assetId }));
+  },
+
+  async lockAsset(projectId: string, assetId: string, input: { revisionId: string; reason?: string }): Promise<AssetLockRecord> {
+    return request<AssetLockRecord>('/v1/projects/' + projectId + '/assets/' + assetId + '/lock', { method: 'POST', body: input });
+  },
+
+  async unlockAsset(projectId: string, assetId: string, input: { reason?: string } = {}): Promise<AssetLockRecord> {
+    return request<AssetLockRecord>('/v1/projects/' + projectId + '/assets/' + assetId + '/unlock', { method: 'POST', body: input });
+  },
+
+  async repairPlans(projectId: string): Promise<RepairPlanList> {
+    return request<RepairPlanList>('/v1/projects/' + projectId + '/repair-plans');
+  },
+
+  async repairPlan(projectId: string, planId: string): Promise<RepairPlan> {
+    return request<RepairPlan>('/v1/projects/' + projectId + '/repair-plans/' + planId);
+  },
+
+  async createRepairPlan(projectId: string, input: { sourceKind: 'asset_revision' | 'artifact'; sourceId: string; selectedNodeKeys: string[]; baseQuoteId?: string; reason?: string; ttlMinutes?: number }): Promise<RepairPlan> {
+    return request<RepairPlan>('/v1/projects/' + projectId + '/repair-plans', { method: 'POST', body: input });
+  },
+
+  async artifactVersions(projectId: string, filter: { nodeKey?: string; shotId?: string } = {}): Promise<ArtifactVersionList> {
+    return request<ArtifactVersionList>('/v1/projects/' + projectId + '/artifact-versions' + query(filter));
   },
 
   async projectMembers(projectId: string): Promise<{ members: ProjectMemberRecord[] }> {
