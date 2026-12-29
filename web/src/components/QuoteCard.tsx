@@ -3,12 +3,16 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../lib/api';
 import { expiryLabel, money, percent, quoteBySkill, shortTime } from '../lib/format';
 import { suggestNarrowing } from '../lib/narrow';
-import type { BudgetSummary, FrozenQuote, Shot, Skill } from '../lib/types';
+import { costByShot, selectionKey, splitShotCost } from '../lib/skill-panel';
+import type { BudgetSummary, FrozenQuote, Shot, ShotOverrideInput, Skill, BuiltinSkillPreset, SkillPreset } from '../lib/types';
 import { useStudio } from '../state/store';
+import { SkillPanel } from './SkillPanel';
 
 interface QuoteCardProps {
   projectId: string;
   skills: Skill[];
+  presets: SkillPreset[];
+  builtinPresets: BuiltinSkillPreset[];
   shots: Shot[];
   budget: BudgetSummary | undefined;
   scopeShotIds: string[];
@@ -16,50 +20,44 @@ interface QuoteCardProps {
 }
 
 /**
- * The plan quote card (task P2-08).
+ * The plan quote card (tasks P2-08 / P3-12).
  *
  * It is the only surface that spends money, and it does so exactly once: the user ticks skills and
- * a shot range, sees the frozen per-node price, may narrow the range when the price does not fit
- * the remaining budget, re-prices after any change, and then confirms the whole batch with one
- * click. Subsequent per-node approval does not exist by design — the server reserves the batch
- * atomically against the quote digest and the idempotency key, so the card never asks twice.
+ * a shot range (through the shared Skill panel that professional mode also renders), sees the
+ * frozen per-node price split into shared and per-shot cost, may narrow the range when the price
+ * does not fit the remaining budget, re-prices after any change, and then confirms the whole
+ * batch with one click. Subsequent per-node approval does not exist by design — the server
+ * reserves the batch atomically against the quote digest and the idempotency key, so the card
+ * never asks twice.
  */
-export function QuoteCard({ projectId, skills, shots, budget, scopeShotIds, scopeMode }: QuoteCardProps): JSX.Element {
+export function QuoteCard({ projectId, skills, presets, builtinPresets, shots, budget, scopeShotIds, scopeMode }: QuoteCardProps): JSX.Element {
   const queryClient = useQueryClient();
   const selection = useStudio((state) => state.selection);
-  const togglePackage = useStudio((state) => state.togglePackage);
   const quoted = useStudio((state) => state.quoted);
   const setQuote = useStudio((state) => state.setQuote);
   const pricedKey = useStudio((state) => state.pricedKey);
   const setPricedKey = useStudio((state) => state.setPricedKey);
-  const resetQuote = useStudio((state) => state.resetQuote);
   const confirmKey = useStudio((state) => state.confirmKey);
   const setConfirmKey = useStudio((state) => state.setConfirmKey);
   const setBatch = useStudio((state) => state.setBatch);
   const setNotice = useStudio((state) => state.setNotice);
-  const [showAllShots, setShowAllShots] = useState(false);
   const [narrowing, setNarrowing] = useState(false);
 
   const quote = quoted.quote;
   const effectiveShotIds = selection.shotIds === null ? scopeShotIds : selection.shotIds;
-  const scopedShots = useMemo(
-    () => (scopeMode === 'shots' ? shots.filter((shot) => scopeShotIds.includes(shot.id)) : shots),
-    [shots, scopeShotIds, scopeMode],
-  );
-  const visibleShots = showAllShots ? scopedShots : scopedShots.slice(0, 6);
 
   const price = useMutation({
-    mutationFn: async (input: { packageIds: string[]; shotIds: string[] | null }) =>
+    mutationFn: async (input: { packageIds: string[]; shotIds: string[] | null; shotOverrides: Record<string, ShotOverrideInput>; externalInputs: Record<string, string> }) =>
       api.quote(projectId, {
         packageIds: input.packageIds,
         ...(input.shotIds !== null && input.shotIds.length > 0 ? { shotIds: input.shotIds } : {}),
+        ...(Object.keys(input.shotOverrides).length > 0 ? { shotOverrides: input.shotOverrides } : {}),
+        ...(Object.keys(input.externalInputs).length > 0 ? { externalInputs: input.externalInputs } : {}),
       }),
     onMutate: () => setQuote({ pending: true, failure: null }),
     onSuccess: (next) => {
       setQuote({ quote: next, failure: null, pending: false, repriced: quote !== null });
-      setPricedKey(next.selectionInputs === null
-        ? selectionKey(selection.packageIds, effectiveShotIds)
-        : selectionKey(next.selectionInputs.packageIds, next.selectionInputs.shotIds ?? next.selectionInputs.scopeShotIds));
+      setPricedKey(keyOfQuote(next, effectiveShotIds));
       setNotice(null);
       void queryClient.invalidateQueries({ queryKey: ['budget', projectId] });
     },
@@ -78,10 +76,8 @@ export function QuoteCard({ projectId, skills, shots, budget, scopeShotIds, scop
     onMutate: () => setQuote({ pending: true, failure: null }),
     onSuccess: (next) => {
       setQuote({ quote: next, failure: null, pending: false, repriced: true });
-      setPricedKey(next.selectionInputs === null
-        ? pricedKey
-        : selectionKey(next.selectionInputs.packageIds, next.selectionInputs.shotIds ?? next.selectionInputs.scopeShotIds));
-      setNotice('已按当前单价与权限重新报价，旧报价作废，原链路内容未变。');
+      setPricedKey(keyOfQuote(next, effectiveShotIds));
+      setNotice('已按当前单价与权限重新报价，旧报价作废，原选择与按镜覆盖未变。');
       void queryClient.invalidateQueries({ queryKey: ['budget', projectId] });
     },
     onError: (error: unknown) => {
@@ -135,20 +131,19 @@ export function QuoteCard({ projectId, skills, shots, budget, scopeShotIds, scop
     if (overflow === null) return 0;
     return Math.max(0, overflow.reserveCeiling - overflow.available);
   }, [overflow]);
-  // The refusal lists only priced items, so the suggestion is derived from those item keys; it is
-  // re-checked by the server on the next quote, which remains the authority on the price.
   const suggestedShotIds = useMemo(
     () => (overflow === null ? null : suggestNarrowing(overflow, effectiveShotIds)),
     [overflow, effectiveShotIds],
   );
 
-  // A quote is only trustworthy for the ticks it was priced from: changing a skill or the range
-  // makes it stale, and the card says so instead of letting the old total look current.
-  const currentKey = selectionKey(selection.packageIds, effectiveShotIds);
+  // A quote is only trustworthy for the ticks/overrides/range it was priced from: changing any
+  // of them makes it stale, and the card says so instead of letting the old total look current.
+  const currentKey = selectionKey(selection.packageIds, effectiveShotIds, selection.shotOverrides);
   const stale = quote !== null && pricedKey !== null && pricedKey !== currentKey;
   const canConfirm = quote !== null && quote.status === 'open' && !stale && !confirm.isPending;
-  const canPrice = selection.packageIds.length > 0 && !price.isPending;
   const settledAmount = batchSafeTotal(quote);
+  const cost = quote === null ? null : splitShotCost(quote);
+  const perShotRows = quote === null ? [] : costByShot(quote, quote.shotIds);
 
   return (
     <section className="quote" aria-label="计划报价">
@@ -159,83 +154,19 @@ export function QuoteCard({ projectId, skills, shots, budget, scopeShotIds, scop
         </span>
       </header>
 
-      <div className="picker">
-        <div className="pickerhead">
-          <b>1 · 选择 Skill</b>
-          <span className="muted">{selection.packageIds.length} 项已选</span>
-        </div>
-        <ul className="skilllist">
-          {skills.length === 0 ? <li className="muted">该项目暂无可用 Skill 包（需管理员授权）。</li> : null}
-          {skills.map((skill) => {
-            const checked = selection.packageIds.includes(skill.packageId);
-            return (
-              <li key={skill.packageId} className={checked ? 'skill on' : 'skill'}>
-                <label>
-                  <input type="checkbox" checked={checked} onChange={() => togglePackage(skill.packageId)} />
-                  <span className="title">{skill.title}</span>
-                  <span className="scope">{skill.scope === 'shot' ? '逐镜计费' : '共享计费'}</span>
-                </label>
-                <p>{skill.description || skill.kind}</p>
-              </li>
-            );
-          })}
-        </ul>
-      </div>
-
-      <div className="picker">
-        <div className="pickerhead">
-          <b>2 · 镜头范围</b>
-          <span className="muted">
-            {selection.shotIds === null
-              ? '默认：对话范围 ' + effectiveShotIds.length + ' 镜'
-              : '已缩小到 ' + selection.shotIds.length + ' 镜'}
-          </span>
-        </div>
-        {scopeMode === 'shots' ? (
-          <p className="muted">本对话锁定在这 {scopeShotIds.length} 镜内；你只能在这个范围内再缩小，不能越界。</p>
-        ) : null}
-        <ul className="shotpick">
-              {visibleShots.map((shot) => (
-                <li key={shot.id}>
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={selection.shotIds !== null && selection.shotIds.includes(shot.id)}
-                      onChange={() => useStudio.getState().toggleShot(shot.id)}
-                    />
-                    <span>{String(shot.shotNo).padStart(2, '0')} · {shot.title || '未命名镜头'}</span>
-                  </label>
-                </li>
-              ))}
-            </ul>
-            <div className="pickerfoot">
-              {scopedShots.length > 6 ? (
-                <button type="button" className="link" onClick={() => setShowAllShots(!showAllShots)}>
-                  {showAllShots ? '只看前 6 镜' : '显示全部 ' + scopedShots.length + ' 镜'}
-                </button>
-              ) : null}
-              <button
-                type="button"
-                className="link"
-                onClick={() => {
-                  useStudio.getState().setSelection({ shotIds: null });
-                  resetQuote();
-                }}
-              >
-                取消缩小，恢复对话范围
-              </button>
-            </div>
-      </div>
+      <SkillPanel
+        projectId={projectId}
+        skills={skills}
+        presets={presets}
+        builtinPresets={builtinPresets}
+        shots={shots}
+        scopeShotIds={scopeShotIds}
+        scopeMode={scopeMode}
+        pricing={price.isPending}
+        onPrice={(input) => price.mutate(input)}
+      />
 
       <div className="actions">
-        <button
-          className="solid"
-          type="button"
-          disabled={!canPrice}
-          onClick={() => price.mutate({ packageIds: selection.packageIds, shotIds: selection.shotIds })}
-        >
-          {price.isPending ? '计算中…' : quoted.repriced ? '按新选择重新报价' : '生成报价'}
-        </button>
         {quote === null ? null : (
           <button
             type="button"
@@ -277,7 +208,12 @@ export function QuoteCard({ projectId, skills, shots, budget, scopeShotIds, scop
                     onClick={() => {
                       setNarrowing(true);
                       useStudio.getState().setSelection({ shotIds: suggestedShotIds.remaining });
-                      price.mutate({ packageIds: selection.packageIds, shotIds: suggestedShotIds.remaining });
+                      price.mutate({
+                        packageIds: selection.packageIds,
+                        shotIds: suggestedShotIds.remaining,
+                        shotOverrides: selection.shotOverrides,
+                        externalInputs: selection.externalInputs,
+                      });
                     }}
                   >
                     {narrowing && price.isPending ? '按 ' + suggestedShotIds.remaining.length + ' 镜重算…' : '按 ' + suggestedShotIds.remaining.length + ' 镜重新报价'}
@@ -289,7 +225,7 @@ export function QuoteCard({ projectId, skills, shots, budget, scopeShotIds, scop
         </div>
       )}
 
-      {quote === null ? null : (
+      {quote === null || cost === null ? null : (
         <div className="quoteview">
           <header>
             <div>
@@ -304,6 +240,44 @@ export function QuoteCard({ projectId, skills, shots, budget, scopeShotIds, scop
             {quote.nodes.length} 个节点 · {quote.shotIds.length} 镜 · 报价号 {quote.id.slice(0, 8)} · 定于 {shortTime(quote.quotedAt)}
             {quoted.repriced ? ' · 已重新报价' : ''}
           </p>
+          <dl className="costsplit" aria-label="共享费用与逐镜费用">
+            <div>
+              <dt>共享费用（设定等一次生成）</dt>
+              <dd>{money(cost.sharedAmount, quote.currency)}</dd>
+            </div>
+            <div>
+              <dt>逐镜费用（分镜与视频按镜）</dt>
+              <dd>{money(cost.perShotAmount, quote.currency)}</dd>
+            </div>
+            <div>
+              <dt>合计</dt>
+              <dd>{money(cost.totalAmount, quote.currency)}</dd>
+            </div>
+          </dl>
+          {perShotRows.length > 0 ? (
+            <ul className="pershotcost" aria-label="逐镜费用明细">
+              {perShotRows.map((row) => {
+                const shot = shots.find((s) => s.id === row.shotId);
+                return (
+                  <li key={row.shotId}>
+                    <span>{shot === undefined ? row.shotId : String(shot.shotNo).padStart(2, '0') + ' · ' + (shot.title || '未命名镜头')}</span>
+                    <b>{money(row.amount, quote.currency)}</b>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
+          {quote.selectionInputs?.shotOverrides !== undefined && Object.keys(quote.selectionInputs.shotOverrides).length > 0 ? (
+            <p className="muted small">
+              按镜覆盖：
+              {Object.keys(quote.selectionInputs.shotOverrides).sort().map((shotId) => {
+                const entry = quote.selectionInputs!.shotOverrides![shotId]!;
+                const shot = shots.find((s) => s.id === shotId);
+                const label = shot === undefined ? shotId : String(shot.shotNo).padStart(2, '0') + ' 镜';
+                return label + '「' + entry.reason + '」' + (entry.durationSeconds === null ? '' : '（时长 ' + entry.durationSeconds + ' 秒）') + (entry.skipPackageIds.length > 0 ? '（跳过 ' + entry.skipPackageIds.join('、') + '）' : '');
+              }).join('；')}
+            </p>
+          ) : null}
           <table className="lines">
             <thead>
               <tr>
@@ -363,6 +337,9 @@ function failureTitle(code: string): string {
     case 'REQUOTE_REQUIRED': return '报价已失效，需要重新报价';
     case 'QUOTE_CURRENCY_CONFLICT': return '所选路由计价货币不一致';
     case 'SKILL_UNAVAILABLE': return 'Skill 包不可用';
+    case 'SHOT_OVERRIDE_REASON_REQUIRED': return '按镜覆盖缺少原因';
+    case 'SHOT_OVERRIDE_SKIP_UNKNOWN': return '按镜覆盖跳过了未选的 Skill';
+    case 'SHOT_OVERRIDE_INVALID': return '按镜覆盖参数无效';
     case 'QUOTE_ALREADY_CONFIRMED': return '这份报价已经确认过了';
     default: return '报价未生成';
   }
@@ -385,7 +362,14 @@ function batchSafeTotal(quote: FrozenQuote | null): number {
   return quote.reserveCeiling;
 }
 
-/** Identity of a selection: the ticked skills plus the exact shot range they were priced for. */
-function selectionKey(packageIds: string[], shotIds: string[]): string {
-  return [...packageIds].sort().join(',') + '|' + [...shotIds].sort().join(',');
+/** Identity of the selection a server quote was priced from, including normalized overrides. */
+function keyOfQuote(quote: FrozenQuote, fallbackShotIds: string[]): string {
+  const inputs = quote.selectionInputs;
+  if (inputs === null) return selectionKey(quote.selection.map((s) => s.packageId), fallbackShotIds, {});
+  const overrides: Record<string, ShotOverrideInput> = {};
+  for (const shotId of Object.keys(inputs.shotOverrides ?? {})) {
+    const entry = inputs.shotOverrides?.[shotId];
+    if (entry !== undefined) overrides[shotId] = { reason: entry.reason, skipPackageIds: entry.skipPackageIds, durationSeconds: entry.durationSeconds };
+  }
+  return selectionKey(inputs.packageIds, inputs.shotIds ?? inputs.scopeShotIds, overrides);
 }

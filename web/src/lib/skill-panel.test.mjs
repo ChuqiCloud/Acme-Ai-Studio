@@ -1,0 +1,119 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+import { transform } from 'esbuild';
+
+/**
+ * P3-12 shared Skill panel rules are transpiled from the shipped TypeScript and tested directly:
+ * presets, per-shot overrides with mandatory reasons, located issues and remedies, and the split
+ * between shared and per-shot cost must stay exact.
+ */
+const root = fileURLToPath(new URL('../../', import.meta.url));
+const source = readFileSync(join(root, 'src', 'lib', 'skill-panel.ts'), 'utf8');
+const transpiled = await transform(source, { loader: 'ts', format: 'esm', target: 'es2022' });
+const dir = mkdtempSync(join(tmpdir(), 'skill-panel-test-'));
+const modulePath = join(dir, 'skill-panel.mjs');
+writeFileSync(modulePath, transpiled.code, 'utf8');
+process.on('exit', () => rmSync(dir, { recursive: true, force: true }));
+const panel = await import(pathToFileURL(modulePath).href);
+
+const SKILLS = [
+  { packageId: 'builtin.motion', title: '镜头试拍' },
+  { packageId: 'builtin.board', title: '分镜构图' },
+  { packageId: 'builtin.scene', title: '场景参考' },
+];
+const SHOTS = [
+  { id: 's1', shotNo: 1, title: '崖边停步' },
+  { id: 's2', shotNo: 2, title: '灯塔空镜' },
+];
+
+test('skill tick toggles stay canonical and sorted', () => {
+  assert.deepEqual(panel.togglePackageId(['builtin.scene'], 'builtin.board'), ['builtin.board', 'builtin.scene']);
+  assert.deepEqual(panel.togglePackageId(['builtin.board', 'builtin.scene'], 'builtin.board'), ['builtin.scene']);
+});
+
+test('applying a preset drops overrides that named removed packages only', () => {
+  const result = panel.applyPresetPackages(['builtin.board', 'builtin.motion'], {
+    s1: { reason: '本镜跳过场景', skipPackageIds: ['builtin.scene'], durationSeconds: null },
+    s2: { reason: '本镜 8 秒', skipPackageIds: [], durationSeconds: 8 },
+  });
+  assert.deepEqual(result.packageIds, ['builtin.board', 'builtin.motion']);
+  assert.deepEqual(result.removedOverrideShots, ['s1']);
+});
+
+test('override validation requires a reason and a real change', () => {
+  assert.equal(panel.validateOverride({ reason: '  ', durationSeconds: 8 }).code, 'SHOT_OVERRIDE_REASON_REQUIRED');
+  assert.equal(panel.validateOverride({ reason: '原因', skipPackageIds: [], durationSeconds: null }).code, 'SHOT_OVERRIDE_EMPTY');
+  assert.equal(panel.validateOverride({ reason: '原因', durationSeconds: 0 }).code, 'SHOT_OVERRIDE_INVALID');
+  assert.equal(panel.validateOverride({ reason: '原因', durationSeconds: 121 }).code, 'SHOT_OVERRIDE_INVALID');
+  assert.equal(panel.validateOverride({ reason: '原因', durationSeconds: 8 }).ok, true);
+  const normalized = panel.normalizeOverride({ reason: ' 长镜头 ', skipPackageIds: ['b', 'a', 'a'], durationSeconds: 8 });
+  assert.deepEqual(normalized, { reason: '长镜头', skipPackageIds: ['a', 'b'], durationSeconds: 8 });
+});
+
+test('pruning keeps only active overrides and selectionKey changes with reason, skips and duration', () => {
+  const pruned = panel.pruneOverrides({
+    s1: { reason: '有效', durationSeconds: 8 },
+    s2: { reason: '', skipPackageIds: [], durationSeconds: null },
+  });
+  assert.deepEqual(Object.keys(pruned), ['s1']);
+  const base = panel.selectionKey(['builtin.board'], ['s1'], { s1: { reason: 'A', durationSeconds: 8 } });
+  const reasonChanged = panel.selectionKey(['builtin.board'], ['s1'], { s1: { reason: 'B', durationSeconds: 8 } });
+  const durationChanged = panel.selectionKey(['builtin.board'], ['s1'], { s1: { reason: 'A', durationSeconds: 9 } });
+  assert.notEqual(base, reasonChanged);
+  assert.notEqual(base, durationChanged);
+});
+
+test('shared and per-shot cost are split from the frozen quote items without re-adding', () => {
+  const quote = {
+    totalAmount: 100 + 60 + 40,
+    nodes: [
+      { nodeKey: 'style:style|project', scope: 'batch' },
+      { nodeKey: 'board:s1', scope: 'shot' },
+      { nodeKey: 'motion:s1', scope: 'shot' },
+    ],
+    items: [
+      { nodeKey: 'style:style|project', shotId: null, amount: 100 },
+      { nodeKey: 'board:s1', shotId: 's1', amount: 60 },
+      { nodeKey: 'motion:s1', shotId: 's1', amount: 40 },
+    ],
+  };
+  const split = panel.splitShotCost(quote);
+  assert.deepEqual(split, { sharedAmount: 100, perShotAmount: 100, totalAmount: 200 });
+  assert.deepEqual(panel.costByShot(quote, ['s1', 's2']), [{ shotId: 's1', amount: 100 }, { shotId: 's2', amount: 0 }]);
+});
+
+test('issues expose located shot, providers and remedy labels; clear_shot_override is offered when the server says so', () => {
+  const views = panel.issueViews([
+    {
+      code: 'INPUT_MISSING', message: 'm', hint: '缺场景参考', nodeKey: 'board:s1', skillPackageId: 'builtin.board', slot: 'sceneRefs',
+      remedies: ['clear_shot_override', 'select_existing_asset', 'skip_dependent'], shotId: 's1',
+      providers: [{ packageId: 'builtin.character', title: '角色多视图' }],
+    },
+  ], SKILLS);
+  assert.equal(views[0].shotId, 's1');
+  assert.equal(views[0].skillTitle, '分镜构图');
+  assert.deepEqual(views[0].providers.map((p) => p.packageId), ['builtin.character']);
+  assert.equal(panel.remedyLabel('clear_shot_override'), '清除该镜覆盖');
+  assert.equal(panel.remedyLabel('skip_dependent'), '本镜跳过这个 Skill');
+  assert.deepEqual(panel.missingProviders(views[0].__raw ?? { providers: [{ packageId: 'builtin.character', title: '角色多视图' }] }, ['builtin.board']).map((p) => p.packageId), ['builtin.character']);
+  assert.deepEqual(panel.missingProviders({ providers: [{ packageId: 'builtin.character', title: '角色多视图' }] }, ['builtin.character']), []);
+});
+
+test('override chips resolve shot numbers, titles and skipped skill titles', () => {
+  const chips = panel.overrideChips({
+    s2: { reason: '空镜不需要角色设定', skipPackageIds: ['builtin.scene'], durationSeconds: null },
+    s1: { reason: '改成长镜头', skipPackageIds: [], durationSeconds: 8 },
+  }, SHOTS, SKILLS);
+  assert.equal(chips.length, 2);
+  assert.equal(chips[0].shotId, 's1');
+  assert.equal(chips[0].shotNo, 1);
+  assert.equal(chips[0].durationSeconds, 8);
+  assert.equal(chips[1].shotNo, 2);
+  assert.deepEqual(chips[1].skippedTitles, ['场景参考']);
+  assert.equal(panel.presetTitle('shoot'), '分镜试拍');
+  assert.equal(panel.presetUnavailable({ packageIds: ['builtin.board', 'team.missing'] }, SKILLS).length, 1);
+});

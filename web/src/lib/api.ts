@@ -3,7 +3,7 @@ import type {
   AuthSession, BatchConfirmation, BatchProgress, BudgetExceededDetails, BudgetSummary, CompiledPlan,
   Capability, CapabilityStatus, Channel, ContractDefinitions, ContractMatrix, ContractRun,
   AdoptCandidateRequest, AdoptCandidateResult, AssignReviewerRequest, AssignReviewerResult, Conversation, ConversationEvent, CreateImageGenerationRequest, CreateReviewAnnotationRequest, CreateReviewAnnotationResult, DecideReviewRequest, DecideReviewResult, Episode, EventPage, FreshnessReport, FrozenQuote, ImageCapabilityList, ImageGeneration, MarkAllNotificationsReadResult, MarkNotificationReadResult, MeEnvelope, Message, NotificationList, ProjectMemberRecord, ProjectReviewState, ProShotList, ShotAdoptionState,
-  CreateCutRevisionRequest, CreateRenderRequest, CutRevision, CutState, DraftAttempt, DraftValidationResult, MediaManifest, Plan, PlanningEnvelope, Project, ProjectEventPage, Render, RenderList, RunContractRequest, RunContractResult, ScriptRevision, Shot, ShotRevision, Skill, Turn,
+  CreateCutRevisionRequest, CreateRenderRequest, CutRevision, CutState, DraftAttempt, DraftValidationResult, MediaManifest, Plan, PlanningEnvelope, Project, ProjectEventPage, Render, RenderList, RunContractRequest, RunContractResult, ScriptRevision, Shot, ShotRevision, SkillListResponse, SkillPreset, ShotOverrideInput, Turn,
 } from './types';
 
 /**
@@ -288,20 +288,25 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
     return request<AssetRevision>('/v1/projects/' + projectId + '/assets/' + assetId + '/revisions', { method: 'POST', body: input });
   },
 
-  async skills(projectId: string): Promise<{ skills: Skill[]; pins: unknown[] }> {
-    return request<{ skills: Skill[]; pins: unknown[] }>('/v1/projects/' + projectId + '/skills');
+  async skills(projectId: string): Promise<SkillListResponse> {
+    return request<SkillListResponse>('/v1/projects/' + projectId + '/skills');
+  },
+
+  /** Saves a named preset as a new immutable revision; a stale baseVersion returns the current one with merged=true. */
+  async saveSkillPreset(projectId: string, input: { name?: string; basePreset?: string; baseVersion?: number; packageIds?: string[]; overrides?: Record<string, unknown>; params?: Record<string, unknown>; scope?: Record<string, unknown> }): Promise<{ preset: SkillPreset; merged: boolean }> {
+    return request<{ preset: SkillPreset; merged: boolean }>('/v1/projects/' + projectId + '/skill-presets', { method: 'POST', body: input });
   },
 
   async budget(projectId: string): Promise<BudgetSummary> {
     return request<BudgetSummary>('/v1/projects/' + projectId + '/budget');
   },
 
-  async compilePlan(projectId: string, input: { packageIds: string[]; shotIds?: string[]; versions?: Record<string, string> }): Promise<CompiledPlan> {
+  async compilePlan(projectId: string, input: { packageIds: string[]; shotIds?: string[]; versions?: Record<string, string>; externalInputs?: Record<string, string>; shotOverrides?: Record<string, ShotOverrideInput> }): Promise<CompiledPlan> {
     return request<CompiledPlan>('/v1/projects/' + projectId + '/skill-plans', { method: 'POST', body: input });
   },
 
   /** Freezes a real quote. An over-budget selection is a 422 BUDGET_EXCEEDED, not a quote. */
-  async quote(projectId: string, input: { packageIds: string[]; shotIds?: string[]; versions?: Record<string, string>; ttlMinutes?: number }): Promise<FrozenQuote> {
+  async quote(projectId: string, input: { packageIds: string[]; shotIds?: string[]; versions?: Record<string, string>; ttlMinutes?: number; externalInputs?: Record<string, string>; shotOverrides?: Record<string, ShotOverrideInput> }): Promise<FrozenQuote> {
     return request<FrozenQuote>('/v1/projects/' + projectId + '/skill-quotes', { method: 'POST', body: { ttlMinutes: 30, ...input } });
   },
 

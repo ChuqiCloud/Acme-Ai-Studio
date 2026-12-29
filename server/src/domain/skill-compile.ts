@@ -3,7 +3,7 @@ import type { Database, DbExecutor } from '../db/database.js';
 import type { Actor } from './identity.js';
 import { DomainError } from './errors.js';
 import { requireProjectPermission } from './projects.js';
-import { resolveEffectiveSkill, type SkillReleaseRecord } from './skills.js';
+import { listProjectSkills, resolveEffectiveSkill, type SkillReleaseRecord } from './skills.js';
 import { scopeClause, type ShotScopeRecord } from './shot-scope.js';
 
 /**
@@ -24,7 +24,7 @@ import { scopeClause, type ShotScopeRecord } from './shot-scope.js';
  * - dependency cycles are reported with the cycle path instead of silently collapsing.
  */
 
-export const SKILL_COMPILE_VERSION = '2026-12-28.p2-10';
+export const SKILL_COMPILE_VERSION = '2026-12-28.p3-12';
 
 export const MAX_COMPILE_SKILLS = 12;
 export const MAX_COMPILE_SHOTS = 200;
@@ -35,6 +35,27 @@ export const PROJECT_SOURCE_SLOTS = [
   'script', 'shots', 'identity', 'look', 'styleReference', 'brief',
   'location', 'time', 'camera', 'duration', 'dialogue',
 ] as const;
+
+export interface ShotOverride {
+  /** Why this shot deliberately departs from the project default; required and non-empty. */
+  reason: string;
+  /** Package ids that do not apply to this shot (per-shot opt-out). */
+  skipPackageIds: string[];
+  /** Per-shot video duration in seconds; null keeps the skill default. */
+  durationSeconds: number | null;
+}
+
+/** Per-shot overrides keyed by shot id. Each entry is bound to one shot and its reason. */
+export type ShotOverrides = Record<string, ShotOverride>;
+
+export interface ShotOverrideInput {
+  reason?: unknown;
+  skipPackageIds?: unknown;
+  durationSeconds?: unknown;
+}
+
+export const MAX_SHOT_OVERRIDES = 200;
+export const MAX_OVERRIDE_DURATION_SECONDS = 120;
 
 export interface CompiledPlanInput {
   projectId: string;
@@ -48,6 +69,8 @@ export interface CompiledPlanInput {
   scope?: ShotScopeRecord;
   /** Caller-supplied existing assets per slot, e.g. { characterSheet: 'asset-rev-1' }. */
   externalInputs?: Record<string, string>;
+  /** Per-shot skill overrides keyed by shot id; each carries its reason. */
+  shotOverrides?: Record<string, ShotOverrideInput>;
   scriptRevisionId?: string;
   maxNodes?: number;
 }
@@ -85,6 +108,10 @@ export interface CompiledNode {
   dependsOn: string[];
   missingInputs: string[];
   reusedAsset: boolean;
+  /** True when a per-shot override changed this node (for example its video duration). */
+  overridden: boolean;
+  /** Reason of the per-shot override that changed this node, when any. */
+  overrideReason: string | null;
 }
 
 export interface CompileIssue {
@@ -97,6 +124,10 @@ export interface CompileIssue {
   packageIds?: string[];
   cycle?: string[];
   remedies?: string[];
+  /** Shot the issue is located at, when it belongs to one shot node. */
+  shotId?: string | null;
+  /** Visible packages that could fill the missing slot (for the add-prerequisite remedy). */
+  providers?: Array<{ packageId: string; title: string }>;
 }
 
 export interface CompiledSelection {
@@ -124,6 +155,8 @@ export interface CompiledPlan {
   issues: CompileIssue[];
   shared: Array<{ nodeKey: string; skillPackageId: string; outputSlot: string; usedByShotCount: number; shotIds: string[] }>;
   externalInputs: Record<string, string>;
+  /** Normalized per-shot overrides the graph was compiled with. */
+  shotOverrides: ShotOverrides;
 }
 
 interface SkillShape {
@@ -294,6 +327,8 @@ interface RawNode {
   missingInputs: string[];
   dependsOn: string[];
   reusedAsset: boolean;
+  unitsOverride: number | null;
+  overrideReason: string | null;
 }
 
 /**
@@ -305,7 +340,12 @@ function buildGraph(input: {
   shapes: SkillShape[];
   shots: ShotFacts[];
   externalInputs: Record<string, string>;
+  shotOverrides: ShotOverrides;
+  slotProviders: Array<{ packageId: string; title: string; outputSlot: string }>;
 }): { nodes: RawNode[]; edges: CompiledEdge[]; issues: CompileIssue[] } {
+  const isVideoShape = (shape: SkillShape): boolean => shape.tools.some((tool) => tool.startsWith('video.')) || shape.release.kind === 'video';
+  const providersForSlot = (slot: string): Array<{ packageId: string; title: string }> =>
+    input.slotProviders.filter((p) => p.outputSlot === slot && !shapes.some((s) => s.release.packageId === p.packageId)).map((p) => ({ packageId: p.packageId, title: p.title }));
   const issues: CompileIssue[] = [];
   const shapes = [...input.shapes].sort((a, b) => a.skillId.localeCompare(b.skillId) || a.release.packageId.localeCompare(b.release.packageId));
 
@@ -327,6 +367,8 @@ function buildGraph(input: {
       slot,
       packageIds: list.map((s) => s.release.packageId),
       remedies: ['drop_one_skill', 'name_separate_candidates'],
+      shotId: null,
+      providers: [],
     });
   }
 
@@ -341,8 +383,13 @@ function buildGraph(input: {
 
   for (const shape of shapes) {
     if (shape.scope === 'shot') {
-      // One node per shot: a per-shot task is never shared between shots.
+      // One node per shot: a per-shot task is never shared between shots. A per-shot override may
+      // skip this skill for one shot or change a video's duration, and that decision stays bound
+      // to the shot and its reason so the quote and lineage can show it.
       input.shots.forEach((shot, index) => {
+        const override = input.shotOverrides[shot.shotId];
+        if (override !== undefined && override.skipPackageIds.includes(shape.release.packageId)) return;
+        const duration = override !== undefined && isVideoShape(shape) ? override.durationSeconds : null;
         push({
           nodeKey: shape.skillId + ':' + shot.shotId,
           shape,
@@ -353,14 +400,24 @@ function buildGraph(input: {
           missingInputs: [],
           dependsOn: [],
           reusedAsset: false,
+          unitsOverride: duration !== null && duration !== undefined ? duration : null,
+          overrideReason: duration !== null && duration !== undefined ? (override?.reason ?? null) : null,
         });
       });
       continue;
     }
     // Batch scoped skills: one node per business object, so identical objects are generated once.
+    // A per-shot override that skips this package excludes that shot from the group, so a shot
+    // opting out does not pull the shared generation for itself; a group with no remaining shot
+    // produces no node at all.
+    const shotsInScope = input.shots.filter((shot) => {
+      const override = input.shotOverrides[shot.shotId];
+      return override === undefined || !override.skipPackageIds.includes(shape.release.packageId);
+    });
+    if (shotsInScope.length === 0) continue;
     const groupKeys: Array<{ reuseKey: string; shot: ShotFacts | null }> = [];
     if (shape.requires.includes('look')) {
-      for (const shot of input.shots) {
+      for (const shot of shotsInScope) {
         if (shot.lookKey === null) continue;
         if (!groupKeys.some((g) => g.reuseKey === shot.lookKey)) {
           groupKeys.push({ reuseKey: shot.lookKey as string, shot });
@@ -378,11 +435,13 @@ function buildGraph(input: {
           skillPackageId: shape.release.packageId,
           slot: 'look',
           remedies: ['bind_character_asset', 'drop_one_skill'],
+          shotId: null,
+          providers: [],
         });
         continue;
       }
     } else if (shape.requires.includes('location')) {
-      for (const shot of input.shots) {
+      for (const shot of shotsInScope) {
         if (shot.sceneKey === null) continue;
         if (!groupKeys.some((g) => g.reuseKey === shot.sceneKey)) {
           groupKeys.push({ reuseKey: shot.sceneKey as string, shot });
@@ -398,6 +457,8 @@ function buildGraph(input: {
           skillPackageId: shape.release.packageId,
           slot: 'location',
           remedies: ['bind_scene_asset', 'drop_one_skill'],
+          shotId: null,
+          providers: [],
         });
         continue;
       }
@@ -416,6 +477,8 @@ function buildGraph(input: {
         missingInputs: [],
         dependsOn: [],
         reusedAsset: false,
+        unitsOverride: null,
+        overrideReason: null,
       });
     });
   }
@@ -455,14 +518,22 @@ function buildGraph(input: {
           skillPackageId: node.shape.release.packageId,
           slot,
           remedies: ['select_existing_asset', 'add_prerequisite_skill', 'skip_dependent'],
+          shotId: node.shot?.shotId ?? null,
+          providers: providersForSlot(slot),
         });
         continue;
       }
 
       const provider = providers[0] as SkillShape;
       const providerNodes = bySkill.get(provider.skillId) ?? [];
+      // A per-shot skip is bound to that shot's consumer only: a shared batch node still serves
+      // the other shots that did not opt out, so only shot-scoped nodes honour the skip here.
+      const skippedForShot = node.shape.scope === 'shot' && node.shot !== null
+        && (input.shotOverrides[node.shot.shotId]?.skipPackageIds.includes(provider.release.packageId) ?? false);
       let matched: RawNode | undefined;
-      if (provider.scope === 'shot') {
+      if (skippedForShot) {
+        matched = undefined;
+      } else if (provider.scope === 'shot') {
         matched = node.shot === null
           ? undefined
           : providerNodes.find((n) => n.shot?.shotId === node.shot?.shotId);
@@ -487,14 +558,21 @@ function buildGraph(input: {
       if (matched === undefined) {
         if (optional) continue;
         node.missingInputs.push(slot);
+        const skippedByOverride = skippedForShot;
         issues.push({
           code: 'INPUT_MISSING',
           message: 'no instance of the providing skill applies to this node for slot ' + slot,
-          hint: '「' + node.shape.release.title + '」需要的「' + slot + '」没有可用于本镜头的实例，请补一个提供它的 Skill 或引出现有资产。',
+          hint: skippedByOverride
+            ? '「' + node.shape.release.title + '」需要的「' + slot + '」在本镜按覆盖规则跳过了提供它的「' + provider.release.title + '」，请取消该镜覆盖、改选现有资产，或本镜跳过这个 Skill。'
+            : '「' + node.shape.release.title + '」需要的「' + slot + '」没有可用于本镜头的实例，请补一个提供它的 Skill 或引出现有资产。',
           nodeKey: node.nodeKey,
           skillPackageId: node.shape.release.packageId,
           slot,
-          remedies: ['select_existing_asset', 'add_prerequisite_skill', 'skip_dependent'],
+          remedies: skippedByOverride
+            ? ['clear_shot_override', 'select_existing_asset', 'skip_dependent']
+            : ['select_existing_asset', 'add_prerequisite_skill', 'skip_dependent'],
+          shotId: node.shot?.shotId ?? null,
+          providers: [],
         });
         continue;
       }
@@ -509,6 +587,8 @@ function buildGraph(input: {
     for (const afterId of node.shape.after) {
       const providerShape = shapes.find((s) => s.skillId === afterId && s.skillId !== node.shape.skillId);
       if (!providerShape) continue;
+      if (node.shape.scope === 'shot' && node.shot !== null
+        && (input.shotOverrides[node.shot.shotId]?.skipPackageIds.includes(providerShape.release.packageId) ?? false)) continue;
       const providerNodes = bySkill.get(providerShape.skillId) ?? [];
       const applies = providerShape.scope === 'shot'
         ? providerNodes.filter((n) => node.shot !== null && n.shot?.shotId === node.shot.shotId)
@@ -566,6 +646,8 @@ function buildGraph(input: {
       slot: null,
       cycle,
       remedies: ['drop_one_skill'],
+      shotId: null,
+      providers: [],
     });
   }
 
@@ -607,6 +689,51 @@ function findCycle(adjacency: Map<string, string[]>, start: string): string[] {
  * release is re-checked against grants and pins on this call, so a revoked skill can never be
  * compiled into a plan.
  */
+/**
+ * Normalizes caller-supplied per-shot overrides. Each override must name a shot, carry a non-empty
+ * reason (the deliberate deviation is recorded with the shot), and only skip known package ids or
+ * set an integer duration inside the bounded range. Malformed input is refused, never guessed.
+ */
+export function normalizeShotOverrides(raw: Record<string, ShotOverrideInput> | undefined): ShotOverrides {
+  const out: ShotOverrides = {};
+  if (raw === undefined) return out;
+  const entries = Object.entries(raw);
+  if (entries.length > MAX_SHOT_OVERRIDES) {
+    throw new DomainError('VALIDATION_FAILED', 'at most ' + MAX_SHOT_OVERRIDES + ' shots may carry an override', { code: 'SHOT_OVERRIDE_TOO_MANY' });
+  }
+  for (const [shotId, value] of entries.sort((a, b) => a[0].localeCompare(b[0]))) {
+    if (!nonEmpty(shotId)) throw new DomainError('VALIDATION_FAILED', 'override shot id must not be empty', { code: 'SHOT_OVERRIDE_INVALID' });
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+      throw new DomainError('VALIDATION_FAILED', 'shot override must be an object', { code: 'SHOT_OVERRIDE_INVALID', shotId });
+    }
+    const reason = typeof value.reason === 'string' ? value.reason.trim() : '';
+    if (reason.length === 0) throw new DomainError('VALIDATION_FAILED', 'a shot override must state its reason', { code: 'SHOT_OVERRIDE_REASON_REQUIRED', shotId });
+    if (reason.length > 500) throw new DomainError('VALIDATION_FAILED', 'override reason must be at most 500 characters', { code: 'SHOT_OVERRIDE_INVALID', shotId });
+    const skipRaw = value.skipPackageIds;
+    const skipPackageIds: string[] = [];
+    if (skipRaw !== undefined) {
+      if (!Array.isArray(skipRaw)) throw new DomainError('VALIDATION_FAILED', 'skipPackageIds must be an array of package ids', { code: 'SHOT_OVERRIDE_INVALID', shotId });
+      for (const entry of skipRaw) {
+        if (typeof entry !== 'string' || entry.trim().length === 0) throw new DomainError('VALIDATION_FAILED', 'skipPackageIds entries must be non-empty strings', { code: 'SHOT_OVERRIDE_INVALID', shotId });
+        if (!skipPackageIds.includes(entry.trim())) skipPackageIds.push(entry.trim());
+      }
+      skipPackageIds.sort((a, b) => a.localeCompare(b));
+    }
+    let durationSeconds: number | null = null;
+    if (value.durationSeconds !== undefined && value.durationSeconds !== null) {
+      if (typeof value.durationSeconds !== 'number' || !Number.isInteger(value.durationSeconds) || value.durationSeconds < 1 || value.durationSeconds > MAX_OVERRIDE_DURATION_SECONDS) {
+        throw new DomainError('VALIDATION_FAILED', 'durationSeconds must be an integer between 1 and ' + MAX_OVERRIDE_DURATION_SECONDS, { code: 'SHOT_OVERRIDE_INVALID', shotId });
+      }
+      durationSeconds = value.durationSeconds;
+    }
+    if (skipPackageIds.length === 0 && durationSeconds === null) {
+      throw new DomainError('VALIDATION_FAILED', 'a shot override must skip a skill or set a duration', { code: 'SHOT_OVERRIDE_EMPTY', shotId });
+    }
+    out[shotId] = { reason, skipPackageIds, durationSeconds };
+  }
+  return out;
+}
+
 export async function compileSkillPlan(
   db: DbExecutor,
   actor: Actor,
@@ -667,7 +794,38 @@ export async function compileSkillPlan(
     if (nonEmpty(value)) externalInputs[slot] = value.trim();
   }
 
-  const graph = buildGraph({ shapes, shots, externalInputs });
+  // Per-shot overrides only apply to shots inside the compiled range; an override bound to a
+  // shot outside the narrowed range stays out of the graph and its digest.
+  const normalizedOverrides = normalizeShotOverrides(input.shotOverrides);
+  const inRange = new Set(shots.map((s) => s.shotId));
+  const shotOverrides: ShotOverrides = {};
+  for (const shotId of Object.keys(normalizedOverrides).sort()) {
+    const entry = normalizedOverrides[shotId];
+    if (entry !== undefined && inRange.has(shotId)) shotOverrides[shotId] = entry;
+  }
+  for (const shotId of Object.keys(shotOverrides)) {
+    const entry = shotOverrides[shotId] as ShotOverride;
+    for (const packageId of entry.skipPackageIds) {
+      if (!packageIds.includes(packageId)) {
+        throw new DomainError('VALIDATION_FAILED', 'a shot override may only skip a selected package', {
+          code: 'SHOT_OVERRIDE_SKIP_UNKNOWN', shotId, packageId,
+        });
+      }
+    }
+  }
+
+  // Visible packages that could fill a missing slot: the remedy names real options the caller can
+  // add without inventing skills, and only visible summaries are exposed (never instructions).
+  const visible = await listProjectSkills(db, actor, input.projectId);
+  const slotProviders: Array<{ packageId: string; title: string; outputSlot: string }> = [];
+  for (const skill of visible.skills) {
+    const manifest = skill.effective.manifest as Record<string, unknown>;
+    const provides = Array.isArray(manifest.provides) ? manifest.provides.filter((v): v is string => typeof v === 'string') : [];
+    const declared = nonEmpty(manifest.output) ? [manifest.output.trim()] : provides;
+    for (const slotValue of declared) slotProviders.push({ packageId: skill.packageId, title: skill.title, outputSlot: slotValue });
+  }
+
+  const graph = buildGraph({ shapes, shots, externalInputs, shotOverrides, slotProviders });
   if (graph.nodes.length > maxNodes) {
     throw new DomainError('VALIDATION_FAILED', 'the compiled plan exceeds the node limit', {
       code: 'PLAN_TOO_LARGE', nodeCount: graph.nodes.length, maxNodes,
@@ -685,7 +843,7 @@ export async function compileSkillPlan(
     title: node.shape.release.title,
     kind: node.shape.release.kind,
     scope: node.shape.scope,
-    units: node.shape.units,
+    units: node.unitsOverride ?? node.shape.units,
     shotId: node.shot?.shotId ?? null,
     shotNo: node.shot?.shotNo ?? null,
     reuseKey: node.reuseKey,
@@ -698,6 +856,8 @@ export async function compileSkillPlan(
     dependsOn: node.dependsOn,
     missingInputs: node.missingInputs,
     reusedAsset: node.reusedAsset,
+    overridden: node.unitsOverride !== null,
+    overrideReason: node.overrideReason,
   }));
 
   // Shared counting is what makes a quote legible: a batch node used by three shots is charged
@@ -719,9 +879,13 @@ export async function compileSkillPlan(
     scriptRevisionId: input.scriptRevisionId ?? null,
     shotIds: shots.map((s) => s.shotId),
     selection: selection.map((s) => [s.packageId, s.releaseId, s.version, s.contentHash]),
-    nodes: nodes.map((n) => [n.nodeKey, n.ordinal, n.skillPackageId, n.releaseId, n.reuseKey, n.outputSlot, n.outputIndex, n.shotId, n.dependsOn]),
+    nodes: nodes.map((n) => [n.nodeKey, n.ordinal, n.skillPackageId, n.releaseId, n.reuseKey, n.outputSlot, n.outputIndex, n.shotId, n.dependsOn, n.units]),
     edges: graph.edges.map((e) => [e.from, e.to, e.slot, e.outputIndex, e.source]),
     externalInputs,
+    shotOverrides: Object.keys(shotOverrides).sort().map((shotId) => {
+      const o = shotOverrides[shotId] as ShotOverride;
+      return [shotId, o.skipPackageIds, o.durationSeconds, o.reason];
+    }),
   }));
 
   const blocking = graph.issues.some((i) => i.code === 'SKILL_CONFLICT' || i.code === 'INPUT_MISSING' || i.code === 'SKILL_CYCLE');
@@ -739,5 +903,6 @@ export async function compileSkillPlan(
     issues: graph.issues,
     shared,
     externalInputs,
+    shotOverrides,
   };
 }

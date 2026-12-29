@@ -4696,7 +4696,7 @@ export function buildOpenApi(version: string) {
         },
         CompiledSkillNode: {
           type: 'object', additionalProperties: false,
-          required: ['nodeKey', 'ordinal', 'skillPackageId', 'skillId', 'releaseId', 'version', 'contentHash', 'title', 'kind', 'scope', 'units', 'shotId', 'shotNo', 'reuseKey', 'outputSlot', 'outputIndex', 'tools', 'limits', 'permissions', 'requires', 'dependsOn', 'missingInputs', 'reusedAsset'],
+          required: ['nodeKey', 'ordinal', 'skillPackageId', 'skillId', 'releaseId', 'version', 'contentHash', 'title', 'kind', 'scope', 'units', 'shotId', 'shotNo', 'reuseKey', 'outputSlot', 'outputIndex', 'tools', 'limits', 'permissions', 'requires', 'dependsOn', 'missingInputs', 'reusedAsset', 'overridden', 'overrideReason'],
           properties: {
             nodeKey: { type: 'string' },
             ordinal: { type: 'integer', minimum: 0 },
@@ -4721,6 +4721,8 @@ export function buildOpenApi(version: string) {
             dependsOn: { type: 'array', items: { type: 'string' } },
             missingInputs: { type: 'array', items: { type: 'string' } },
             reusedAsset: { type: 'boolean' },
+            overridden: { type: 'boolean' },
+            overrideReason: { type: ['string', 'null'] },
           },
         },
         CompiledSkillEdge: {
@@ -4734,9 +4736,32 @@ export function buildOpenApi(version: string) {
             source: { enum: ['skill', 'asset', 'project'] },
           },
         },
+        ShotOverride: {
+          type: 'object', additionalProperties: false,
+          required: ['reason', 'skipPackageIds', 'durationSeconds'],
+          properties: {
+            reason: { type: 'string', minLength: 1, maxLength: 500 },
+            skipPackageIds: { type: 'array', items: { type: 'string' } },
+            durationSeconds: { type: ['integer', 'null'], minimum: 1, maximum: 120 },
+          },
+        },
+        ShotOverrideInput: {
+          type: 'object', additionalProperties: false,
+          required: ['reason'],
+          properties: {
+            reason: { type: 'string', minLength: 1, maxLength: 500 },
+            skipPackageIds: { type: 'array', items: { type: 'string' } },
+            durationSeconds: { type: ['integer', 'null'], minimum: 1, maximum: 120 },
+          },
+        },
+        CompileIssueProvider: {
+          type: 'object', additionalProperties: false,
+          required: ['packageId', 'title'],
+          properties: { packageId: { type: 'string' }, title: { type: 'string' } },
+        },
         CompileIssue: {
           type: 'object', additionalProperties: false,
-          required: ['code', 'message', 'hint', 'nodeKey', 'skillPackageId', 'slot'],
+          required: ['code', 'message', 'hint', 'nodeKey', 'skillPackageId', 'slot', 'shotId', 'providers'],
           properties: {
             code: { enum: ['SKILL_CONFLICT', 'INPUT_MISSING', 'SKILL_CYCLE'] },
             message: { type: 'string' },
@@ -4747,6 +4772,8 @@ export function buildOpenApi(version: string) {
             packageIds: { type: 'array', items: { type: 'string' } },
             cycle: { type: 'array', items: { type: 'string' } },
             remedies: { type: 'array', items: { type: 'string' } },
+            shotId: { type: ['string', 'null'] },
+            providers: { type: 'array', items: { $ref: '#/components/schemas/CompileIssueProvider' } },
           },
         },
         CompiledSkillSelection: {
@@ -4776,7 +4803,7 @@ export function buildOpenApi(version: string) {
         },
         CompiledSkillPlan: {
           type: 'object', additionalProperties: false,
-          required: ['version', 'projectId', 'scriptRevisionId', 'shotIds', 'digest', 'confirmable', 'nodeCount', 'selection', 'nodes', 'edges', 'issues', 'shared', 'externalInputs'],
+          required: ['version', 'projectId', 'scriptRevisionId', 'shotIds', 'digest', 'confirmable', 'nodeCount', 'selection', 'nodes', 'edges', 'issues', 'shared', 'externalInputs', 'shotOverrides'],
           properties: {
             version: { type: 'string' },
             projectId: { type: 'string' },
@@ -4791,6 +4818,7 @@ export function buildOpenApi(version: string) {
             issues: { type: 'array', items: { $ref: '#/components/schemas/CompileIssue' } },
             shared: { type: 'array', items: { $ref: '#/components/schemas/CompiledSkillShared' } },
             externalInputs: { type: 'object', additionalProperties: { type: 'string' } },
+            shotOverrides: { type: 'object', additionalProperties: { $ref: '#/components/schemas/ShotOverride' } },
           },
         },
         CompileSkillPlanRequest: {
@@ -4801,6 +4829,7 @@ export function buildOpenApi(version: string) {
             shotIds: { type: 'array', maxItems: 200, items: { type: 'string' } },
             versions: { type: 'object', additionalProperties: { type: 'string' } },
             externalInputs: { type: 'object', additionalProperties: { type: 'string' } },
+            shotOverrides: { type: 'object', additionalProperties: { $ref: '#/components/schemas/ShotOverrideInput' } },
             scriptRevisionId: { type: 'string' },
             maxNodes: { type: 'integer', minimum: 1 },
           },
@@ -4882,7 +4911,7 @@ export function buildOpenApi(version: string) {
             selectionInputs: {
               type: ['object', 'null'], additionalProperties: false,
               description: 'The exact selection this quote was priced from, so it can be re-quoted as-is. Null for quotes frozen before P2-06.',
-              required: ['packageIds', 'versions', 'shotIds', 'scopeMode', 'scopeShotIds', 'scopeVersion', 'externalInputs', 'scriptRevisionId', 'reserveBufferBps', 'maxNodes'],
+              required: ['packageIds', 'versions', 'shotIds', 'scopeMode', 'scopeShotIds', 'scopeVersion', 'externalInputs', 'shotOverrides', 'scriptRevisionId', 'reserveBufferBps', 'maxNodes'],
               properties: {
                 packageIds: { type: 'array', items: { type: 'string' } },
                 versions: { type: 'object', additionalProperties: true },
@@ -4891,6 +4920,7 @@ export function buildOpenApi(version: string) {
                 scopeShotIds: { type: 'array', items: { type: 'string' } },
                 scopeVersion: { type: 'integer' },
                 externalInputs: { type: 'object', additionalProperties: true },
+                shotOverrides: { type: 'object', additionalProperties: { $ref: '#/components/schemas/ShotOverride' } },
                 scriptRevisionId: { type: ['string', 'null'] },
                 reserveBufferBps: { type: 'integer' },
                 maxNodes: { type: 'integer' },
@@ -4908,6 +4938,7 @@ export function buildOpenApi(version: string) {
             shotIds: { type: 'array', maxItems: 200, items: { type: 'string' } },
             versions: { type: 'object', additionalProperties: { type: 'string' } },
             externalInputs: { type: 'object', additionalProperties: { type: 'string' } },
+            shotOverrides: { type: 'object', additionalProperties: { $ref: '#/components/schemas/ShotOverrideInput' } },
             scriptRevisionId: { type: 'string' },
             ttlMinutes: { type: 'integer', minimum: 1, maximum: 1440 },
             bufferBps: { type: 'integer', minimum: 0, maximum: 20000 },

@@ -6,7 +6,7 @@ import { getProjectRole, requireProjectPermission, type ProjectRole } from './pr
 import { getProjectPolicy, listAllowedRoutes, type AllowedRouteRecord } from './egress.js';
 import { getRateVersion, resolveRouteCapability, type RateItemRecord, type RateUnit, type RateVersionRecord } from './channels.js';
 import { getBudgetSummary, type BudgetSummary } from './budget.js';
-import { compileSkillPlan, MAX_COMPILE_NODES, type CompiledNode, type CompiledPlan } from './skill-compile.js';
+import { compileSkillPlan, MAX_COMPILE_NODES, type CompiledNode, type CompiledPlan, type ShotOverrideInput, type ShotOverrides } from './skill-compile.js';
 import { resolveEffectiveSkill } from './skills.js';
 
 /**
@@ -58,6 +58,7 @@ export interface FreezeQuoteInput {
   versions?: Record<string, string>;
   shotIds?: string[];
   externalInputs?: Record<string, string>;
+  shotOverrides?: Record<string, ShotOverrideInput>;
   scriptRevisionId?: string;
   /** Quote lifetime in minutes; clamped to 1..MAX_QUOTE_TTL_MINUTES. */
   ttlMinutes?: number;
@@ -169,6 +170,7 @@ export interface FrozenQuoteSelection {
   scopeShotIds: string[];
   scopeVersion: number;
   externalInputs: Record<string, string>;
+  shotOverrides: ShotOverrides;
   scriptRevisionId: string | null;
   reserveBufferBps: number;
   maxNodes: number;
@@ -227,6 +229,7 @@ interface SelectionRow {
   scope_shot_ids: unknown;
   scope_version: number | string;
   external_inputs: unknown;
+  shot_overrides: unknown;
   script_revision_id: string | null;
   reserve_buffer_bps: number | string;
   max_nodes: number | string;
@@ -573,6 +576,21 @@ function parseJsonStringRecord(value: unknown): Record<string, string> {
   return out;
 }
 
+function parseJsonShotOverrides(value: unknown): ShotOverrides {
+  const parsed = typeof value === 'string' ? safeJson(value) : value;
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return {};
+  const out: ShotOverrides = {};
+  for (const [shotId, raw] of Object.entries(parsed as Record<string, unknown>)) {
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) continue;
+    const entry = raw as Record<string, unknown>;
+    const reason = typeof entry.reason === 'string' ? entry.reason : '';
+    const skip = Array.isArray(entry.skipPackageIds) ? entry.skipPackageIds.filter((v): v is string => typeof v === 'string') : [];
+    const duration = typeof entry.durationSeconds === 'number' && Number.isInteger(entry.durationSeconds) ? entry.durationSeconds : null;
+    out[shotId] = { reason, skipPackageIds: skip, durationSeconds: duration };
+  }
+  return out;
+}
+
 function safeJson(value: string): unknown {
   try {
     return JSON.parse(value) as unknown;
@@ -706,6 +724,7 @@ async function readSelectionInputs(db: DbExecutor, quoteId: string): Promise<Fro
     scopeShotIds: parseJsonArray(row.scope_shot_ids),
     scopeVersion: toNumber(row.scope_version),
     externalInputs: parseJsonStringRecord(row.external_inputs),
+    shotOverrides: parseJsonShotOverrides(row.shot_overrides),
     scriptRevisionId: row.script_revision_id,
     reserveBufferBps: toNumber(row.reserve_buffer_bps),
     maxNodes: toNumber(row.max_nodes),
@@ -760,6 +779,7 @@ export async function freezeSkillQuote(db: Database, actor: Actor, input: Freeze
     ...(input.versions === undefined ? {} : { versions: input.versions }),
     ...(input.shotIds === undefined ? {} : { shotIds: input.shotIds }),
     ...(input.externalInputs === undefined ? {} : { externalInputs: input.externalInputs }),
+    ...(input.shotOverrides === undefined ? {} : { shotOverrides: input.shotOverrides }),
     ...(input.scriptRevisionId === undefined ? {} : { scriptRevisionId: input.scriptRevisionId }),
     maxNodes,
   });
@@ -849,8 +869,8 @@ export async function freezeSkillQuote(db: Database, actor: Actor, input: Freeze
     // detected by digest instead of being guessed from the stored nodes.
     await tx.query(
       'INSERT INTO quote_selection (quote_id, project_id, package_ids, versions, shot_ids, scope_mode, scope_shot_ids, ' +
-        'scope_version, external_inputs, script_revision_id, reserve_buffer_bps, max_nodes) ' +
-        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        'scope_version, external_inputs, shot_overrides, script_revision_id, reserve_buffer_bps, max_nodes) ' +
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       [
         quoteId,
         input.projectId,
@@ -861,6 +881,7 @@ export async function freezeSkillQuote(db: Database, actor: Actor, input: Freeze
         '[]',
         0,
         JSON.stringify(input.externalInputs ?? {}),
+        JSON.stringify(plan.shotOverrides),
         input.scriptRevisionId ?? null,
         bufferBps,
         maxNodes,
@@ -954,6 +975,7 @@ async function recompileSelectionDigest(db: DbExecutor, actor: Actor, quote: Fro
       versions: selection.versions,
       ...(selection.shotIds === null ? {} : { shotIds: selection.shotIds }),
       externalInputs: selection.externalInputs,
+      ...(Object.keys(selection.shotOverrides).length === 0 ? {} : { shotOverrides: selection.shotOverrides }),
       ...(selection.scriptRevisionId === null ? {} : { scriptRevisionId: selection.scriptRevisionId }),
       maxNodes: selection.maxNodes,
     });
@@ -998,6 +1020,7 @@ export async function requoteFrozenQuote(
     ...(Object.keys(selection.versions).length === 0 ? {} : { versions: selection.versions }),
     ...(selection.shotIds === null ? {} : { shotIds: selection.shotIds }),
     ...(Object.keys(selection.externalInputs).length === 0 ? {} : { externalInputs: selection.externalInputs }),
+    ...(Object.keys(selection.shotOverrides).length === 0 ? {} : { shotOverrides: selection.shotOverrides }),
     ...(selection.scriptRevisionId === null ? {} : { scriptRevisionId: selection.scriptRevisionId }),
     bufferBps: selection.reserveBufferBps,
     maxNodes: selection.maxNodes,

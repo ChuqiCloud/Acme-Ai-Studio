@@ -234,6 +234,56 @@ export interface Skill {
   permissions: string[];
 }
 
+/** Per-shot override as sent by the client: a reason is mandatory. */
+export interface ShotOverrideInput {
+  reason?: string;
+  skipPackageIds?: string[];
+  durationSeconds?: number | null;
+}
+
+/** Normalized per-shot override the server echoes back with the compiled plan and quote. */
+export interface ShotOverride {
+  reason: string;
+  skipPackageIds: string[];
+  durationSeconds: number | null;
+}
+
+export type ShotOverrides = Record<string, ShotOverride>;
+
+export interface SkillPreset {
+  id: string;
+  projectId: string;
+  name: string;
+  basePreset: string | null;
+  version: number;
+  packageIds: string[];
+  overrides: Record<string, unknown>;
+  params: Record<string, unknown>;
+  scope: Record<string, unknown>;
+  lockedAssets: string[];
+  stopPoint: string | null;
+  createdBy: string | null;
+  createdAt: string;
+}
+
+export interface BuiltinSkillPreset {
+  name: string;
+  title: string;
+  packageIds: string[];
+}
+
+export interface SkillPresetList {
+  presets: SkillPreset[];
+  builtin: BuiltinSkillPreset[];
+}
+
+export interface SkillListResponse {
+  skills: Skill[];
+  pins: unknown[];
+  presets?: SkillPreset[];
+  builtinPresets?: BuiltinSkillPreset[];
+}
+
 export interface BudgetSummary {
   projectId: string;
   budgetLimit: number;
@@ -261,6 +311,13 @@ export interface CompiledNode {
   dependsOn: string[];
   missingInputs: string[];
   reusedAsset: boolean;
+  overridden?: boolean;
+  overrideReason?: string | null;
+}
+
+export interface CompileProvider {
+  packageId: string;
+  title: string;
 }
 
 export interface CompileIssue {
@@ -272,6 +329,8 @@ export interface CompileIssue {
   slot: string | null;
   cycle?: string[];
   remedies?: string[];
+  shotId?: string | null;
+  providers?: CompileProvider[];
 }
 
 export interface CompiledPlan {
@@ -285,6 +344,7 @@ export interface CompiledPlan {
   nodes: CompiledNode[];
   issues: CompileIssue[];
   shared: Array<{ nodeKey: string; skillPackageId: string; outputSlot: string; usedByShotCount: number; shotIds: string[] }>;
+  shotOverrides?: ShotOverrides;
 }
 
 export interface FrozenQuoteNode {
@@ -333,6 +393,7 @@ export interface FrozenQuoteSelection {
   scopeShotIds: string[];
   scopeVersion: number;
   externalInputs: Record<string, string>;
+  shotOverrides?: ShotOverrides;
   scriptRevisionId: string | null;
   reserveBufferBps: number;
   maxNodes: number;

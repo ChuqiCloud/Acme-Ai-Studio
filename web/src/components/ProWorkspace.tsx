@@ -9,7 +9,8 @@ import {
   type ProFilter,
 } from '../lib/pro';
 import { useStudio } from '../state/store';
-import type { ImageOperation, ProShotState, ShotCandidate, VerifiedImageRoute } from '../lib/types';
+import { SkillPanel } from './SkillPanel';
+import type { ImageOperation, ProShotState, Shot, ShotCandidate, VerifiedImageRoute } from '../lib/types';
 
 /**
  * Professional mode (task P3-07): shot table, central monitor, generation parameters, candidate
@@ -256,6 +257,12 @@ export function ProWorkspace({ projectId }: { projectId: string }): JSX.Element 
   const setNotice = useStudio((state) => state.setNotice);
   const pro = useQuery({ queryKey: ['pro-shots', projectId], queryFn: async () => api.proShots(projectId) });
   const shots = pro.data?.shots ?? [];
+  // P3-12: the professional mode renders the same shared Skill panel as normal mode and reads the
+  // same store selection, so ticks, overrides and presets survive switching modes.
+  const skillsQuery = useQuery({ queryKey: ['skills', projectId], queryFn: async () => api.skills(projectId) });
+  const shotListQuery = useQuery({ queryKey: ['shots', projectId], queryFn: async () => api.shots(projectId) });
+  const shotList: Shot[] = shotListQuery.data?.shots ?? [];
+  const panelShotIds = shotList.map((shot) => shot.id);
   const [filter, setFilter] = useState<ProFilter>('review');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [previewByShot, setPreviewByShot] = useState<Record<string, string>>({});
@@ -429,6 +436,18 @@ export function ProWorkspace({ projectId }: { projectId: string }): JSX.Element 
 
         <aside className="proside">
           {selected === undefined ? null : <ParamPanel projectId={projectId} shot={selected} onDone={refresh} />}
+          <section className="proskillpanel" aria-label="Skill 组合">
+            <header className="problockhead"><b>Skill 组合</b><small>与普通模式共用同一份选择</small></header>
+            <SkillPanel
+              projectId={projectId}
+              skills={skillsQuery.data?.skills ?? []}
+              presets={skillsQuery.data?.presets ?? []}
+              builtinPresets={skillsQuery.data?.builtinPresets ?? []}
+              shots={shotList}
+              scopeShotIds={panelShotIds}
+              scopeMode="project"
+            />
+          </section>
         </aside>
       </div>
     </div>

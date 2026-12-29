@@ -310,6 +310,8 @@ export function App(): JSX.Element {
                 <QuoteCard
                   projectId={project.id}
                   skills={skills.data?.skills ?? []}
+                  presets={skills.data?.presets ?? []}
+                  builtinPresets={skills.data?.builtinPresets ?? []}
                   shots={shots.data?.shots ?? []}
                   budget={budget.data}
                   scopeShotIds={scope.data?.scope.shotIds ?? conversation.shotScopeIds}

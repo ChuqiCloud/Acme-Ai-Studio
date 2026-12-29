@@ -24,7 +24,7 @@ import {
   unpinSkillRelease,
   type ImportSkillInput,
 } from '../domain/skills.js';
-import { compileSkillPlan } from '../domain/skill-compile.js';
+import { compileSkillPlan, type ShotOverrideInput } from '../domain/skill-compile.js';
 import { checkFrozenQuoteFreshness, freezeSkillQuote, readFrozenQuote } from '../domain/frozen-quote.js';
 import { listBatchLineage, listSkillCandidates, adoptAssetCandidate, getArtifactImpact } from '../domain/artifact-lineage.js';
 import { listSkillPresets, saveSkillPreset } from '../domain/skill-presets.js';
@@ -293,6 +293,7 @@ export function registerSkillRoutes(app: FastifyInstance, database: Database): v
     const shotIds = Array.isArray(body.shotIds) ? body.shotIds.filter((v): v is string => typeof v === 'string') : undefined;
     const versions = optionalObject(body.versions, 'versions');
     const externalInputs = optionalObject(body.externalInputs, 'externalInputs');
+    const shotOverrides = optionalObject(body.shotOverrides, 'shotOverrides') as Record<string, ShotOverrideInput> | undefined;
     const versionEntries: Record<string, string> = {};
     for (const [key, value] of Object.entries(versions ?? {})) {
       if (typeof value !== 'string') throw new DomainError('VALIDATION_FAILED', 'versions values must be strings');
@@ -309,6 +310,7 @@ export function registerSkillRoutes(app: FastifyInstance, database: Database): v
       ...(shotIds === undefined ? {} : { shotIds }),
       ...(Object.keys(versionEntries).length === 0 ? {} : { versions: versionEntries }),
       ...(Object.keys(assetEntries).length === 0 ? {} : { externalInputs: assetEntries }),
+      ...(shotOverrides === undefined ? {} : { shotOverrides }),
       ...(typeof body.scriptRevisionId === 'string' ? { scriptRevisionId: body.scriptRevisionId } : {}),
       ...(body.maxNodes === undefined ? {} : { maxNodes: body.maxNodes as number }),
     });
@@ -325,6 +327,7 @@ export function registerSkillRoutes(app: FastifyInstance, database: Database): v
     const shotIds = Array.isArray(body.shotIds) ? body.shotIds.filter((v): v is string => typeof v === 'string') : undefined;
     const versions = optionalObject(body.versions, 'versions');
     const externalInputs = optionalObject(body.externalInputs, 'externalInputs');
+    const shotOverrides = optionalObject(body.shotOverrides, 'shotOverrides') as Record<string, ShotOverrideInput> | undefined;
     const versionEntries: Record<string, string> = {};
     for (const [key, value] of Object.entries(versions ?? {})) {
       if (typeof value !== 'string') throw new DomainError('VALIDATION_FAILED', 'versions values must be strings');
@@ -341,6 +344,7 @@ export function registerSkillRoutes(app: FastifyInstance, database: Database): v
       ...(shotIds === undefined ? {} : { shotIds }),
       ...(Object.keys(versionEntries).length === 0 ? {} : { versions: versionEntries }),
       ...(Object.keys(assetEntries).length === 0 ? {} : { externalInputs: assetEntries }),
+      ...(shotOverrides === undefined ? {} : { shotOverrides }),
       ...(typeof body.scriptRevisionId === 'string' ? { scriptRevisionId: body.scriptRevisionId } : {}),
       ...(body.ttlMinutes === undefined ? {} : { ttlMinutes: body.ttlMinutes as number }),
       ...(body.bufferBps === undefined ? {} : { bufferBps: body.bufferBps as number }),
