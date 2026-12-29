@@ -60,6 +60,7 @@ import {
   type ResolvedPlanningRoute,
   type TurnRecord,
 } from './conversations.js';
+import { auditDetailFor, getAgentSafety, recordAgentMetric, type AuditDetailMode } from './agent-safety.js';
 
 /**
  * P2-01 Pi adapter for server-side planning conversations.
@@ -253,6 +254,8 @@ export interface ToolTurnContext {
   routeId: string;
   limits: PlanningLimits;
   toolCalls: { count: number; blocked: number };
+  /** P2-09: how much of a call the audit row may keep. codes_only is the default. */
+  auditDetailMode: AuditDetailMode;
   emit: (type: ConversationEventType, payload: Record<string, unknown>) => Promise<void>;
 }
 
@@ -312,6 +315,7 @@ function toAgentTool<TArgs extends Record<string, unknown>>(raw: RawTool, ctx: T
         // Every tool call re-checks the acting user's project permission against the database.
         await requireProjectPermission(ctx.db, ctx.actor, ctx.conversation.projectId, 'read');
         const outcome = await raw.run(args, signal);
+        const durationMs = Date.now() - startedAt;
         await recordToolAudit(ctx.db, {
           conversationId: ctx.conversation.id,
           turnId: ctx.turn.id,
@@ -322,14 +326,20 @@ function toAgentTool<TArgs extends Record<string, unknown>>(raw: RawTool, ctx: T
           objectVersion: outcome.objectVersion ?? null,
           routeId: ctx.routeId,
           resultCode: 'ok',
-          durationMs: Date.now() - startedAt,
-          detail: { argsKeys: Object.keys(args).sort() },
+          durationMs,
+          detail: auditDetailFor(ctx.auditDetailMode, { argsKeys: Object.keys(args), resultCode: 'ok' }),
         });
+        // P2-09 telemetry: counts and codes only, never the arguments or the result body.
+        await recordAgentMetric(ctx.db, {
+          metric: 'tool_call', projectId: ctx.conversation.projectId, conversationId: ctx.conversation.id,
+          turnId: ctx.turn.id, actorUserId: ctx.actor.userId, toolName: raw.name, resultCode: 'ok', durationMs,
+        }).catch(() => undefined);
         return okResult(outcome.result);
       } catch (error) {
         const code = errorCodeOf(error);
         const message = errorMessageOf(error);
         if (code !== 'TURN_CANCELLED') {
+          const durationMs = Date.now() - startedAt;
           try {
             await recordToolAudit(ctx.db, {
               conversationId: ctx.conversation.id,
@@ -339,8 +349,12 @@ function toAgentTool<TArgs extends Record<string, unknown>>(raw: RawTool, ctx: T
               toolName: raw.name,
               routeId: ctx.routeId,
               resultCode: code,
-              durationMs: Date.now() - startedAt,
-              detail: { argsKeys: Object.keys(args).sort(), error: code },
+              durationMs,
+              detail: auditDetailFor(ctx.auditDetailMode, { argsKeys: Object.keys(args), resultCode: code, errorCode: code }),
+            });
+            await recordAgentMetric(ctx.db, {
+              metric: 'tool_call', projectId: ctx.conversation.projectId, conversationId: ctx.conversation.id,
+              turnId: ctx.turn.id, actorUserId: ctx.actor.userId, toolName: raw.name, resultCode: code, durationMs,
             });
           } catch {
             // Audit failure must not mask the tool error returned to the model.
@@ -1046,6 +1060,10 @@ export async function runPlanningTurn(input: RunPlanningTurnInput): Promise<RunP
   };
 
   await appendMessage(db, { conversationId: conversation.id, turnId: turn.id, role: 'user', content: turn.text });
+  await recordAgentMetric(db, {
+    metric: 'turn_started', projectId: conversation.projectId, conversationId: conversation.id, turnId: turn.id,
+    actorUserId: actor.userId, modelId: capability.modelId, zone: channel.zone,
+  }).catch(() => undefined);
   await emit('turn_started', {
     turnId: turn.id,
     modelId: capability.modelId,
@@ -1067,6 +1085,12 @@ export async function runPlanningTurn(input: RunPlanningTurnInput): Promise<RunP
   });
   const systemPrompt = buildPlanningSystemPrompt(snapshot, limits);
 
+  // P2-09: the audit detail mode is read once per turn; a test provider that never reaches the
+  // database keeps the safe default instead of failing the turn.
+  const safety = await getAgentSafety(db).catch(() => ({
+    version: '', agentEnabled: true, telemetryRetentionDays: 90, auditDetailMode: 'codes_only' as AuditDetailMode,
+    updatedBy: null, updatedAt: null,
+  }));
   const toolCtx: ToolTurnContext = {
     db,
     actor,
@@ -1075,6 +1099,7 @@ export async function runPlanningTurn(input: RunPlanningTurnInput): Promise<RunP
     routeId: route.routeId,
     limits,
     toolCalls: { count: 0, blocked: 0 },
+    auditDetailMode: safety.auditDetailMode,
     emit,
   };
   const tools = buildPlanningTools(toolCtx);
@@ -1131,7 +1156,11 @@ export async function runPlanningTurn(input: RunPlanningTurnInput): Promise<RunP
           await recordToolAudit(db, {
             conversationId: conversation.id, turnId: turn.id, projectId: conversation.projectId,
             actorUserId: actor.userId, toolName: context.toolCall.name, routeId: route.routeId,
-            resultCode: 'TOOL_LIMIT_EXCEEDED', detail: { limit: limits.maxToolCallsPerTurn },
+            resultCode: 'TOOL_LIMIT_EXCEEDED', detail: auditDetailFor(toolCtx.auditDetailMode, { resultCode: 'TOOL_LIMIT_EXCEEDED', errorCode: 'TOOL_LIMIT_EXCEEDED' }),
+          });
+          await recordAgentMetric(db, {
+            metric: 'tool_blocked', projectId: conversation.projectId, conversationId: conversation.id,
+            turnId: turn.id, actorUserId: actor.userId, toolName: context.toolCall.name, resultCode: 'TOOL_LIMIT_EXCEEDED',
           });
         } catch {
           // audit best effort
@@ -1199,9 +1228,18 @@ export async function runPlanningTurn(input: RunPlanningTurnInput): Promise<RunP
   }
 
   const latest = await getConversation(db, conversation.id);
+  // P2-09 telemetry for the turn itself: outcome, tokens and cost, never the prompt or the reply.
+  const turnMetric = (metric: 'turn_completed' | 'turn_failed' | 'turn_cancelled', turnRecord: { tokensIn?: number; tokensOut?: number; planningCostMinor?: number }, resultCode: string | null) =>
+    recordAgentMetric(db, {
+      metric, projectId: conversation.projectId, conversationId: conversation.id, turnId: turn.id,
+      actorUserId: actor.userId, modelId: capability.modelId, zone: channel.zone,
+      tokensIn: turnRecord.tokensIn ?? 0, tokensOut: turnRecord.tokensOut ?? 0,
+      costMinor: turnRecord.planningCostMinor ?? 0, resultCode,
+    }).catch(() => undefined);
   if (timedOut) {
     const failed = await failTurn(db, turn.id, { errorCode: 'TURN_TIMEOUT', errorMessage: 'planning turn timed out' });
     await emit('turn_failed', { turnId: turn.id, errorCode: 'TURN_TIMEOUT' });
+    await turnMetric('turn_failed', failed, 'TURN_TIMEOUT');
     return { status: 'failed', turn: failed, conversation: latest, assistantText };
   }
   if (aborted || lastStopReason === 'aborted') {
@@ -1209,15 +1247,18 @@ export async function runPlanningTurn(input: RunPlanningTurnInput): Promise<RunP
     // turn_cancelled event. When it already ran, only settle here so the event is never duplicated.
     const current = await getTurn(db, turn.id);
     if (current.status === 'cancelled') {
+      await turnMetric('turn_cancelled', current, 'TURN_CANCELLED');
       return { status: 'cancelled', turn: current, conversation: await getConversation(db, conversation.id), assistantText };
     }
     const cancelled = await markTurnCancelled(db, turn.id, { errorCode: 'TURN_CANCELLED', errorMessage: 'cancelled by user' });
     await emit('turn_cancelled', { turnId: turn.id });
+    await turnMetric('turn_cancelled', cancelled, 'TURN_CANCELLED');
     return { status: 'cancelled', turn: cancelled, conversation: latest, assistantText };
   }
   if (lastStopReason === 'error' || lastErrorMessage) {
     const failed = await failTurn(db, turn.id, { errorCode: 'PLANNING_UPSTREAM_ERROR', errorMessage: (lastErrorMessage ?? 'planning provider failed').slice(0, 500) });
     await emit('turn_failed', { turnId: turn.id, errorCode: 'PLANNING_UPSTREAM_ERROR' });
+    await turnMetric('turn_failed', failed, 'PLANNING_UPSTREAM_ERROR');
     return { status: 'failed', turn: failed, conversation: latest, assistantText };
   }
 
@@ -1240,6 +1281,7 @@ export async function runPlanningTurn(input: RunPlanningTurnInput): Promise<RunP
     planningCostMinor: completed.turn.planningCostMinor,
     currency: completed.turn.currency,
   });
+  await turnMetric('turn_completed', completed.turn, null);
   return { status: 'completed', turn: completed.turn, conversation: completed.conversation, assistantText };
 }
 

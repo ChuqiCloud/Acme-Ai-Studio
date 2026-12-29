@@ -1832,6 +1832,65 @@ export function buildOpenApi(version: string) {
           },
         },
       },
+      '/v1/admin/agent/safety': {
+        get: {
+          operationId: 'getAgentSafety',
+          summary: 'Instance administrator: read the Agent instance switch, telemetry retention window and audit detail mode.',
+          responses: {
+            '200': { description: 'Agent safety state', content: json('AgentSafetyEnvelope') },
+            '403': { description: 'Instance administrator only', content: json('ErrorEnvelope') },
+          },
+        },
+        put: {
+          operationId: 'updateAgentSafety',
+          summary: 'Instance administrator: switch the Agent off or on and set the retention policy. Changes append the planning config audit log; history, plans and audit rows are kept.',
+          requestBody: { required: true, content: json('AgentSafetyUpdate') },
+          responses: {
+            '200': { description: 'Updated safety state', content: json('AgentSafetyEnvelope') },
+            '400': { description: 'Invalid policy value', content: json('ErrorEnvelope') },
+            '403': { description: 'Instance administrator only', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/admin/agent/metrics': {
+        get: {
+          operationId: 'readAgentToolMetrics',
+          summary: 'Instance administrator: tool-call and turn metrics over a window. Counts and result codes only.',
+          parameters: [
+            { name: 'since', in: 'query', schema: { type: 'string', format: 'date-time' } },
+            { name: 'until', in: 'query', schema: { type: 'string', format: 'date-time' } },
+          ],
+          responses: {
+            '200': { description: 'Agent metrics', content: json('AgentMetricsEnvelope') },
+            '403': { description: 'Instance administrator only', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/admin/agent/metrics/prune': {
+        post: {
+          operationId: 'pruneAgentTelemetry',
+          summary: 'Instance administrator: prune telemetry older than the retention window. Audit rows, conversations and plans are never pruned.',
+          requestBody: { required: false, content: json('AgentMetricsPruneRequest') },
+          responses: {
+            '200': { description: 'Prune summary', content: json('AgentMetricsPruneResult') },
+            '403': { description: 'Instance administrator only', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/conversations/{conversationId}/agent-metrics': {
+        get: {
+          operationId: 'readConversationAgentMetrics',
+          summary: 'Project members (read): tool-call and turn metrics for one conversation.',
+          parameters: [
+            { name: 'conversationId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'since', in: 'query', schema: { type: 'string', format: 'date-time' } },
+          ],
+          responses: {
+            '200': { description: 'Conversation metrics', content: json('AgentMetricsEnvelope') },
+            '403': { description: 'Not a project member', content: json('ErrorEnvelope') },
+          },
+        },
+      },
     },
     components: {
       schemas: {
@@ -4036,6 +4095,86 @@ export function buildOpenApi(version: string) {
               },
             },
             updatedBy: { type: ['string', 'null'] }, updatedAt: { type: ['string', 'null'] },
+          },
+        },
+        AgentSafety: {
+          type: 'object', additionalProperties: false,
+          required: ['version', 'agentEnabled', 'telemetryRetentionDays', 'auditDetailMode', 'updatedBy', 'updatedAt'],
+          properties: {
+            version: { type: 'string' },
+            agentEnabled: { type: 'boolean' },
+            telemetryRetentionDays: { type: 'integer' },
+            auditDetailMode: { enum: ['codes_only', 'keys_and_codes'] },
+            updatedBy: { type: ['string', 'null'] },
+            updatedAt: { type: ['string', 'null'] },
+          },
+        },
+        AgentSafetyEnvelope: {
+          type: 'object', additionalProperties: true,
+          required: ['safety'],
+          properties: {
+            version: { type: 'string' },
+            safety: { $ref: '#/components/schemas/AgentSafety' },
+            changed: { type: 'boolean' },
+            config: { $ref: '#/components/schemas/PlanningConfig' },
+          },
+        },
+        AgentSafetyUpdate: {
+          type: 'object', additionalProperties: false,
+          properties: {
+            agentEnabled: { type: 'boolean' },
+            telemetryRetentionDays: { type: 'integer', minimum: 1, maximum: 3650 },
+            auditDetailMode: { enum: ['codes_only', 'keys_and_codes'] },
+            note: { type: 'string' },
+          },
+        },
+        AgentMetrics: {
+          type: 'object', additionalProperties: false,
+          required: ['toolCalls', 'blockedCalls', 'byTool', 'turns', 'usage', 'windowFrom', 'windowTo'],
+          properties: {
+            toolCalls: { type: 'integer' }, blockedCalls: { type: 'integer' },
+            byTool: {
+              type: 'array',
+              items: {
+                type: 'object', additionalProperties: false,
+                required: ['toolName', 'calls', 'blocked', 'errorCodes'],
+                properties: {
+                  toolName: { type: 'string' }, calls: { type: 'integer' }, blocked: { type: 'integer' },
+                  errorCodes: { type: 'array', items: { type: 'object', properties: { code: { type: 'string' }, count: { type: 'integer' } } } },
+                },
+              },
+            },
+            turns: {
+              type: 'object', additionalProperties: false,
+              required: ['started', 'completed', 'failed', 'cancelled'],
+              properties: { started: { type: 'integer' }, completed: { type: 'integer' }, failed: { type: 'integer' }, cancelled: { type: 'integer' } },
+            },
+            usage: {
+              type: 'object', additionalProperties: false,
+              required: ['tokensIn', 'tokensOut', 'costMinor'],
+              properties: { tokensIn: { type: 'integer' }, tokensOut: { type: 'integer' }, costMinor: { type: 'integer' } },
+            },
+            windowFrom: { type: ['string', 'null'] }, windowTo: { type: 'string' },
+          },
+        },
+        AgentMetricsEnvelope: {
+          type: 'object', additionalProperties: false, required: ['version', 'metrics'],
+          properties: { version: { type: 'string' }, metrics: { $ref: '#/components/schemas/AgentMetrics' } },
+        },
+        AgentMetricsPruneRequest: {
+          type: 'object', additionalProperties: false,
+          properties: {
+            now: { type: 'string', format: 'date-time' },
+            retentionDays: { type: 'integer', minimum: 1, maximum: 3650 },
+            limit: { type: 'integer', minimum: 1, maximum: 10000 },
+          },
+        },
+        AgentMetricsPruneResult: {
+          type: 'object', additionalProperties: false,
+          required: ['version', 'retentionDays', 'metricsDeleted', 'cutoff'],
+          properties: {
+            version: { type: 'string' }, retentionDays: { type: 'integer' },
+            metricsDeleted: { type: 'integer' }, cutoff: { type: 'string' },
           },
         },
         PlanningConfigUpdate: {

@@ -31,6 +31,16 @@ import {
   type PlanningLimits,
 } from '../domain/conversations.js';
 import { runPlanningTurn } from '../domain/agent.js';
+import {
+  auditDetailFor,
+  getAgentSafety,
+  pruneAgentTelemetry,
+  readAgentToolMetrics,
+  recordAgentMetric,
+  updateAgentSafety,
+  AGENT_SAFETY_VERSION,
+  type AuditDetailMode,
+} from '../domain/agent-safety.js';
 import { setConversationShotScope } from '../domain/shot-scope.js';
 import {
   DRAFT_OUTCOMES,
@@ -202,7 +212,16 @@ export function registerConversationRoutes(app: FastifyInstance, database: Datab
     const { conversation } = await requireConversationAccess(database, actor, conversationId, 'read');
     const subscription = await resolveConfiguredPlanningSubscription(database, conversation.projectId);
     const budget = planningBudgetAllows(conversation, subscription.limits);
-    return { subscription, conversationBudget: budget, conversationPlanningCostMinor: conversation.planningCostMinor };
+    const safety = await getAgentSafety(database);
+    // The client needs to know the Agent is switched off before it offers a composer, otherwise a
+    // member composes a request that can only be refused.
+    return {
+      subscription,
+      conversationBudget: budget,
+      conversationPlanningCostMinor: conversation.planningCostMinor,
+      agentEnabled: safety.agentEnabled,
+      ...(safety.agentEnabled ? {} : { disabledReason: 'AGENT_DISABLED' }),
+    };
   });
 
   // ---- messages (idempotent by clientMessageId) ----
@@ -234,6 +253,12 @@ export function registerConversationRoutes(app: FastifyInstance, database: Datab
       throw new DomainError('CONFLICT', message, { code: reason, turnId: failed.id, conversationId });
     };
 
+    // P2-09: the instance switch is checked before any route, credential or budget lookup, so a
+    // disabled Agent refuses new turns without touching money, credentials or history.
+    const safety = await getAgentSafety(database);
+    if (!safety.agentEnabled) {
+      return failBlocked('AGENT_DISABLED', 'the agent is disabled on this instance');
+    }
     const subscription = await resolveConfiguredPlanningSubscription(database, conversation.projectId);
     if (!subscription.configured || subscription.disabledReason === 'PLANNING_ROUTE_NOT_CONFIGURED') {
       return failBlocked('PLANNING_ROUTE_NOT_CONFIGURED', 'paid planning is not configured');
@@ -422,6 +447,74 @@ export function registerConversationRoutes(app: FastifyInstance, database: Datab
     const query = request.query as Record<string, unknown>;
     const limit = optionalInt(query.limit, 'limit') ?? 50;
     return { audit: await listPlanningConfigAudit(database, limit) };
+  });
+
+  // ---- P2-09 agent safety: instance switch, telemetry, metrics ----
+  app.get('/v1/admin/agent/safety', async (request) => {
+    requireInstanceAdmin(requireActor(request));
+    return { version: AGENT_SAFETY_VERSION, safety: await getAgentSafety(database) };
+  });
+
+  app.put('/v1/admin/agent/safety', async (request) => {
+    const actor = requireActor(request);
+    requireInstanceAdmin(actor);
+    const body = bodyObject(request.body);
+    const input: Parameters<typeof updateAgentSafety>[2] = {};
+    if (body.agentEnabled !== undefined) {
+      if (typeof body.agentEnabled !== 'boolean') throw new DomainError('VALIDATION_FAILED', 'agentEnabled must be a boolean');
+      input.agentEnabled = body.agentEnabled;
+    }
+    const retention = optionalInt(body.telemetryRetentionDays, 'telemetryRetentionDays');
+    if (retention !== undefined) input.telemetryRetentionDays = retention;
+    if (body.auditDetailMode !== undefined) {
+      if (typeof body.auditDetailMode !== 'string') throw new DomainError('VALIDATION_FAILED', 'auditDetailMode must be a string');
+      input.auditDetailMode = body.auditDetailMode as AuditDetailMode;
+    }
+    if (typeof body.note === 'string') input.note = body.note;
+    const result = await updateAgentSafety(database, actor, input);
+    return { version: AGENT_SAFETY_VERSION, ...result };
+  });
+
+  app.get('/v1/admin/agent/metrics', async (request) => {
+    requireInstanceAdmin(requireActor(request));
+    const query = request.query as Record<string, unknown>;
+    const since = typeof query.since === 'string' && query.since.length > 0 ? new Date(query.since) : undefined;
+    const until = typeof query.until === 'string' && query.until.length > 0 ? new Date(query.until) : undefined;
+    if (since !== undefined && Number.isNaN(since.getTime())) throw new DomainError('VALIDATION_FAILED', 'since must be an ISO timestamp');
+    if (until !== undefined && Number.isNaN(until.getTime())) throw new DomainError('VALIDATION_FAILED', 'until must be an ISO timestamp');
+    return { version: AGENT_SAFETY_VERSION, metrics: await readAgentToolMetrics(database, {
+      ...(since === undefined ? {} : { since }),
+      ...(until === undefined ? {} : { until }),
+    }) };
+  });
+
+  app.post('/v1/admin/agent/metrics/prune', async (request) => {
+    requireInstanceAdmin(requireActor(request));
+    const body = request.body === undefined ? {} : bodyObject(request.body);
+    return {
+      version: AGENT_SAFETY_VERSION,
+      ...(await pruneAgentTelemetry(database, {
+        ...(body.now === undefined ? {} : { now: new Date(String(body.now)) }),
+        ...(body.retentionDays === undefined ? {} : { retentionDays: body.retentionDays as number }),
+        ...(body.limit === undefined ? {} : { limit: body.limit as number }),
+      })),
+    };
+  });
+
+  app.get('/v1/conversations/:conversationId/agent-metrics', async (request) => {
+    const actor = requireActor(request);
+    const { conversationId } = request.params as { conversationId: string };
+    const { conversation } = await requireConversationAccess(database, actor, conversationId, 'read');
+    const query = request.query as Record<string, unknown>;
+    const since = typeof query.since === 'string' && query.since.length > 0 ? new Date(query.since) : undefined;
+    if (since !== undefined && Number.isNaN(since.getTime())) throw new DomainError('VALIDATION_FAILED', 'since must be an ISO timestamp');
+    return {
+      version: AGENT_SAFETY_VERSION,
+      metrics: await readAgentToolMetrics(database, {
+        conversationId: conversation.id,
+        ...(since === undefined ? {} : { since }),
+      }),
+    };
   });
 
   // ---- P2-02 draft validation, preserved drafts and locked content ----
