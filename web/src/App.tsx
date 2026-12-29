@@ -10,6 +10,7 @@ import { BatchPanel } from './components/BatchPanel';
 import { ProjectHome } from './components/ProjectHome';
 import { ImportWizard } from './components/ImportWizard';
 import { ActivityFeed } from './components/ActivityFeed';
+import { ScriptWorkbench } from './components/ScriptWorkbench';
 import { money } from './lib/format';
 import type { Conversation, PlanningEnvelope, Project } from './lib/types';
 
@@ -31,6 +32,8 @@ export function App(): JSX.Element {
   const setConversation = useStudio((state) => state.setConversation);
   const view = useStudio((state) => state.view);
   const setView = useStudio((state) => state.setView);
+  const panel = useStudio((state) => state.panel);
+  const setPanel = useStudio((state) => state.setPanel);
   const wizardTemplate = useStudio((state) => state.wizardTemplate);
   const [bootError, setBootError] = useState<string | null>(null);
 
@@ -171,6 +174,12 @@ export function App(): JSX.Element {
         <div className="brand"><span className="mark" aria-hidden="true" />Acme AI Studio</div>
         <span className="mode">普通模式</span>
         {project === undefined ? null : (
+          <span className="modeswitch" role="tablist" aria-label="工作区面板">
+            <button type="button" role="tab" aria-selected={panel === 'chat'} className={panel === 'chat' ? 'on' : ''} onClick={() => setPanel('chat')}>对话</button>
+            <button type="button" role="tab" aria-selected={panel === 'script'} className={panel === 'script' ? 'on' : ''} onClick={() => setPanel('script')}>编剧</button>
+          </span>
+        )}
+        {project === undefined ? null : (
           <span className="project">
             {project.name}
             <small>{project.role} · 预算 {money(project.budgetLimit)}</small>
@@ -252,9 +261,11 @@ export function App(): JSX.Element {
         </ul>
       </aside>
 
-      <main className="workspace">
+      <main className={panel === 'script' && project !== undefined ? 'workspace fullscript' : 'workspace'}>
         {wizardTemplate === null ? null : <ImportWizard templateId={wizardTemplate} />}
-        {conversation === undefined ? (
+        {panel === 'script' && project !== undefined ? (
+          <ScriptWorkbench projectId={project.id} conversationId={conversation?.id} />
+        ) : conversation === undefined ? (
           <p className="empty big">
             选择一个项目与对话开始。Agent 会先给出计划，再由你确认一张整批报价。
           </p>

@@ -44,6 +44,9 @@ interface StudioState {
   view: 'home' | 'studio' | null;
   /** Template the import wizard was opened for; null keeps the wizard closed. */
   wizardTemplate: string | null;
+  /** Which studio panel the workspace shows: the chat or the screenplay workbench. */
+  panel: 'chat' | 'script';
+  setPanel(panel: 'chat' | 'script'): void;
 
   setView(view: 'home' | 'studio' | null): void;
   openWizard(templateId: string | null): void;
@@ -74,8 +77,10 @@ export const useStudio = create<StudioState>((set, get) => ({
   notice: null,
   view: null,
   wizardTemplate: null,
+  panel: 'chat',
 
   setView: (view) => set({ view }),
+  setPanel: (panel) => set({ panel }),
   openWizard: (wizardTemplate) => set({ wizardTemplate }),
   setSession: (session) => set({ session }),
   setProject: (activeProjectId) => set({ activeProjectId, activeConversationId: null, batchId: null, batch: null }),

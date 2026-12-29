@@ -139,6 +139,70 @@ export interface Shot {
   status: string;
   lockVersion: number;
   updatedAt: string;
+  sourceSpans?: ShotSourceSpan[];
+  bindings?: ShotBinding[];
+}
+export interface ShotSourceSpan {
+  revisionId: string;
+  paragraphId: string;
+  startOffset: number;
+  endOffset: number;
+  excerpt: string;
+}
+
+export interface ShotBinding {
+  assetRevisionId: string;
+  role: string;
+  sortOrder: number;
+  assetId?: string;
+  assetKind?: string;
+  assetName?: string;
+  revisionNo?: number;
+  label?: string;
+}
+
+export interface ShotRevision {
+  id: string;
+  shotId: string;
+  projectId: string;
+  revisionNo: number;
+  snapshot: Record<string, unknown>;
+  changedFields: string[];
+  changeSummary: string;
+  createdBy: string | null;
+  createdAt: string;
+}
+
+export interface DraftIssue {
+  path: string;
+  keyword: string;
+  message: string;
+  field?: string;
+  hint: string;
+}
+
+export interface DraftAttempt {
+  id: string;
+  conversationId: string;
+  projectId: string;
+  toolName: string;
+  kind: string;
+  outcome: string;
+  rawDraft: string;
+  issues: DraftIssue[];
+  repairHints: string[];
+  createdAt: string;
+}
+
+export interface DraftValidationResult {
+  valid: boolean;
+  outcome: 'accepted' | 'invalid_json' | 'schema_invalid' | 'locked_content_modified' | 'rejected';
+  schemaVersion?: string;
+  value?: unknown;
+  attempt?: DraftAttempt;
+  issues: DraftIssue[];
+  repairHints: string[];
+  differences?: Array<{ path: string; hint: string }>;
 }
 
 export interface SkillVersionRef {

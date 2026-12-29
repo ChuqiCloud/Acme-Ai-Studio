@@ -232,6 +232,56 @@ table.lines { width: 100%; border-collapse: collapse; font-size: 12px; }
   .summary { grid-template-columns: minmax(0, 1fr); }
 }
 
+
+/* ---- P3-02 screenplay workbench ---- */
+.modeswitch { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+.modeswitch button { border: none; border-radius: 0; background: transparent; color: var(--muted); padding: 4px 11px; font-size: 12px; }
+.modeswitch button.on { background: #2b2419; color: var(--accent); }
+.workspace.fullscript { grid-template-columns: minmax(0, 1fr); }
+.screenplay { grid-column: 1 / -1; min-height: 0; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.schead { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.schead h2 { font-size: 15px; }
+.schead h2 small { font-weight: 400; color: var(--muted); margin-left: 6px; }
+.scheadctl { display: flex; gap: 10px; flex-wrap: wrap; }
+.scheadctl label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.scheadctl select { padding: 6px 8px; color: var(--ink); }
+.scgrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.sceditor, .scside { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.sceditorbar, .scblockhead { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.sceditorbar b { font-size: 12px; }
+.sceditor textarea { width: 100%; min-height: 240px; resize: vertical; padding: 10px; color: var(--ink); line-height: 1.7; font-size: 13px; }
+.scactions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.schistory ul { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.schistory li button { width: 100%; text-align: left; display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 8px; align-items: baseline; background: transparent; border-color: transparent; color: var(--muted); padding: 5px 6px; font-size: 12px; }
+.schistory li.on button { background: #2b2419; color: var(--accent); }
+.schistory li small { font-size: 11px; white-space: nowrap; }
+.scside { gap: 14px; }
+.scblock { display: flex; flex-direction: column; gap: 8px; }
+.scblock + .scblock { border-top: 1px dashed var(--line); padding-top: 12px; }
+.scblock h3 { font-size: 13px; font-weight: 650; }
+.scblock h3 small { font-weight: 400; color: var(--muted); margin-left: 6px; }
+.scdiff { display: flex; flex-direction: column; gap: 8px; }
+.delta { border: 1px solid #232b34; border-radius: 8px; padding: 7px 9px; display: flex; flex-direction: column; gap: 5px; }
+.delta.modified { border-color: #5a4626; background: #1c1812; }
+.delta.added { border-color: #2a4a3d; background: #12211c; }
+.delta.removed { border-color: #5c3330; background: #221716; }
+.delta label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.delta .badge { font-size: 11px; padding: 0 6px; border-radius: 9px; border: 1px solid currentColor; color: var(--muted); }
+.delta.modified .badge { color: var(--hot); }
+.delta.added .badge { color: var(--ok); }
+.delta.removed .badge { color: #ff9b8a; }
+.delta pre { margin: 0; white-space: pre-wrap; word-break: break-word; font: inherit; font-size: 12px; border-radius: 5px; padding: 5px 7px; }
+.delta pre.old { background: #2a1c1c; color: #ffb3a6; text-decoration: line-through; text-decoration-color: #7a4a44; }
+.delta pre.new { background: #16241f; color: #bfeedd; }
+.scaffected, .scshots { display: flex; flex-direction: column; gap: 5px; }
+.scaffected li, .scshots li { border: 1px solid #232b34; border-radius: 6px; padding: 6px 8px; display: flex; flex-direction: column; gap: 2px; }
+.scaffected b, .scshots b { font-size: 12px; font-weight: 600; }
+.scaffected small, .scshots small { font-size: 11px; }
+
+@media (max-width: 960px) {
+  .scgrid { grid-template-columns: minmax(0, 1fr); }
+}
+
 @media (max-width: 960px) {
   .shell { grid-template-columns: 200px minmax(0, 1fr); }
   .workspace { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }

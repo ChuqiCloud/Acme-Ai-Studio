@@ -1,7 +1,7 @@
 import type {
   AuthSession, BatchConfirmation, BatchProgress, BudgetExceededDetails, BudgetSummary, CompiledPlan,
   Conversation, ConversationEvent, Episode, EventPage, FreshnessReport, FrozenQuote, MeEnvelope, Message,
-  Plan, PlanningEnvelope, Project, ProjectEventPage, ScriptRevision, Shot, Skill, Turn,
+  DraftAttempt, DraftValidationResult, Plan, PlanningEnvelope, Project, ProjectEventPage, ScriptRevision, Shot, ShotRevision, Skill, Turn,
 } from './types';
 
 /**
@@ -71,7 +71,7 @@ export function currentToken(): string | null {
 }
 
 interface RequestOptions {
-  method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
   headers?: Record<string, string>;
   signal?: AbortSignal;
@@ -159,11 +159,31 @@ export const api = {
     return request<Episode>('/v1/projects/' + projectId + '/episodes', { method: 'POST', body: input });
   },
 
+async updateShot(projectId: string, shotId: string, input: { expectedLockVersion: number; sourceSpans?: Array<{ revisionId: string; paragraphId: string; startOffset: number; endOffset: number }>; title?: string; description?: string; changeSummary?: string }): Promise<Shot> {
+    return request<Shot>('/v1/projects/' + projectId + '/shots/' + shotId, { method: 'PATCH', body: input });
+  },
+
+  async shotRevisions(projectId: string, shotId: string): Promise<{ revisions: ShotRevision[] }> {
+    return request<{ revisions: ShotRevision[] }>('/v1/projects/' + projectId + '/shots/' + shotId + '/revisions');
+  },
+
+  async paragraphUsages(projectId: string, revisionId: string, paragraphId: string): Promise<{ revisionId: string; paragraphId: string; text: string; shots: Array<{ shotId: string; shotNo: number; title: string; startOffset: number; endOffset: number }> }> {
+    return request('/v1/projects/' + projectId + '/script-revisions/' + revisionId + '/paragraphs/' + paragraphId + '/usages');
+  },
+
+  async validateDraft(conversationId: string, input: { kind: string; draft?: unknown; raw?: string }): Promise<DraftValidationResult> {
+    return request<DraftValidationResult>('/v1/conversations/' + conversationId + '/draft-validation', { method: 'POST', body: input });
+  },
+
+  async draftAttempts(conversationId: string, limit = 20): Promise<{ attempts: DraftAttempt[] }> {
+    return request<{ attempts: DraftAttempt[] }>('/v1/conversations/' + conversationId + '/draft-attempts' + query({ limit }));
+  },
+
   async scriptRevisions(projectId: string, episodeId?: string): Promise<{ revisions: ScriptRevision[] }> {
     return request<{ revisions: ScriptRevision[] }>('/v1/projects/' + projectId + '/script-revisions' + query({ episodeId }));
   },
 
-  async createScriptRevision(projectId: string, input: { episodeId: string; paragraphs: Array<{ text: string }>; parentRevisionId?: string; title?: string; summary?: string }): Promise<ScriptRevision> {
+  async createScriptRevision(projectId: string, input: { episodeId: string; paragraphs: Array<{ paragraphId?: string; text: string }>; parentRevisionId?: string; title?: string; summary?: string }): Promise<ScriptRevision> {
     return request<ScriptRevision>('/v1/projects/' + projectId + '/script-revisions', { method: 'POST', body: input });
   },
 
