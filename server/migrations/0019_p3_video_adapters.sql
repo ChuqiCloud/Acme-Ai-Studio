@@ -34,3 +34,4 @@ CREATE TABLE job_charge (
 CREATE INDEX job_charge_project_idx ON job_charge (project_id, created_at DESC, id DESC);
 CREATE TRIGGER job_charge_no_update BEFORE UPDATE ON job_charge FOR EACH ROW EXECUTE FUNCTION content_immutable_guard();
 CREATE TRIGGER job_charge_no_delete BEFORE DELETE ON job_charge FOR EACH ROW EXECUTE FUNCTION content_immutable_guard();
+CREATE TRIGGER job_charge_no_truncate BEFORE TRUNCATE ON job_charge FOR EACH STATEMENT EXECUTE FUNCTION content_immutable_guard();
