@@ -40,7 +40,13 @@ interface StudioState {
   batchId: string | null;
   batch: BatchProgress | null;
   notice: string | null;
+  /** null = auto: the home page when the account has no projects yet, otherwise the studio. */
+  view: 'home' | 'studio' | null;
+  /** Template the import wizard was opened for; null keeps the wizard closed. */
+  wizardTemplate: string | null;
 
+  setView(view: 'home' | 'studio' | null): void;
+  openWizard(templateId: string | null): void;
   setSession(session: AuthSession | null): void;
   setProject(projectId: string | null): void;
   setConversation(conversationId: string | null): void;
@@ -66,7 +72,11 @@ export const useStudio = create<StudioState>((set, get) => ({
   batchId: null,
   batch: null,
   notice: null,
+  view: null,
+  wizardTemplate: null,
 
+  setView: (view) => set({ view }),
+  openWizard: (wizardTemplate) => set({ wizardTemplate }),
   setSession: (session) => set({ session }),
   setProject: (activeProjectId) => set({ activeProjectId, activeConversationId: null, batchId: null, batch: null }),
   setConversation: (activeConversationId) => set({ activeConversationId, quoted: { quote: null, failure: null, pending: false, repriced: false }, batchId: null, batch: null }),

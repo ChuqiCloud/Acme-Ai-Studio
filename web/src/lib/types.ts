@@ -34,7 +34,7 @@ export interface Project {
   budgetLimit: number;
   egressPolicy: string;
   policyVersion: number;
-  role: 'owner' | 'director' | 'editor' | 'viewer';
+  role: 'owner' | 'editor' | 'reviewer';
   createdAt: string;
   updatedAt: string;
 }
@@ -393,4 +393,47 @@ export interface BudgetExceededDetails {
   committed: number;
   available: number;
   items: Array<{ nodeKey: string; skillPackageId: string; operation: string; route: string; amount: number }>;
+}
+
+export interface ProjectEvent {
+  id: string;
+  projectId: string;
+  type: string;
+  actorUserId: string | null;
+  payload: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface ProjectEventPage {
+  events: ProjectEvent[];
+  nextCursor: string | null;
+}
+
+export interface Episode {
+  id: string;
+  projectId: string;
+  episodeNo: number;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ScriptParagraph {
+  paragraphId: string;
+  ordinal: number;
+  text: string;
+  textHash: string;
+}
+
+export interface ScriptRevision {
+  id: string;
+  projectId: string;
+  episodeId: string;
+  revisionNo: number;
+  parentRevisionId: string | null;
+  title: string;
+  summary: string;
+  createdBy: string | null;
+  createdAt: string;
+  paragraphs: ScriptParagraph[];
 }

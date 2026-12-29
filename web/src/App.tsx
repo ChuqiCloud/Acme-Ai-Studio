@@ -7,6 +7,9 @@ import { ChatPanel } from './components/ChatPanel';
 import { PlanCard } from './components/PlanCard';
 import { QuoteCard } from './components/QuoteCard';
 import { BatchPanel } from './components/BatchPanel';
+import { ProjectHome } from './components/ProjectHome';
+import { ImportWizard } from './components/ImportWizard';
+import { ActivityFeed } from './components/ActivityFeed';
 import { money } from './lib/format';
 import type { Conversation, PlanningEnvelope, Project } from './lib/types';
 
@@ -26,6 +29,9 @@ export function App(): JSX.Element {
   const conversationId = useStudio((state) => state.activeConversationId);
   const setProject = useStudio((state) => state.setProject);
   const setConversation = useStudio((state) => state.setConversation);
+  const view = useStudio((state) => state.view);
+  const setView = useStudio((state) => state.setView);
+  const wizardTemplate = useStudio((state) => state.wizardTemplate);
   const [bootError, setBootError] = useState<string | null>(null);
 
   // A stored bearer token is revalidated before the app trusts it: a revoked session must land on
@@ -129,6 +135,35 @@ export function App(): JSX.Element {
   }
 
   const planningData: PlanningEnvelope | undefined = planning.data;
+  const hasProjects = (projects.data?.projects ?? []).length > 0;
+  const showHome = view === 'home' || (view === null && projects.data !== undefined && !hasProjects);
+
+  if (showHome) {
+    return (
+      <div className="shell homeshell">
+        <header className="topbar">
+          <div className="brand"><span className="mark" aria-hidden="true" />Acme AI Studio</div>
+          <span className="mode">项目首页</span>
+          <span className="spacer" />
+          <span className="who">{session.user.displayName}</span>
+          {hasProjects ? (
+            <button className="flat" type="button" onClick={() => setView('studio')}>返回工作台</button>
+          ) : null}
+          <button className="flat" type="button" onClick={() => void signOut()}>退出</button>
+        </header>
+        <main className="homemain">
+          {notice === null ? null : (
+            <p className="notice" role="status">
+              {notice}
+              <button type="button" className="link" onClick={() => setNotice(null)}>知道了</button>
+            </p>
+          )}
+          {wizardTemplate === null ? null : <ImportWizard templateId={wizardTemplate} />}
+          <ProjectHome />
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="shell">
@@ -148,6 +183,7 @@ export function App(): JSX.Element {
             <small>上限 {money(budget.data.budgetLimit)}</small>
           </span>
         )}
+        <button className="flat" type="button" onClick={() => { setView('home'); setNotice(null); }}>项目首页</button>
         <span className="who">{session.user.displayName}</span>
         <button className="flat" type="button" onClick={() => void signOut()}>退出</button>
       </header>
@@ -217,6 +253,7 @@ export function App(): JSX.Element {
       </aside>
 
       <main className="workspace">
+        {wizardTemplate === null ? null : <ImportWizard templateId={wizardTemplate} />}
         {conversation === undefined ? (
           <p className="empty big">
             选择一个项目与对话开始。Agent 会先给出计划，再由你确认一张整批报价。
@@ -243,6 +280,12 @@ export function App(): JSX.Element {
                 />
               )}
               {project === undefined ? null : <BatchPanel projectId={project.id} />}
+              {project === undefined ? null : (
+                <section className="activity compact" aria-label="项目活动记录">
+                  <header className="sectionhead"><h2>项目活动记录</h2></header>
+                  <ActivityFeed projectId={project.id} limit={30} compact />
+                </section>
+              )}
             </div>
           </>
         )}

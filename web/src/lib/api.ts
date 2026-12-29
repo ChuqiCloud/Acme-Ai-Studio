@@ -1,7 +1,7 @@
 import type {
   AuthSession, BatchConfirmation, BatchProgress, BudgetExceededDetails, BudgetSummary, CompiledPlan,
-  Conversation, ConversationEvent, EventPage, FreshnessReport, FrozenQuote, MeEnvelope, Message,
-  Plan, PlanningEnvelope, Project, Shot, Skill, Turn,
+  Conversation, ConversationEvent, Episode, EventPage, FreshnessReport, FrozenQuote, MeEnvelope, Message,
+  Plan, PlanningEnvelope, Project, ProjectEventPage, ScriptRevision, Shot, Skill, Turn,
 } from './types';
 
 /**
@@ -147,6 +147,34 @@ export const api = {
     return request<{ projects: Project[] }>('/v1/projects');
   },
 
+  async projectEvents(projectId: string, after?: string, limit = 50): Promise<ProjectEventPage> {
+    return request<ProjectEventPage>('/v1/projects/' + projectId + '/events' + query({ after, limit }));
+  },
+
+  async episodes(projectId: string): Promise<{ episodes: Episode[] }> {
+    return request<{ episodes: Episode[] }>('/v1/projects/' + projectId + '/episodes');
+  },
+
+  async createEpisode(projectId: string, input: { title: string; episodeNo?: number }): Promise<Episode> {
+    return request<Episode>('/v1/projects/' + projectId + '/episodes', { method: 'POST', body: input });
+  },
+
+  async scriptRevisions(projectId: string, episodeId?: string): Promise<{ revisions: ScriptRevision[] }> {
+    return request<{ revisions: ScriptRevision[] }>('/v1/projects/' + projectId + '/script-revisions' + query({ episodeId }));
+  },
+
+  async createScriptRevision(projectId: string, input: { episodeId: string; paragraphs: Array<{ text: string }>; parentRevisionId?: string; title?: string; summary?: string }): Promise<ScriptRevision> {
+    return request<ScriptRevision>('/v1/projects/' + projectId + '/script-revisions', { method: 'POST', body: input });
+  },
+
+  /**
+   * Uploads one project file. The server accepts JSON with base64 content (max 4 MB), so the
+   * wizard reads the selected file in the browser and sends it here; no multipart is involved.
+   */
+  async uploadFile(projectId: string, input: { name: string; contentType: string; contentBase64: string; mediaKind?: 'original' | 'proxy' }): Promise<{ id: string; name: string; byteSize: number }> {
+    return request('/v1/projects/' + projectId + '/files', { method: 'POST', body: input });
+  },
+
   async createProject(input: { name: string; template?: string; aspect?: string; budgetLimit?: number }): Promise<Project> {
     return request<Project>('/v1/projects', { method: 'POST', body: input });
   },
@@ -155,7 +183,7 @@ export const api = {
     return request<{ conversations: Conversation[] }>('/v1/projects/' + projectId + '/conversations');
   },
 
-  async createConversation(projectId: string, input: { title?: string; shotScopeMode?: 'project' | 'shots'; shotScopeIds?: string[] }): Promise<Conversation> {
+  async createConversation(projectId: string, input: { title?: string; episodeId?: string; shotScopeMode?: 'project' | 'shots'; shotScopeIds?: string[] }): Promise<Conversation> {
     return request<Conversation>('/v1/projects/' + projectId + '/conversations', { method: 'POST', body: input });
   },
 
