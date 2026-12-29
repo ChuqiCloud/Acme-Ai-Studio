@@ -283,6 +283,53 @@ export async function dispatchBatch(
  * Drives readiness, enqueues the ready nodes that have no job yet and recomputes the batch status.
  * Idempotent: a repeated call enqueues nothing twice because the job row is keyed per node.
  */
+/** P3-11: how many vendor jobs one frozen node expands into. */
+const MAX_UNITS_PER_NODE = 64;
+export function unitCountFor(operation: string, quantity: number): number {
+  if (operation === 'image.generate' || operation === 'image.reference') {
+    return Math.min(MAX_UNITS_PER_NODE, Math.max(1, Math.trunc(Number.isFinite(quantity) ? quantity : 1)));
+  }
+  // A video node is one job of the quoted duration; every other node is one local job.
+  return 1;
+}
+
+interface QuoteItemPlan {
+  operation: string;
+  quantity: number;
+  channel_id: string | null;
+}
+
+interface FirstFrameRef {
+  ref: string;
+  checksum: string;
+  artifactId: string;
+}
+
+/**
+ * Resolves the frozen first frame of one video node from the artifact its upstream board node
+ * already produced. Only the planned selector (the frozen quote_input edge) is consulted, so a
+ * video node can never pick up an unrelated candidate.
+ */
+async function resolveFirstFrame(
+  tx: DbExecutor,
+  lazy: { quoteId: string; batchId: string; nodeKey: string },
+): Promise<FirstFrameRef | null> {
+  const edge = await tx.query<{ from_key: string }>(
+    "SELECT from_key FROM quote_input WHERE quote_id = ? AND node_key = ? AND slot = 'boardFrame' AND source = 'skill' LIMIT 1",
+    [lazy.quoteId, lazy.nodeKey],
+  );
+  const fromKey = edge.rows[0]?.from_key;
+  if (fromKey === undefined) return null;
+  const artifact = await tx.query<{ id: string; checksum: string; result_ref: string | null }>(
+    'SELECT l.id AS id, l.checksum AS checksum, j.result_ref AS result_ref FROM artifact_lineage l ' +
+      'JOIN job j ON j.id = l.job_id WHERE l.batch_id = ? AND l.node_key = ? ORDER BY l.unit_index ASC LIMIT 1',
+    [lazy.batchId, fromKey],
+  );
+  const row = artifact.rows[0];
+  if (row === undefined || typeof row.result_ref !== 'string' || row.result_ref.length === 0) return null;
+  return { ref: row.result_ref, checksum: row.checksum, artifactId: row.id };
+}
+
 async function syncBatch(
   tx: DbExecutor,
   projectId: string,
@@ -300,41 +347,78 @@ async function syncBatch(
       ]);
     }
   }
+  const batch = (await tx.query<BatchRow>('SELECT * FROM batch WHERE id = ?', [batchId])).rows[0]!;
   if (options.enqueue) {
+    const items = await tx.query<{ node_key: string; operation: string; quantity: number | string; channel_id: string | null }>(
+      'SELECT node_key, operation, quantity, channel_id FROM quote_item WHERE quote_id = ?',
+      [batch.quote_id],
+    );
+    const itemByNode = new Map<string, QuoteItemPlan>();
+    for (const row of items.rows) {
+      itemByNode.set(row.node_key, {
+        operation: row.operation,
+        quantity: Number(row.quantity),
+        channel_id: row.channel_id,
+      });
+    }
     for (const node of derived.nodes) {
       if (node.state !== 'ready' || node.job_id !== null) continue;
-      const batch = (await tx.query<BatchRow>('SELECT * FROM batch WHERE id = ?', [batchId])).rows[0]!;
-      const job = await enqueueJobWithin(tx, {
-        projectId,
-        kind: 'skill.node',
-        idempotencyKey: 'batch:' + batchId + ':' + node.node_key,
-        payload: {
-          version: BATCH_RUN_VERSION,
-          batchId,
-          nodeKey: node.node_key,
-          quoteId: batch.quote_id,
-          skillPackageId: node.skill_package_id,
-          skillVersion: node.skill_version,
-          outputSlot: node.output_slot,
-          outputIndex: Number(node.output_index),
-          shotId: node.shot_id,
-          maxStepAmount: Number(node.max_step_amount),
-          // The vendor adapter needs a model and a prompt to submit anything. Both are derived
-          // from the node itself, never from a credential or a user message, so a queued job
-          // carries only what the frozen plan already decided.
-          model: 'mock-video',
-          prompt: node.skill_package_id + ':' + node.output_slot + ':' + String(node.output_index),
-        },
-        ...(batch.reservation_id === null ? {} : { reservationId: batch.reservation_id }),
-        now: options.now,
-      });
+      const item = itemByNode.get(node.node_key);
+      const operation = item?.operation ?? 'derive.local';
+      const quantity = item?.quantity ?? 1;
+      const unitCount = unitCountFor(operation, quantity);
+      const isVideo = operation.startsWith('video.');
+      const isImage = operation === 'image.generate' || operation === 'image.reference';
+      const firstFrame = operation === 'video.firstFrame'
+        ? await resolveFirstFrame(tx, { quoteId: batch.quote_id, batchId, nodeKey: node.node_key })
+        : null;
+      let firstJobId: string | null = null;
+      for (let unit = 0; unit < unitCount; unit += 1) {
+        const job = await enqueueJobWithin(tx, {
+          projectId,
+          kind: 'skill.node',
+          idempotencyKey: 'batch:' + batchId + ':' + node.node_key + ':' + String(unit),
+          payload: {
+            version: BATCH_RUN_VERSION,
+            batchId,
+            nodeKey: node.node_key,
+            quoteId: batch.quote_id,
+            skillPackageId: node.skill_package_id,
+            skillVersion: node.skill_version,
+            outputSlot: node.output_slot,
+            outputIndex: Number(node.output_index),
+            unitIndex: unit,
+            unitCount,
+            operation,
+            kind: isImage ? 'image' : isVideo ? 'video' : 'local',
+            shotId: node.shot_id,
+            maxStepAmount: Number(node.max_step_amount),
+            ...(isVideo ? { durationSeconds: Math.max(1, Math.trunc(quantity)) } : {}),
+            // The first frame is the only image a video route receives, and it is fixed to the
+            // artifact the frozen board node produced.
+            ...(firstFrame === null ? {} : { firstFrameRef: firstFrame.ref, firstFrameChecksum: firstFrame.checksum, firstFrameArtifactId: firstFrame.artifactId }),
+            // The vendor adapter needs a model and a prompt to submit anything. Both are derived
+            // from the node itself, never from a credential or a user message, so a queued job
+            // carries only what the frozen plan already decided.
+            model: isVideo ? 'mock-video' : isImage ? 'mock-image' : 'local-derive',
+            prompt: node.skill_package_id + ':' + node.output_slot + ':' + String(node.output_index) + (unitCount > 1 ? ':' + String(unit) : ''),
+          },
+          ...(item?.channel_id === null || item?.channel_id === undefined ? {} : { channelId: item.channel_id }),
+          ...(batch.reservation_id === null ? {} : { reservationId: batch.reservation_id }),
+          now: options.now,
+        });
+        await tx.query(
+          'INSERT INTO batch_node_job (batch_id, node_key, unit_index, job_id, state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          [batchId, node.node_key, unit, job.job.id, 'queued', nowIso, nowIso],
+        );
+        if (firstJobId === null) firstJobId = job.job.id;
+      }
       await tx.query("UPDATE batch_node SET job_id = ?, state = 'submitting', attempt_count = attempt_count + 1, started_at = ?, updated_at = ? WHERE batch_id = ? AND node_key = ?", [
-        job.job.id, nowIso, nowIso, batchId, node.node_key,
+        firstJobId, nowIso, nowIso, batchId, node.node_key,
       ]);
     }
   }
   const after = deriveState((await readNodes(tx, batchId)).nodes, deps);
-  const batch = (await tx.query<BatchRow>('SELECT * FROM batch WHERE id = ?', [batchId])).rows[0]!;
   const done = after.status !== 'running';
   await tx.query('UPDATE batch SET status = ?, updated_at = ?, completed_at = ? WHERE id = ?', [
     after.status, nowIso, done ? (batch.completed_at === null ? nowIso : iso(batch.completed_at)) : null, batchId,
@@ -396,12 +480,80 @@ export async function readBatchProgress(db: DbExecutor, projectId: string, batch
  * closed), so a batch node never stays `submitting` after its job is done. Idempotent: a node that
  * already settled is left untouched, and a succeeded node keeps its first result.
  */
+interface BatchNodeJobRow {
+  batch_id: string; node_key: string; unit_index: number | string; job_id: string; state: string;
+  result_ref: string | null; result_checksum: string | null; error_code: string | null;
+}
+
+const TERMINAL_JOB_STATES = ['succeeded', 'failed', 'rejected', 'cancelled', 'expired'];
+
+/**
+ * P3-11: a node may have one job per output unit. Records the unit's outcome and settles the
+ * node only when every unit reached a terminal state: all succeeded -> succeeded with the first
+ * unit's result; any failed -> failed with that unit's error code.
+ */
+async function settleUnitJobWithin(
+  tx: DbExecutor,
+  input: { unitRow: BatchNodeJobRow; jobId: string; now: Date; dialect: Database['kind'] | undefined },
+): Promise<BatchProgress | null> {
+  const { unitRow, jobId, now } = input;
+  const nowIso = now.toISOString();
+  const nodeRow = await tx.query<BatchNodeRow & { batch_id: string; project_id: string }>(
+    'SELECT * FROM batch_node WHERE batch_id = ? AND node_key = ?', [unitRow.batch_id, unitRow.node_key],
+  );
+  const node = nodeRow.rows[0];
+  if (node === undefined) return null;
+  if (node.state === 'succeeded' || node.state === 'failed' || node.state === 'cancelled' || node.state === 'blocked') return null;
+  const jobRow = await tx.query<{ state: string; result_ref: string | null; result_checksum: string | null; error_code: string | null }>(
+    'SELECT state, result_ref, result_checksum, error_code FROM job WHERE id = ?', [jobId],
+  );
+  const job = jobRow.rows[0];
+  if (job === undefined || !TERMINAL_JOB_STATES.includes(job.state)) return null;
+  if (unitRow.state === 'queued') {
+    if (job.state === 'succeeded') {
+      await tx.query(
+        "UPDATE batch_node_job SET state = 'succeeded', result_ref = ?, result_checksum = ?, updated_at = ? WHERE batch_id = ? AND node_key = ? AND unit_index = ?",
+        [job.result_ref, job.result_checksum, nowIso, unitRow.batch_id, unitRow.node_key, Number(unitRow.unit_index)],
+      );
+    } else {
+      const code = job.error_code ?? job.state.toUpperCase();
+      await tx.query(
+        "UPDATE batch_node_job SET state = 'failed', error_code = ?, updated_at = ? WHERE batch_id = ? AND node_key = ? AND unit_index = ?",
+        [code, nowIso, unitRow.batch_id, unitRow.node_key, Number(unitRow.unit_index)],
+      );
+    }
+  }
+  const units = await tx.query<BatchNodeJobRow>(
+    'SELECT * FROM batch_node_job WHERE batch_id = ? AND node_key = ? ORDER BY unit_index ASC',
+    [unitRow.batch_id, unitRow.node_key],
+  );
+  if (units.rows.some((row) => row.state === 'queued')) return null;
+  const failed = units.rows.find((row) => row.state === 'failed' || row.state === 'blocked');
+  if (failed !== undefined) {
+    return settleBatchNodeWithin(tx, {
+      projectId: node.project_id, batchId: unitRow.batch_id, nodeKey: unitRow.node_key, state: 'failed',
+      errorCode: failed.error_code ?? 'NODE_FAILED', now, ...(input.dialect === undefined ? {} : { dialect: input.dialect }),
+    });
+  }
+  const first = units.rows[0];
+  if (first === undefined) return null;
+  return settleBatchNodeWithin(tx, {
+    projectId: node.project_id, batchId: unitRow.batch_id, nodeKey: unitRow.node_key, state: 'succeeded',
+    resultRef: first.result_ref, resultChecksum: first.result_checksum, now, ...(input.dialect === undefined ? {} : { dialect: input.dialect }),
+  });
+}
+
 export async function settleBatchNodeForJob(
   db: Database,
   input: { jobId: string; now?: Date },
 ): Promise<BatchProgress | null> {
   const now = input.now ?? new Date();
   return db.transaction(async (tx) => {
+    const unitRows = await tx.query<BatchNodeJobRow>('SELECT * FROM batch_node_job WHERE job_id = ?', [input.jobId]);
+    const unitRow = unitRows.rows[0];
+    if (unitRow !== undefined) {
+      return settleUnitJobWithin(tx, { unitRow, jobId: input.jobId, now, dialect: db.kind });
+    }
     const nodeRow = await tx.query<BatchNodeRow & { batch_id: string; project_id: string }>(
       'SELECT * FROM batch_node WHERE job_id = ?', [input.jobId],
     );
@@ -447,16 +599,31 @@ export async function repairStrandedBatchNodes(
     filter = ' AND n.project_id = ?';
     params.push(input.projectId);
   }
-  const rows = await db.query<{ job_id: string }>(
-    "SELECT n.job_id FROM batch_node n JOIN job j ON j.id = n.job_id " +
-      "WHERE n.state = 'submitting' AND j.state IN ('succeeded', 'failed', 'rejected', 'cancelled', 'expired')" +
-      filter + ' ORDER BY n.updated_at ASC LIMIT ?',
+  const unitRows = await db.query<{ job_id: string }>(
+    "SELECT bj.job_id AS job_id FROM batch_node_job bj " +
+      "JOIN batch_node n ON n.batch_id = bj.batch_id AND n.node_key = bj.node_key " +
+      "JOIN job j ON j.id = bj.job_id " +
+      "WHERE bj.state = 'queued' AND n.state = 'submitting' AND j.state IN ('succeeded', 'failed', 'rejected', 'cancelled', 'expired')" +
+      (input.projectId === undefined ? '' : ' AND n.project_id = ?') +
+      ' ORDER BY n.updated_at ASC, bj.unit_index ASC LIMIT ?',
     [...params, limit],
   );
   const repaired: string[] = [];
+  for (const row of unitRows.rows) {
+    const applied = await settleBatchNodeForJob(db, { jobId: row.job_id, ...(input.now === undefined ? {} : { now: input.now }) });
+    if (applied !== null && !repaired.includes(row.job_id)) repaired.push(row.job_id);
+  }
+  // Legacy nodes without batch_node_job rows: the single job on batch_node.job_id is the unit.
+  const rows = await db.query<{ job_id: string }>(
+    "SELECT n.job_id FROM batch_node n JOIN job j ON j.id = n.job_id " +
+      "WHERE n.state = 'submitting' AND j.state IN ('succeeded', 'failed', 'rejected', 'cancelled', 'expired') " +
+      "AND NOT EXISTS (SELECT 1 FROM batch_node_job bj WHERE bj.job_id = n.job_id)" +
+      filter + ' ORDER BY n.updated_at ASC LIMIT ?',
+    [...params, limit],
+  );
   for (const row of rows.rows) {
     const applied = await settleBatchNodeForJob(db, { jobId: row.job_id, ...(input.now === undefined ? {} : { now: input.now }) });
-    if (applied !== null) repaired.push(row.job_id);
+    if (applied !== null && !repaired.includes(row.job_id)) repaired.push(row.job_id);
   }
   return { repaired };
 }
@@ -473,15 +640,29 @@ export async function blockBatchNodeForJob(
   const now = input.now ?? new Date();
   const nowIso = now.toISOString();
   return db.transaction(async (tx) => {
+    const unitRef = await tx.query<{ batch_id: string; node_key: string }>(
+      'SELECT batch_id, node_key FROM batch_node_job WHERE job_id = ?', [input.jobId],
+    );
+    let batchId = unitRef.rows[0]?.batch_id;
+    let nodeKey = unitRef.rows[0]?.node_key;
     const nodeRow = await tx.query<BatchNodeRow & { batch_id: string; project_id: string }>(
-      'SELECT * FROM batch_node WHERE job_id = ?', [input.jobId],
+      batchId === undefined
+        ? 'SELECT * FROM batch_node WHERE job_id = ?'
+        : 'SELECT * FROM batch_node WHERE batch_id = ? AND node_key = ?',
+      batchId === undefined ? [input.jobId] : [batchId, nodeKey as string],
     );
     const node = nodeRow.rows[0];
     if (node === undefined) return null;
     if (node.state === 'succeeded' || node.state === 'failed' || node.state === 'cancelled' || node.state === 'blocked') return null;
+    batchId = node.batch_id;
+    nodeKey = node.node_key;
+    await tx.query(
+      "UPDATE batch_node_job SET state = 'blocked', error_code = ?, updated_at = ? WHERE batch_id = ? AND node_key = ? AND state = 'queued'",
+      [input.code, nowIso, batchId, nodeKey],
+    );
     await tx.query(
       "UPDATE batch_node SET state = 'blocked', blocked_reason = ?, error_code = ?, finished_at = ?, updated_at = ? WHERE batch_id = ? AND node_key = ?",
-      [input.code, input.code, nowIso, nowIso, node.batch_id, node.node_key],
+      [input.code, input.code, nowIso, nowIso, batchId, nodeKey],
     );
     await syncBatch(tx, node.project_id, node.batch_id, { now, enqueue: false });
     return readBatchProgress(tx, node.project_id, node.batch_id);

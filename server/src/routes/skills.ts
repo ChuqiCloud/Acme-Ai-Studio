@@ -26,6 +26,8 @@ import {
 } from '../domain/skills.js';
 import { compileSkillPlan } from '../domain/skill-compile.js';
 import { checkFrozenQuoteFreshness, freezeSkillQuote, readFrozenQuote } from '../domain/frozen-quote.js';
+import { listBatchLineage, listSkillCandidates, adoptAssetCandidate, getArtifactImpact } from '../domain/artifact-lineage.js';
+import { listSkillPresets, saveSkillPreset } from '../domain/skill-presets.js';
 
 function bodyObject(value: unknown): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -198,7 +200,86 @@ export function registerSkillRoutes(app: FastifyInstance, database: Database): v
   app.get('/v1/projects/:projectId/skills', async (request) => {
     const actor = requireActor(request);
     const { projectId } = request.params as { projectId: string };
-    return listProjectSkills(database, actor, projectId);
+    const listed = await listProjectSkills(database, actor, projectId);
+    const presets = await listSkillPresets(database, actor, projectId);
+    return { ...listed, presets: presets.presets, builtinPresets: presets.builtin };
+  });
+
+  // P3-11: project skill presets are immutable revisions; saving always appends a new version.
+  app.get('/v1/projects/:projectId/skill-presets', async (request) => {
+    const actor = requireActor(request);
+    const { projectId } = request.params as { projectId: string };
+    return listSkillPresets(database, actor, projectId);
+  });
+
+  app.post('/v1/projects/:projectId/skill-presets', async (request, reply) => {
+    const actor = requireActor(request);
+    const { projectId } = request.params as { projectId: string };
+    const body = bodyObject(request.body);
+    const overrides = optionalObject(body.overrides, 'overrides');
+    const params = optionalObject(body.params, 'params');
+    const scope = optionalObject(body.scope, 'scope');
+    if (body.packageIds !== undefined && !Array.isArray(body.packageIds)) throw new DomainError('VALIDATION_FAILED', 'packageIds must be an array');
+    const packageIds = Array.isArray(body.packageIds) ? body.packageIds.filter((v): v is string => typeof v === 'string') : undefined;
+    const lockedAssets = Array.isArray(body.lockedAssets) ? body.lockedAssets.filter((v): v is string => typeof v === 'string') : undefined;
+    const result = await saveSkillPreset(database, actor, {
+      projectId,
+      ...(typeof body.name === 'string' ? { name: body.name } : {}),
+      ...(typeof body.basePreset === 'string' ? { basePreset: body.basePreset } : {}),
+      ...(typeof body.baseVersion === 'number' ? { baseVersion: body.baseVersion } : {}),
+      ...(packageIds === undefined ? {} : { packageIds }),
+      ...(overrides === undefined ? {} : { overrides }),
+      ...(params === undefined ? {} : { params }),
+      ...(scope === undefined ? {} : { scope }),
+      ...(lockedAssets === undefined ? {} : { lockedAssets }),
+      ...(body.stopPoint === null || typeof body.stopPoint === 'string' ? { stopPoint: body.stopPoint } : {}),
+    });
+    reply.code(result.merged ? 200 : 201);
+    return result;
+  });
+
+  // P3-11: candidate list, adoption and lineage/impact.
+  app.get('/v1/projects/:projectId/asset-candidates', async (request) => {
+    const actor = requireActor(request);
+    const { projectId } = request.params as { projectId: string };
+    const query = request.query as Record<string, unknown>;
+    const candidates = await listSkillCandidates(database, actor, projectId, {
+      ...(typeof query.batchId === 'string' && query.batchId.length > 0 ? { batchId: query.batchId } : {}),
+      ...(typeof query.slot === 'string' && query.slot.length > 0 ? { slot: query.slot } : {}),
+    });
+    return { candidates };
+  });
+
+  app.post('/v1/projects/:projectId/asset-candidates/:artifactId/adopt', async (request, reply) => {
+    const actor = requireActor(request);
+    const { projectId, artifactId } = request.params as { projectId: string; artifactId: string };
+    const body = bodyObject(request.body);
+    const assetId = requireString(body.assetId, 'assetId');
+    if (body.role !== undefined && typeof body.role !== 'string') throw new DomainError('VALIDATION_FAILED', 'role must be a string');
+    const adopted = await adoptAssetCandidate(database, actor, {
+      projectId, artifactId, assetId,
+      ...(typeof body.role === 'string' ? { role: body.role as 'original' | 'reference' | 'proxy' } : {}),
+      ...(typeof body.label === 'string' ? { label: body.label } : {}),
+      ...(typeof body.description === 'string' ? { description: body.description } : {}),
+    });
+    reply.code(201);
+    return adopted;
+  });
+
+  app.get('/v1/projects/:projectId/batches/:batchId/lineage', async (request) => {
+    const actor = requireActor(request);
+    const { projectId, batchId } = request.params as { projectId: string; batchId: string };
+    return { batchId, artifacts: await listBatchLineage(database, actor, projectId, batchId) };
+  });
+
+  app.get('/v1/artifacts/:artifactId/impact', async (request) => {
+    const actor = requireActor(request);
+    const { artifactId } = request.params as { artifactId: string };
+    const query = request.query as Record<string, unknown>;
+    return getArtifactImpact(database, actor, {
+      artifactId,
+      ...(typeof query.projectId === 'string' && query.projectId.length > 0 ? { projectId: query.projectId } : {}),
+    });
   });
 
   app.post('/v1/projects/:projectId/skill-plans', async (request) => {

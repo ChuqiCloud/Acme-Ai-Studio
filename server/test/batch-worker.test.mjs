@@ -144,16 +144,21 @@ test('P2-07 worker: a finished job settles its batch node and the next node is s
       assert.ok(node.resultRef && node.resultRef.startsWith('private://jobs/'), 'resultRef is the private reference: ' + node.nodeKey);
       assert.match(node.resultChecksum, /^[a-f0-9]{64}$/);
     }
-    // One job per node: the mirror never enqueues a second job for the same node.
+    // P3-11: one job per output unit. character sheet = 4 units, scene = 2, the rest 1 each.
+    const unitJobs = await db.query('SELECT job_id, state, result_ref, result_checksum FROM batch_node_job WHERE batch_id = ? ORDER BY node_key, unit_index', [batchId]);
+    assert.equal(unitJobs.rows.length, 10, 'one job per output unit');
+    assert.equal(unitJobs.rows.every((r) => r.state === 'succeeded'), true);
     const jobs = await db.query('SELECT COUNT(*) AS n FROM job WHERE project_id = ?', [projectId]);
-    assert.equal(Number(jobs.rows[0].n), final.total, 'one job per node');
-    // The job rows and the nodes agree: the node result is the job result.
+    assert.equal(Number(jobs.rows[0].n), 10, 'one job per output unit');
+    // The node result is its first unit's job result, and every unit produced an artifact.
     for (const node of final.nodes) {
       const job = await db.query('SELECT state, result_ref, result_checksum FROM job WHERE id = ?', [node.jobId]);
       assert.equal(job.rows[0].state, 'succeeded');
       assert.equal(job.rows[0].result_ref, node.resultRef);
       assert.equal(job.rows[0].result_checksum, node.resultChecksum);
     }
+    const lineage = await db.query('SELECT COUNT(*) AS n FROM artifact_lineage WHERE batch_id = ?', [batchId]);
+    assert.equal(Number(lineage.rows[0].n), 10, 'every unit registered an artifact');
   } finally {
     await cleanup();
   }
@@ -282,7 +287,8 @@ test('P3-03 worker: a revoked asset licence blocks the node and nothing is sent 
       assert.equal(node.blockedReason, 'ASSET_LICENSE_REVOKED', node.nodeKey + ' reason');
     }
     assert.equal(final.nodes.some((n) => assetNodes.includes(n.nodeKey) && n.state === 'succeeded'), false, 'no node reading the revoked asset succeeds');
-    assert.equal(submits, final.counts.succeeded, 'only nodes that do not read the revoked asset reach the vendor');
+    const succeededUnits = await db.query("SELECT COUNT(*) AS n FROM batch_node_job WHERE batch_id = ? AND state = 'succeeded'", [batch.batchId]);
+    assert.equal(submits, Number(succeededUnits.rows[0].n), 'only unit jobs that do not read the revoked asset reach the vendor');
     const blockedJobs = await db.query("SELECT state, error_code FROM job WHERE project_id = ? AND state = 'rejected'", [projectId]);
     assert.ok(blockedJobs.rows.length > 0, 'the asset node job was rejected');
     assert.equal(blockedJobs.rows.every((r) => r.error_code === 'ASSET_LICENSE_REVOKED'), true);
@@ -317,7 +323,8 @@ test('P3-03 worker: internal_only licence blocks external routes before any vend
       assert.equal(node.blockedReason, 'ASSET_LICENSE_EXTERNAL_BLOCKED', node.nodeKey + ' reason');
     }
     assert.equal(final.nodes.some((n) => assetNodes.includes(n.nodeKey) && n.state === 'succeeded'), false, 'an internal-only asset is never sent over an external route');
-    assert.equal(submits, final.counts.succeeded, 'only nodes that do not read the internal-only asset reach the vendor');
+    const succeededUnits = await db.query("SELECT COUNT(*) AS n FROM batch_node_job WHERE batch_id = ? AND state = 'succeeded'", [batch.batchId]);
+    assert.equal(submits, Number(succeededUnits.rows[0].n), 'only unit jobs that do not read the internal-only asset reach the vendor');
     const rejected = await db.query("SELECT error_code FROM job WHERE project_id = ? AND state = 'rejected'", [projectId]);
     assert.ok(rejected.rows.length > 0, 'the asset node job was rejected');
     assert.equal(rejected.rows.every((r) => r.error_code === 'ASSET_LICENSE_EXTERNAL_BLOCKED'), true);

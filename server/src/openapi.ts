@@ -2008,6 +2008,76 @@ export function buildOpenApi(version: string) {
           },
         },
       },
+      '/v1/projects/{projectId}/skill-presets': {
+        get: {
+          operationId: 'listSkillPresets',
+          summary: 'List the three built-in skill combinations (full / art / shoot) and the immutable project preset revisions, newest first.',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: { '200': { description: 'Built-in combinations and saved project revisions' }, '403': { description: 'Not a project member', content: json('ErrorEnvelope') } },
+        },
+        post: {
+          operationId: 'saveSkillPreset',
+          summary: 'Save a project skill preset as a new immutable revision (named skill set, parameter defaults, scope and stop point). A stale baseVersion returns the current revision with merged true instead of overwriting.',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '201': { description: 'New preset revision' },
+            '200': { description: 'Version conflict: current revision returned for merge' },
+            '400': { description: 'Validation failed', content: json('ErrorEnvelope') },
+            '403': { description: 'No content_write permission', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/asset-candidates': {
+        get: {
+          operationId: 'listAssetCandidates',
+          summary: 'List produced skill artifacts that can be adopted as asset revisions (character sheets and scene refs), optionally filtered by batchId or output slot. Every candidate carries the frozen input versions it was built from.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'batchId', in: 'query', schema: { type: 'string' } },
+            { name: 'slot', in: 'query', schema: { type: 'string' } },
+          ],
+          responses: { '200': { description: 'Candidates with input lineage' }, '403': { description: 'Not a project member', content: json('ErrorEnvelope') } },
+        },
+      },
+      '/v1/projects/{projectId}/asset-candidates/{artifactId}/adopt': {
+        post: {
+          operationId: 'adoptAssetCandidate',
+          summary: 'Adopt one produced candidate as a new immutable asset revision linked to the candidate media object. The parent asset is never mutated; a character sheet candidate requires a character asset and a scene ref requires a scene asset.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'artifactId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          responses: {
+            '201': { description: 'Adopted asset revision' },
+            '400': { description: 'Candidate kind does not match the asset kind (CANDIDATE_KIND_MISMATCH)', content: json('ErrorEnvelope') },
+            '403': { description: 'No content_write permission', content: json('ErrorEnvelope') },
+            '404': { description: 'Artifact or asset not found', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/batches/{batchId}/lineage': {
+        get: {
+          operationId: 'listBatchLineage',
+          summary: 'Every artifact a batch produced, ordered by node and unit, each with the frozen input versions, resolved upstream refs and the stored file and media object identifiers.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'batchId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          responses: { '200': { description: 'Artifacts with lineage' }, '404': { description: 'Batch not found in this project', content: json('ErrorEnvelope') } },
+        },
+      },
+      '/v1/artifacts/{artifactId}/impact': {
+        get: {
+          operationId: 'getArtifactImpact',
+          summary: 'Query which downstream nodes and shots depend on one artifact, whether those shots are already in a cut and whether it was adopted as an asset revision. Read-only: it never creates a repair plan.',
+          parameters: [{ name: 'artifactId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'Downstream impact report' },
+            '403': { description: 'Not a project member', content: json('ErrorEnvelope') },
+            '404': { description: 'Artifact not found', content: json('ErrorEnvelope') },
+          },
+        },
+      },
       '/v1/projects/{projectId}/conversations': {
         get: {
           operationId: 'listConversations',

@@ -72,6 +72,7 @@ export function createHttpVendorAdapter(options: HttpVendorAdapterOptions): Vend
             model: String(job.payload.model ?? 'mock-video'),
             prompt: String(job.payload.prompt ?? ''),
             ...(job.payload.durationSeconds === undefined ? {} : { durationSeconds: job.payload.durationSeconds }),
+            ...(typeof job.payload.firstFrameRef === 'string' && job.payload.firstFrameRef.length > 0 ? { image: job.payload.firstFrameRef } : {}),
             ...(job.payload.output === undefined ? {} : { output: job.payload.output }),
           };
       let response: Response;

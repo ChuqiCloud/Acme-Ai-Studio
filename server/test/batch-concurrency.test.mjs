@@ -126,7 +126,9 @@ async function runConcurrency(db, mediaDir) {
       assert.equal(Number(node.attempt_count), 1, 'node ' + node.node_key + ' was dispatched once, not ' + String(node.attempt_count));
     }
     const jobCount = await db.query('SELECT COUNT(*) AS n FROM job WHERE project_id = ?', [projectId]);
-    assert.equal(Number(jobCount.rows[0].n), withJob.length, 'one job row per dispatched node');
+    const unitJobs = await db.query('SELECT COUNT(*) AS n FROM batch_node_job WHERE batch_id = ?', [batch.batchId]);
+    assert.equal(Number(jobCount.rows[0].n), Number(unitJobs.rows[0].n), 'one job row per unit job');
+    assert.ok(Number(jobCount.rows[0].n) > withJob.length, 'multi-unit nodes expanded into extra unit jobs');
     const settled = nodes.rows.filter((n) => n.state === 'succeeded');
     assert.equal(settled.length, submitting.length, 'every concurrently settled node is succeeded');
     const progressed = nodes.rows.filter((n) => n.state === 'submitting' || n.state === 'ready');
@@ -141,7 +143,7 @@ async function runConcurrency(db, mediaDir) {
     const after = await db.query('SELECT attempt_count FROM batch_node WHERE batch_id = ? AND node_key = ?', [batch.batchId, submitting[0].nodeKey]);
     assert.equal(Number(after.rows[0].attempt_count), 1);
     const jobsAfter = await db.query('SELECT COUNT(*) AS n FROM job WHERE project_id = ?', [projectId]);
-    assert.equal(Number(jobsAfter.rows[0].n), withJob.length, 'a duplicate settlement enqueues nothing');
+    assert.equal(Number(jobsAfter.rows[0].n), Number(jobCount.rows[0].n), 'a duplicate settlement enqueues nothing');
   } finally {
     await app.close();
   }

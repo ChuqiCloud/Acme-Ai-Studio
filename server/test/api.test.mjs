@@ -79,6 +79,11 @@ test('openapi document is 3.1 and lists probes plus the error schema', async () 
     const doc = res.json();
     assert.equal(doc.openapi, '3.1.0');
     assert.ok(doc.paths['/health/live']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/skill-presets']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/asset-candidates']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/asset-candidates/{artifactId}/adopt']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/batches/{batchId}/lineage']);
+    assert.ok(doc.paths['/v1/artifacts/{artifactId}/impact']);
     assert.ok(doc.paths['/health/ready']);
     assert.ok(doc.paths['/v1/projects/{projectId}/quotes']);
     assert.ok(doc.paths['/v1/projects/{projectId}/budget/confirm']);

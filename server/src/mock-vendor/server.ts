@@ -152,7 +152,12 @@ export function createMockVendorApp(options: MockVendorOptions = {}): MockVendor
   };
   app.post('/v1/images/generations', handleImageSubmit as never);
   app.post('/v1/videos/generations', async (req, reply) => {
-    const body = req.body as SubmitRequest;
+    const raw = (req.body ?? {}) as SubmitRequest & { image?: unknown };
+    const { image: imageRef, ...rest } = raw;
+    const body: SubmitRequest = {
+      ...rest,
+      ...(typeof raw.firstFrameUrl !== 'string' && typeof imageRef === 'string' && imageRef.length > 0 ? { firstFrameUrl: imageRef } : {}),
+    };
     const delay = core.currentBehavior().delayMs;
     if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
     const result = core.submit(body);
@@ -181,11 +186,15 @@ export function createMockVendorApp(options: MockVendorOptions = {}): MockVendor
     const textPart = content.find((part) => part && typeof part === 'object' && (part as { type?: unknown }).type === 'text') as { text?: unknown } | undefined;
     const prompt = textPart && typeof textPart.text === 'string' ? textPart.text : '';
     const model = typeof body.model === 'string' ? body.model : 'doubao-seedance-1-0-pro';
+    const first = content.find((part) => part && typeof part === 'object' && (part as { role?: unknown }).role === 'first_frame') as
+      { image_url?: { url?: unknown } } | undefined;
+    const firstFrameUrl = typeof first?.image_url?.url === 'string' ? first.image_url.url : undefined;
     const delay = core.currentBehavior().delayMs;
     if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
     const result = core.submitArk({
       kind: 'ark', model, prompt,
       ...(typeof body.duration === 'number' ? { durationSeconds: body.duration } : {}),
+      ...(firstFrameUrl === undefined ? {} : { firstFrameUrl }),
     });
     reply.code(result.status).send(result.body);
     return reply;

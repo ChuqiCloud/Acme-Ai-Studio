@@ -18,6 +18,7 @@ import { drainOutbox, type OutboxMessage } from './outbox.js';
 import { blockBatchNodeForJob, repairStrandedBatchNodes, settleBatchNodeForJob } from './batch-run.js';
 import { guardNodeSubmit } from './asset-governance.js';
 import { repairImageCandidates, settleImageCandidateForJob } from './image-generation.js';
+import { registerSkillArtifact } from './artifact-lineage.js';
 import { backfillVideoCharges, listThrottledChannelIds, settleVideoJobBilling } from './video-generation.js';
 import type { MediaStore } from '../media/store.js';
 
@@ -244,7 +245,47 @@ export class JobWorker {
     return Math.round(Math.min(base * jitter, this.maxPollBackoffMs));
   }
 
+  /**
+   * P3-11: registers the artifact a succeeded skill.node job produced (project_file, media_object
+   * and artifact_lineage) before its node is settled, so a downstream node that resolves this
+   * artifact as its first frame always finds it. Idempotent per job.
+   */
+  private async registerArtifact(jobId: string, now: Date): Promise<void> {
+    try {
+      const rows = await this.db.query<{ kind: string; state: string; project_id: string; payload: unknown; result_ref: string | null; result_checksum: string | null }>(
+        'SELECT kind, state, project_id, payload, result_ref, result_checksum FROM job WHERE id = ?', [jobId],
+      );
+      const job = rows.rows[0];
+      if (job === undefined || job.kind !== 'skill.node' || job.state !== 'succeeded') return;
+      if (typeof job.result_ref !== 'string' || typeof job.result_checksum !== 'string') return;
+      let payload: unknown = job.payload;
+      if (typeof payload === 'string') {
+        try { payload = JSON.parse(payload); } catch { return; }
+      }
+      const p = (payload ?? {}) as Record<string, unknown>;
+      if (typeof p.batchId !== 'string' || typeof p.nodeKey !== 'string' || typeof p.quoteId !== 'string' || typeof p.outputSlot !== 'string') return;
+      await registerSkillArtifact(this.db, {
+        projectId: job.project_id,
+        batchId: p.batchId,
+        nodeKey: p.nodeKey,
+        outputSlot: p.outputSlot,
+        outputIndex: typeof p.outputIndex === 'number' ? p.outputIndex : Number(p.outputIndex ?? 0),
+        unitIndex: typeof p.unitIndex === 'number' ? p.unitIndex : Number(p.unitIndex ?? 0),
+        quoteId: p.quoteId,
+        jobId,
+        resultRef: job.result_ref,
+        resultChecksum: job.result_checksum,
+        operation: typeof p.operation === 'string' ? p.operation : '',
+        ...(this.mediaStore === undefined ? {} : { mediaStore: this.mediaStore }),
+        nowIso: now.toISOString(),
+      });
+    } catch (error) {
+      this.onError('registerSkillArtifact:' + jobId, error);
+    }
+  }
+
   private async mirrorToBatchNode(jobId: string, now: Date): Promise<void> {
+    await this.registerArtifact(jobId, now);
     try {
       await settleBatchNodeForJob(this.db, { jobId, now });
     } catch (error) {
