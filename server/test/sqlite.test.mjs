@@ -22,11 +22,11 @@ test('sqlite: migrations apply once, are idempotent, and create skeleton tables'
     const db = createSqliteDatabase(join(dir, 'local.sqlite'));
     try {
       const first = await db.migrate();
-      assert.deepEqual(first.applied, ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity', '0005_p1_content', '0006_p1_media', '0007_p1_channels', '0008_p1_egress', '0009_p1_skills', '0010_p2_conversations', '0011_p2_plan_schema', '0012_p2_shot_scope', '0013_p2_frozen_quote', '0014_p2_requote', '0015_p2_batch', '0016_p2_agent_safety']);
+      assert.deepEqual(first.applied, ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity', '0005_p1_content', '0006_p1_media', '0007_p1_channels', '0008_p1_egress', '0009_p1_skills', '0010_p2_conversations', '0011_p2_plan_schema', '0012_p2_shot_scope', '0013_p2_frozen_quote', '0014_p2_requote', '0015_p2_batch', '0016_p2_agent_safety', '0017_p3_asset_governance']);
       assert.deepEqual(first.skipped, []);
       const second = await db.migrate();
       assert.deepEqual(second.applied, []);
-      assert.deepEqual(second.skipped, ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity', '0005_p1_content', '0006_p1_media', '0007_p1_channels', '0008_p1_egress', '0009_p1_skills', '0010_p2_conversations', '0011_p2_plan_schema', '0012_p2_shot_scope', '0013_p2_frozen_quote', '0014_p2_requote', '0015_p2_batch', '0016_p2_agent_safety']);
+      assert.deepEqual(second.skipped, ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity', '0005_p1_content', '0006_p1_media', '0007_p1_channels', '0008_p1_egress', '0009_p1_skills', '0010_p2_conversations', '0011_p2_plan_schema', '0012_p2_shot_scope', '0013_p2_frozen_quote', '0014_p2_requote', '0015_p2_batch', '0016_p2_agent_safety', '0017_p3_asset_governance']);
 
       const tables = await db.query("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name");
       const names = tables.rows.map((row) => row.name);
@@ -43,7 +43,7 @@ test('sqlite: migrations apply once, are idempotent, and create skeleton tables'
         assert.ok(names.includes(table), 'missing P1-03 table ' + table);
       }
       const versions = await db.query('SELECT version FROM schema_migrations ORDER BY version');
-      assert.deepEqual(versions.rows.map((row) => row.version), ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity', '0005_p1_content', '0006_p1_media', '0007_p1_channels', '0008_p1_egress', '0009_p1_skills', '0010_p2_conversations', '0011_p2_plan_schema', '0012_p2_shot_scope', '0013_p2_frozen_quote', '0014_p2_requote', '0015_p2_batch', '0016_p2_agent_safety']);
+      assert.deepEqual(versions.rows.map((row) => row.version), ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity', '0005_p1_content', '0006_p1_media', '0007_p1_channels', '0008_p1_egress', '0009_p1_skills', '0010_p2_conversations', '0011_p2_plan_schema', '0012_p2_shot_scope', '0013_p2_frozen_quote', '0014_p2_requote', '0015_p2_batch', '0016_p2_agent_safety', '0017_p3_asset_governance']);
     } finally {
       await db.close();
     }
@@ -148,7 +148,7 @@ test('sqlite: the database file is created on disk and survives reopen', async (
     try {
       assert.equal(await reopened.ping(), 'ok');
       const row = await reopened.query('SELECT COUNT(*) AS n FROM schema_migrations');
-      assert.equal(Number(row.rows[0].n), 16);
+      assert.equal(Number(row.rows[0].n), 17);
     } finally {
       await reopened.close();
     }

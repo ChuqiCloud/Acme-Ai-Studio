@@ -1,4 +1,5 @@
 import type {
+  Asset, AssetGovernanceSummary, AssetGovernanceView, AssetKind, AssetLicenseChange, AssetLicenseScope, AssetLicenseStatus, AssetFinalization, AssetRevision,
   AuthSession, BatchConfirmation, BatchProgress, BudgetExceededDetails, BudgetSummary, CompiledPlan,
   Conversation, ConversationEvent, Episode, EventPage, FreshnessReport, FrozenQuote, MeEnvelope, Message,
   DraftAttempt, DraftValidationResult, Plan, PlanningEnvelope, Project, ProjectEventPage, ScriptRevision, Shot, ShotRevision, Skill, Turn,
@@ -159,7 +160,7 @@ export const api = {
     return request<Episode>('/v1/projects/' + projectId + '/episodes', { method: 'POST', body: input });
   },
 
-async updateShot(projectId: string, shotId: string, input: { expectedLockVersion: number; sourceSpans?: Array<{ revisionId: string; paragraphId: string; startOffset: number; endOffset: number }>; title?: string; description?: string; changeSummary?: string }): Promise<Shot> {
+async updateShot(projectId: string, shotId: string, input: { expectedLockVersion: number; sourceSpans?: Array<{ revisionId: string; paragraphId: string; startOffset: number; endOffset: number }>; bindings?: Array<{ assetRevisionId: string; role?: string; sortOrder?: number }>; title?: string; description?: string; changeSummary?: string }): Promise<Shot> {
     return request<Shot>('/v1/projects/' + projectId + '/shots/' + shotId, { method: 'PATCH', body: input });
   },
 
@@ -256,6 +257,34 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
 
   async shots(projectId: string): Promise<{ shots: Shot[] }> {
     return request<{ shots: Shot[] }>('/v1/projects/' + projectId + '/shots');
+  },
+
+  async assets(projectId: string, kind?: AssetKind): Promise<{ assets: Asset[] }> {
+    return request<{ assets: Asset[] }>('/v1/projects/' + projectId + '/assets' + query({ kind }));
+  },
+
+  async assetGovernance(projectId: string): Promise<{ assets: AssetGovernanceSummary[] }> {
+    return request<{ assets: AssetGovernanceSummary[] }>('/v1/projects/' + projectId + '/asset-governance');
+  },
+
+  async assetGovernanceOne(projectId: string, assetId: string): Promise<AssetGovernanceView> {
+    return request<AssetGovernanceView>('/v1/projects/' + projectId + '/assets/' + assetId + '/governance');
+  },
+
+  async setAssetLicense(projectId: string, assetId: string, revisionId: string, input: { scope: AssetLicenseScope; status?: AssetLicenseStatus; reason?: string }): Promise<AssetLicenseChange> {
+    return request<AssetLicenseChange>('/v1/projects/' + projectId + '/assets/' + assetId + '/revisions/' + revisionId + '/license', { method: 'POST', body: input });
+  },
+
+  async finalizeAssetRevision(projectId: string, assetId: string, revisionId: string, input: { note?: string }): Promise<AssetFinalization> {
+    return request<AssetFinalization>('/v1/projects/' + projectId + '/assets/' + assetId + '/revisions/' + revisionId + '/finalize', { method: 'POST', body: input });
+  },
+
+  async createAsset(projectId: string, input: { kind: AssetKind; name: string; description?: string; revision?: { label?: string; description?: string } }): Promise<Asset> {
+    return request<Asset>('/v1/projects/' + projectId + '/assets', { method: 'POST', body: input });
+  },
+
+  async createAssetRevision(projectId: string, assetId: string, input: { label: string; description?: string }): Promise<AssetRevision> {
+    return request<AssetRevision>('/v1/projects/' + projectId + '/assets/' + assetId + '/revisions', { method: 'POST', body: input });
   },
 
   async skills(projectId: string): Promise<{ skills: Skill[]; pins: unknown[] }> {

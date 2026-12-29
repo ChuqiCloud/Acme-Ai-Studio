@@ -221,6 +221,13 @@ test('openapi document is 3.1 and lists probes plus the error schema', async () 
     assert.ok(doc.paths['/v1/conversations/{conversationId}/tool-audit']);
     assert.ok(doc.paths['/v1/admin/agent/planning-config']);
     assert.ok(doc.paths['/v1/admin/agent/planning-config/audit']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/asset-governance']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/assets/{assetId}/governance']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/assets/{assetId}/revisions/{revisionId}/license']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/assets/{assetId}/revisions/{revisionId}/finalize']);
+    for (const name of ['EffectiveAssetLicense', 'AssetLicenseChange', 'AssetLicenseChangeRecord', 'AssetFinalization', 'AssetGovernanceRevision', 'AssetGovernanceView', 'AssetGovernanceSummary', 'AssetGovernanceList', 'SetAssetLicenseRequest', 'FinalizeAssetRevisionRequest']) {
+      assert.ok(doc.components.schemas[name], 'missing schema ' + name);
+    }
     for (const name of ['Conversation', 'ConversationList', 'ConversationCreateRequest', 'ConversationTurn', 'ConversationTurnList', 'TurnSubmission', 'TurnSubmissionResponse', 'ConversationMessage', 'ConversationMessageList', 'ConversationEvent', 'ConversationEventPage', 'ConversationPlan', 'ConversationPlanList', 'ToolAudit', 'ToolAuditList', 'PlanningPreflight', 'PlanningConfigEnvelope', 'PlanningConfig', 'PlanningConfigUpdate', 'PlanningConfigAuditList']) {
       assert.ok(doc.components.schemas[name], 'missing schema ' + name);
     }

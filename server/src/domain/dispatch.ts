@@ -6,6 +6,7 @@ import { readFrozenQuote, type FrozenQuote } from './frozen-quote.js';
 import { buildBatchNodes, type BatchPlanNode } from './batch-confirm.js';
 import { resolveRouteCapability } from './channels.js';
 import { getProjectPolicy } from './egress.js';
+import { checkNodeAssetLicences } from './asset-governance.js';
 
 /**
  * P2-12 dispatch gate.
@@ -34,6 +35,8 @@ export const BLOCKING_CODES = [
   'SKILL_VERSION_CHANGED',
   'SKILL_NOT_GRANTED',
   'ASSET_REVISION_GONE',
+  'ASSET_LICENSE_REVOKED',
+  'ASSET_LICENSE_EXTERNAL_BLOCKED',
   'ROUTE_NOT_ALLOWED',
   'EGRESS_BLOCKED',
   'PERMISSION_REVOKED',
@@ -208,6 +211,34 @@ export async function verifyDispatch(
       }
     }
     if (blockedBy.has(node.nodeKey)) continue;
+    if (blockedBy.has(node.nodeKey)) continue;
+    // 3b. Asset licence: a revoked licence blocks any input; internal_only blocks an external route.
+    {
+      const assetEdges = node.inputs.filter((edge) => edge.source === 'asset' && edge.assetRevisionId !== null);
+      if (assetEdges.length > 0) {
+        let routeIsExternal = true;
+        if (node.channelId !== null) {
+          const channelRow = await db.query<{ zone: string }>('SELECT zone FROM provider_channel WHERE id = ?', [node.channelId]);
+          routeIsExternal = channelRow.rows[0]?.zone !== 'internal';
+        }
+        let licenceBlocked = false;
+        for (const edge of assetEdges) {
+          const licence = await checkNodeAssetLicences(db, {
+            projectId: input.projectId,
+            assetRevisionIds: [edge.assetRevisionId as string],
+            routeIsExternal,
+          });
+          if (licence !== null) {
+            block(node, {
+              code: licence.code, field: edge.slot, frozen: licence.frozen, live: licence.live, remedy: licence.remedy,
+            });
+            licenceBlocked = true;
+            break;
+          }
+        }
+        if (licenceBlocked) continue;
+      }
+    }
     // 4. Egress and model: the exact route must still be allowed and still enabled.
     if (policy.egressPolicy === 'internal_only' && quote.egressPolicy === 'external_allowed') {
       const zoned = await db.query<{ zone: string }>('SELECT zone FROM provider_channel WHERE id = ?', [node.channelId ?? '']);

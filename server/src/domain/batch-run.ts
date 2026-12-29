@@ -461,6 +461,33 @@ export async function repairStrandedBatchNodes(
   return { repaired };
 }
 
+/**
+ * Marks the batch node that owns a job as blocked (never submitted) with a fixed reason code.
+ * Used when the pre-submit guard refuses the node: the job is rejected without any vendor call,
+ * the node keeps its hold, and every downstream node derives to blocked.
+ */
+export async function blockBatchNodeForJob(
+  db: Database,
+  input: { jobId: string; code: string; now?: Date },
+): Promise<BatchProgress | null> {
+  const now = input.now ?? new Date();
+  const nowIso = now.toISOString();
+  return db.transaction(async (tx) => {
+    const nodeRow = await tx.query<BatchNodeRow & { batch_id: string; project_id: string }>(
+      'SELECT * FROM batch_node WHERE job_id = ?', [input.jobId],
+    );
+    const node = nodeRow.rows[0];
+    if (node === undefined) return null;
+    if (node.state === 'succeeded' || node.state === 'failed' || node.state === 'cancelled' || node.state === 'blocked') return null;
+    await tx.query(
+      "UPDATE batch_node SET state = 'blocked', blocked_reason = ?, error_code = ?, finished_at = ?, updated_at = ? WHERE batch_id = ? AND node_key = ?",
+      [input.code, input.code, nowIso, nowIso, node.batch_id, node.node_key],
+    );
+    await syncBatch(tx, node.project_id, node.batch_id, { now, enqueue: false });
+    return readBatchProgress(tx, node.project_id, node.batch_id);
+  });
+}
+
 export async function listBatches(db: DbExecutor, actor: Actor, projectId: string): Promise<Array<Omit<BatchProgress, 'nodes'>>> {
   await requireProjectPermission(db, actor, projectId, 'read');
   const rows = await db.query<BatchRow>('SELECT * FROM batch WHERE project_id = ? ORDER BY created_at DESC, id DESC LIMIT 100', [projectId]);

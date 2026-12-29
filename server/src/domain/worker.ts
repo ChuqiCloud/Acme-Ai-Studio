@@ -15,7 +15,8 @@ import {
   scheduleJobPoll,
 } from './jobs.js';
 import { drainOutbox, type OutboxMessage } from './outbox.js';
-import { repairStrandedBatchNodes, settleBatchNodeForJob } from './batch-run.js';
+import { blockBatchNodeForJob, repairStrandedBatchNodes, settleBatchNodeForJob } from './batch-run.js';
+import { guardNodeSubmit } from './asset-governance.js';
 
 /**
  * P1-08 worker: durable claim -> vendor submit -> accepted/unknown/rejected -> poll -> collect.
@@ -204,6 +205,21 @@ export class JobWorker {
     const { job, leaseToken } = claimed;
     const now = this.now();
     if (job.state === 'submitting') {
+      // P3-03 pre-submit guard: a batch node is re-checked against the live licence ledger and
+      // the confirming actor's membership right before the vendor call. A revoked licence or a
+      // revoked permission rejects the job locally, blocks the node and never calls the vendor.
+      const batchRef = job.payload as { batchId?: unknown; nodeKey?: unknown; quoteId?: unknown };
+      if (typeof batchRef.batchId === 'string' && typeof batchRef.nodeKey === 'string' && typeof batchRef.quoteId === 'string') {
+        const blocked = await guardNodeSubmit(this.db, { projectId: job.projectId, quoteId: batchRef.quoteId, nodeKey: batchRef.nodeKey });
+        if (blocked !== null) {
+          await markJobRejected(this.db, {
+            jobId: job.id, leaseToken, code: blocked.code,
+            message: blocked.code + ':' + blocked.field + ':' + String(blocked.live), now: this.now(),
+          });
+          await blockBatchNodeForJob(this.db, { jobId: job.id, code: blocked.code, now: this.now() });
+          return 'blocked:' + blocked.code;
+        }
+      }
       let outcome: SubmitOutcome;
       try {
         outcome = await this.adapter.submit({

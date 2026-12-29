@@ -76,10 +76,10 @@ async function pricedProject(ctx) {
 
 function auth(token) { return { authorization: 'Bearer ' + token }; }
 
-async function confirmedBatch(app, token, projectId) {
+async function confirmedBatch(app, token, projectId, opts = {}) {
   const quoteRes = await app.inject({
     method: 'POST', url: '/v1/projects/' + projectId + '/skill-quotes', headers: auth(token),
-    payload: { packageIds: CHAIN, ttlMinutes: 30 },
+    payload: { packageIds: CHAIN, ttlMinutes: 30, ...(opts.externalInputs === undefined ? {} : { externalInputs: opts.externalInputs }) },
   });
   assert.equal(quoteRes.statusCode, 201, quoteRes.body);
   const quote = quoteRes.json();
@@ -246,6 +246,110 @@ test('P2-07 repair: a node stranded by a crash is settled from its terminal job'
     const again = await repairStrandedBatchNodes(db, { now });
     assert.deepEqual(again.repaired, []);
     assert.equal(after.nodes.some((n) => n.state === 'submitting' && n.jobId !== jobId), true, 'a dependant was scheduled');
+  } finally {
+    await cleanup();
+  }
+});
+
+test('P3-03 worker: a revoked asset licence blocks the node and nothing is sent to the vendor', async () => {
+  const ctx = await setup();
+  const { app, db, cleanup, projectId, ownerAuth } = ctx;
+  try {
+    await pricedProject(ctx);
+    const batch = await confirmedBatch(app, ownerAuth.token, projectId, { externalInputs: { characterSheet: 'ar1' } });
+    const revoked = await app.inject({
+      method: 'POST', url: '/v1/projects/' + projectId + '/assets/a1/revisions/ar1/license',
+      headers: auth(ownerAuth.token), payload: { scope: 'external_allowed', status: 'revoked', reason: '授权到期' },
+    });
+    assert.equal(revoked.statusCode, 201, revoked.body);
+    assert.equal(revoked.json().status, 'revoked');
+    const gov = (await app.inject({ method: 'GET', url: '/v1/projects/' + projectId + '/assets/a1/governance', headers: auth(ownerAuth.token) })).json();
+    assert.equal(gov.licenses.length, 1);
+    assert.equal(gov.licenses[0].effective, true);
+    assert.equal(gov.revisions[0].effectiveLicense.status, 'revoked');
+
+    let submits = 0;
+    const base = stubAdapter();
+    const adapter = { ...base, async submit(job) { submits += 1; return base.submit(job); } };
+    const worker = makeWorker(db, adapter);
+    await worker.runUntilIdle(80);
+
+    const final = await readBatch(app, ownerAuth.token, projectId, batch.batchId);
+    const assetNodes = (await db.query("SELECT node_key FROM quote_input WHERE quote_id = ? AND source = 'asset'", [batch.quoteId])).rows.map((r) => r.node_key);
+    assert.ok(assetNodes.length > 0, 'the batch has a node reading the asset');
+    for (const node of final.nodes.filter((n) => assetNodes.includes(n.nodeKey))) {
+      assert.equal(node.state, 'blocked', node.nodeKey + ' must be blocked');
+      assert.equal(node.blockedReason, 'ASSET_LICENSE_REVOKED', node.nodeKey + ' reason');
+    }
+    assert.equal(final.nodes.some((n) => assetNodes.includes(n.nodeKey) && n.state === 'succeeded'), false, 'no node reading the revoked asset succeeds');
+    assert.equal(submits, final.counts.succeeded, 'only nodes that do not read the revoked asset reach the vendor');
+    const blockedJobs = await db.query("SELECT state, error_code FROM job WHERE project_id = ? AND state = 'rejected'", [projectId]);
+    assert.ok(blockedJobs.rows.length > 0, 'the asset node job was rejected');
+    assert.equal(blockedJobs.rows.every((r) => r.error_code === 'ASSET_LICENSE_REVOKED'), true);
+    const budget = (await app.inject({ method: 'GET', url: '/v1/projects/' + projectId + '/budget', headers: auth(ownerAuth.token) })).json();
+    assert.ok(budget.held > 0, 'blocking keeps the hold instead of refunding it');
+  } finally {
+    await cleanup();
+  }
+});
+
+test('P3-03 worker: internal_only licence blocks external routes before any vendor call', async () => {
+  const ctx = await setup();
+  const { app, db, cleanup, projectId, ownerAuth } = ctx;
+  try {
+    await pricedProject(ctx);
+    const batch = await confirmedBatch(app, ownerAuth.token, projectId, { externalInputs: { characterSheet: 'ar1' } });
+    const internal = await app.inject({
+      method: 'POST', url: '/v1/projects/' + projectId + '/assets/a1/revisions/ar1/license',
+      headers: auth(ownerAuth.token), payload: { scope: 'internal_only' },
+    });
+    assert.equal(internal.statusCode, 201, internal.body);
+    let submits = 0;
+    const base = stubAdapter();
+    const adapter = { ...base, async submit(job) { submits += 1; return base.submit(job); } };
+    const worker = makeWorker(db, adapter);
+    await worker.runUntilIdle(120);
+    const final = await readBatch(app, ownerAuth.token, projectId, batch.batchId);
+    const assetNodes = (await db.query("SELECT node_key FROM quote_input WHERE quote_id = ? AND source = 'asset'", [batch.quoteId])).rows.map((r) => r.node_key);
+    assert.ok(assetNodes.length > 0, 'the batch has a node reading the asset');
+    for (const node of final.nodes.filter((n) => assetNodes.includes(n.nodeKey))) {
+      assert.equal(node.state, 'blocked', node.nodeKey + ' must be blocked');
+      assert.equal(node.blockedReason, 'ASSET_LICENSE_EXTERNAL_BLOCKED', node.nodeKey + ' reason');
+    }
+    assert.equal(final.nodes.some((n) => assetNodes.includes(n.nodeKey) && n.state === 'succeeded'), false, 'an internal-only asset is never sent over an external route');
+    assert.equal(submits, final.counts.succeeded, 'only nodes that do not read the internal-only asset reach the vendor');
+    const rejected = await db.query("SELECT error_code FROM job WHERE project_id = ? AND state = 'rejected'", [projectId]);
+    assert.ok(rejected.rows.length > 0, 'the asset node job was rejected');
+    assert.equal(rejected.rows.every((r) => r.error_code === 'ASSET_LICENSE_EXTERNAL_BLOCKED'), true);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('P3-03 worker: revoking the confirming member permission blocks pending nodes', async () => {
+  const ctx = await setup();
+  const { app, db, cleanup, projectId } = ctx;
+  try {
+    await pricedProject(ctx);
+    const { createUserViaApi, loginViaApi } = await import('./helpers.mjs');
+    const editor = await createUserViaApi(ctx.inject, 'bweditor', { password: 'bweditor-pass-123' });
+    assert.equal((await ctx.inject({ method: 'PUT', url: '/v1/projects/' + projectId + '/members/' + editor.id, payload: { role: 'editor' } })).statusCode, 201);
+    const editorAuth = await loginViaApi(app, 'bweditor', 'bweditor-pass-123');
+    const batch = await confirmedBatch(app, editorAuth.token, projectId);
+    assert.equal((await ctx.inject({ method: 'PUT', url: '/v1/projects/' + projectId + '/members/' + editor.id, payload: { role: 'reviewer' } })).statusCode, 200);
+
+    let submits = 0;
+    const base = stubAdapter();
+    const adapter = { ...base, async submit(job) { submits += 1; return base.submit(job); } };
+    const worker = makeWorker(db, adapter);
+    await worker.runUntilIdle(80);
+    const final = await readBatch(app, ctx.ownerAuth.token, projectId, batch.batchId);
+    assert.equal(submits, 0, 'a demoted confirmer cannot have pending work submitted');
+    assert.equal(final.nodes.every((n) => n.state === 'blocked'), true, JSON.stringify(final.nodes.map((n) => [n.nodeKey, n.state])));
+    assert.ok(final.nodes.some((n) => n.blockedReason === 'PERMISSION_REVOKED'), 'a root node is blocked by the revoked permission');
+    assert.equal(final.nodes.some((n) => n.state === 'succeeded'), false, 'no node succeeded after the confirmer was demoted');
+    const jobs = await db.query('SELECT state FROM job WHERE project_id = ?', [projectId]);
+    assert.equal(jobs.rows.every((r) => r.state === 'rejected'), true);
   } finally {
     await cleanup();
   }

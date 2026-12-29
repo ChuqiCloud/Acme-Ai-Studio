@@ -8,7 +8,7 @@ import { ApiError, errorBody, statusFor } from './errors.js';
 import { DomainError } from './domain/errors.js';
 import { REDACT_PATHS, scrub, scrubText } from './logging.js';
 import { buildOpenApi } from './openapi.js';
-import { registerBudgetRoutes, registerChannelRoutes, registerContentRoutes, registerConversationRoutes, registerEgressRoutes, registerIdentityRoutes, registerJobRoutes, registerMediaRoutes, registerProjectRoutes, registerSkillRoutes } from './routes/index.js';
+import { registerAssetGovernanceRoutes, registerBudgetRoutes, registerChannelRoutes, registerContentRoutes, registerConversationRoutes, registerEgressRoutes, registerIdentityRoutes, registerJobRoutes, registerMediaRoutes, registerProjectRoutes, registerSkillRoutes } from './routes/index.js';
 import { registerAuthHook } from './auth.js';
 import type { StreamFn } from '@earendil-works/pi-agent-core';
 
@@ -139,6 +139,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     const secretBox = options.secretBox ?? (process.env.ACME_SECRET_KEY ? createSecretBoxFromEnv() : createSecretBoxFromEnv({ key: randomBytes(32) }));
     registerChannelRoutes(app, options.database, secretBox);
     registerEgressRoutes(app, options.database);
+    registerAssetGovernanceRoutes(app, options.database);
     registerSkillRoutes(app, options.database);
     registerConversationRoutes(app, options.database, secretBox, { ...(options.planningStreamFn === undefined ? {} : { planningStreamFn: options.planningStreamFn }) });
   }

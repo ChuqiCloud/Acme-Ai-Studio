@@ -501,3 +501,89 @@ export interface ScriptRevision {
   createdAt: string;
   paragraphs: ScriptParagraph[];
 }
+
+// ---- P3-03 asset library governance ----
+
+export type AssetKind = 'character' | 'costume' | 'scene' | 'prop';
+export type AssetLicenseScope = 'internal_only' | 'external_allowed';
+export type AssetLicenseStatus = 'active' | 'revoked';
+
+export interface EffectiveAssetLicense {
+  scope: AssetLicenseScope;
+  status: AssetLicenseStatus;
+  implicit: boolean;
+  sequence: number;
+  reason: string;
+  actorUserId: string | null;
+  createdAt: string | null;
+}
+
+export interface AssetLicenseChange extends EffectiveAssetLicense {
+  id: string;
+  assetId: string;
+  assetRevisionId: string;
+}
+
+export interface AssetLicenseChangeRecord extends AssetLicenseChange {
+  effective: boolean;
+}
+
+export interface AssetFinalization {
+  id: string;
+  assetId: string;
+  assetRevisionId: string;
+  generation: number;
+  note: string;
+  actorUserId: string | null;
+  createdAt: string;
+}
+
+export interface AssetGovernanceRevision {
+  revisionId: string;
+  revisionNo: number;
+  label: string;
+  effectiveLicense: EffectiveAssetLicense;
+  isFinal: boolean;
+}
+
+export interface AssetGovernanceView {
+  projectId: string;
+  assetId: string;
+  finalRevisionId: string | null;
+  finalGeneration: number | null;
+  finalizations: AssetFinalization[];
+  licenses: AssetLicenseChangeRecord[];
+  revisions: AssetGovernanceRevision[];
+}
+
+export interface AssetGovernanceSummary {
+  assetId: string;
+  finalRevisionId: string | null;
+  finalGeneration: number | null;
+  revisions: AssetGovernanceRevision[];
+}
+
+export interface AssetRevision {
+  id: string;
+  assetId: string;
+  projectId: string;
+  revisionNo: number;
+  label: string;
+  description: string;
+  attributes: Record<string, unknown>;
+  createdBy: string | null;
+  createdAt: string;
+  media: Array<{ mediaObjectId: string; role: string; sortOrder: number; media: unknown }>;
+}
+
+export interface Asset {
+  id: string;
+  projectId: string;
+  kind: AssetKind;
+  name: string;
+  description: string;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+  revisions: AssetRevision[];
+}

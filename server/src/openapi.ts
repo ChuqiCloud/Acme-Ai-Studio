@@ -739,6 +739,65 @@ export function buildOpenApi(version: string) {
           },
         },
       },
+      '/v1/projects/{projectId}/asset-governance': {
+        get: {
+          operationId: 'listProjectAssetGovernance',
+          summary: 'Effective licence and final revision for every asset in the project.',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'Asset governance list', content: json('AssetGovernanceList') },
+            '404': { description: 'Project not found', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/assets/{assetId}/governance': {
+        get: {
+          operationId: 'getAssetGovernance',
+          summary: 'Licence history, effective licence per revision and the final look version of one asset.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'assetId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          responses: {
+            '200': { description: 'Asset governance view', content: json('AssetGovernanceView') },
+            '404': { description: 'Asset not found in this project', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/assets/{assetId}/revisions/{revisionId}/license': {
+        post: {
+          operationId: 'setAssetRevisionLicense',
+          summary: 'Append a licence decision for one immutable revision. The latest row is effective; revoking blocks any route, internal_only blocks external routes.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'assetId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'revisionId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          requestBody: { required: true, content: json('SetAssetLicenseRequest') },
+          responses: {
+            '201': { description: 'Licence decision appended', content: json('AssetLicenseChange') },
+            '400': { description: 'Validation failed', content: json('ErrorEnvelope') },
+            '404': { description: 'Asset revision not found in this project', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/assets/{assetId}/revisions/{revisionId}/finalize': {
+        post: {
+          operationId: 'finalizeAssetRevision',
+          summary: 'Append a finalization generation; the asset final look version becomes this revision.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'assetId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'revisionId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          requestBody: { required: true, content: json('FinalizeAssetRevisionRequest') },
+          responses: {
+            '201': { description: 'Finalization appended', content: json('AssetFinalization') },
+            '400': { description: 'Validation failed', content: json('ErrorEnvelope') },
+            '404': { description: 'Asset revision not found in this project', content: json('ErrorEnvelope') },
+          },
+        },
+      },
       '/v1/projects/{projectId}/shots': {
         get: {
           operationId: 'listShots',
@@ -3067,6 +3126,85 @@ export function buildOpenApi(version: string) {
             label: { type: 'string', maxLength: 100 }, description: { type: 'string' }, attributes: { type: 'object' },
             media: { type: 'array', items: { $ref: '#/components/schemas/AssetMediaLink' } },
           },
+        },
+        EffectiveAssetLicense: {
+          type: 'object', additionalProperties: false,
+          required: ['scope', 'status', 'implicit', 'sequence', 'reason', 'actorUserId', 'createdAt'],
+          properties: {
+            scope: { type: 'string', enum: ['internal_only', 'external_allowed'] },
+            status: { type: 'string', enum: ['active', 'revoked'] },
+            implicit: { type: 'boolean' }, sequence: { type: 'integer' },
+            reason: { type: 'string' }, actorUserId: { type: ['string', 'null'] }, createdAt: { type: ['string', 'null'] },
+          },
+        },
+        AssetLicenseChange: {
+          type: 'object', additionalProperties: false,
+          required: ['id', 'assetId', 'assetRevisionId', 'scope', 'status', 'implicit', 'sequence', 'reason', 'actorUserId', 'createdAt'],
+          properties: {
+            id: { type: 'string' }, assetId: { type: 'string' }, assetRevisionId: { type: 'string' },
+            scope: { type: 'string', enum: ['internal_only', 'external_allowed'] },
+            status: { type: 'string', enum: ['active', 'revoked'] },
+            implicit: { type: 'boolean' }, sequence: { type: 'integer' },
+            reason: { type: 'string' }, actorUserId: { type: ['string', 'null'] }, createdAt: { type: 'string' },
+          },
+        },
+        AssetLicenseChangeRecord: {
+          allOf: [
+            { $ref: '#/components/schemas/AssetLicenseChange' },
+            { type: 'object', additionalProperties: false, required: ['effective'], properties: { effective: { type: 'boolean' } } },
+          ],
+        },
+        AssetFinalization: {
+          type: 'object', additionalProperties: false,
+          required: ['id', 'assetId', 'assetRevisionId', 'generation', 'note', 'actorUserId', 'createdAt'],
+          properties: {
+            id: { type: 'string' }, assetId: { type: 'string' }, assetRevisionId: { type: 'string' },
+            generation: { type: 'integer' }, note: { type: 'string' },
+            actorUserId: { type: ['string', 'null'] }, createdAt: { type: 'string' },
+          },
+        },
+        AssetGovernanceRevision: {
+          type: 'object', additionalProperties: false,
+          required: ['revisionId', 'revisionNo', 'label', 'effectiveLicense', 'isFinal'],
+          properties: {
+            revisionId: { type: 'string' }, revisionNo: { type: 'integer' }, label: { type: 'string' },
+            effectiveLicense: { $ref: '#/components/schemas/EffectiveAssetLicense' }, isFinal: { type: 'boolean' },
+          },
+        },
+        AssetGovernanceView: {
+          type: 'object', additionalProperties: false,
+          required: ['projectId', 'assetId', 'finalRevisionId', 'finalGeneration', 'finalizations', 'licenses', 'revisions'],
+          properties: {
+            projectId: { type: 'string' }, assetId: { type: 'string' },
+            finalRevisionId: { type: ['string', 'null'] }, finalGeneration: { type: ['integer', 'null'] },
+            finalizations: { type: 'array', items: { $ref: '#/components/schemas/AssetFinalization' } },
+            licenses: { type: 'array', items: { $ref: '#/components/schemas/AssetLicenseChangeRecord' } },
+            revisions: { type: 'array', items: { $ref: '#/components/schemas/AssetGovernanceRevision' } },
+          },
+        },
+        AssetGovernanceSummary: {
+          type: 'object', additionalProperties: false,
+          required: ['assetId', 'finalRevisionId', 'finalGeneration', 'revisions'],
+          properties: {
+            assetId: { type: 'string' }, finalRevisionId: { type: ['string', 'null'] }, finalGeneration: { type: ['integer', 'null'] },
+            revisions: { type: 'array', items: { $ref: '#/components/schemas/AssetGovernanceRevision' } },
+          },
+        },
+        AssetGovernanceList: {
+          type: 'object', additionalProperties: false, required: ['assets'],
+          properties: { assets: { type: 'array', items: { $ref: '#/components/schemas/AssetGovernanceSummary' } } },
+        },
+        SetAssetLicenseRequest: {
+          type: 'object', additionalProperties: false, required: ['scope'],
+          properties: {
+            scope: { type: 'string', enum: ['internal_only', 'external_allowed'] },
+            status: { type: 'string', enum: ['active', 'revoked'] },
+            reason: { type: 'string', maxLength: 500 },
+          },
+        },
+        FinalizeAssetRevisionRequest: {
+          type: 'object', additionalProperties: false,
+          properties: { note: { type: 'string', maxLength: 500 } },
         },
         SourceSpan: {
           type: 'object', additionalProperties: false, required: ['revisionId', 'paragraphId', 'startOffset', 'endOffset'],
