@@ -308,7 +308,7 @@ async function runContract(label, ctx) {
   await expectReject("INSERT INTO review_assignment (id, project_id, shot_id, candidate_id, candidate_version, assignee_user_id, sequence) VALUES ('rva-dup', 'p2', 's-adopt', 'ic-ready', 1, 'u-gov', 1)", [], /unique|duplicate|append-only/i);
   await expectReject("UPDATE review_assignment SET sequence = 2 WHERE id = 'rva-1'", [], /append-only|immutable/i);
   await expectReject("DELETE FROM review_assignment WHERE id = 'rva-1'", [], /append-only|immutable/i);
-  await exec("INSERT INTO review_annotation (id, project_id, ord, scope, shot_id, candidate_id, candidate_version, source_frame, body, blocking) VALUES ('rna-1', 'p2', 1, 'candidate', 's-adopt', 'ic-ready', 1, 10, '这里要重新打光', 1)");
+  await exec("INSERT INTO review_annotation (id, project_id, ord, scope, shot_id, candidate_id, candidate_version, source_frame, body, blocking) VALUES ('rna-1', 'p2', 1, 'candidate', 's-adopt', 'ic-ready', 1, 10, '这里要重新打光', TRUE)");
   await exec("INSERT INTO review_annotation (id, project_id, ord, scope, cut_revision_id, cut_revision_no, sequence_frame, body) VALUES ('rna-2', 'p2', 2, 'cut', 'cr-1', 1, 20, '序列字幕晚了')");
   await expectReject("INSERT INTO review_annotation (id, project_id, ord, scope, shot_id, candidate_id, candidate_version, source_frame, body) VALUES ('rna-bad', 'p2', 3, 'candidate', 's-adopt', 'ic-ready', 1, 10, '   ')", [], /check|constraint/i);
   await expectReject("INSERT INTO review_annotation (id, project_id, ord, scope, shot_id, candidate_id, candidate_version, source_frame, body) VALUES ('rna-shape', 'p2', 4, 'candidate', NULL, 'ic-ready', 1, 10, 'x')", [], /check|constraint/i);
@@ -362,6 +362,15 @@ async function runContract(label, ctx) {
   assert.deepEqual({ a: Number(p2Review.rows[0].a), n: Number(p2Review.rows[0].n), d: Number(p2Review.rows[0].d), t: Number(p2Review.rows[0].t) }, { a: 0, n: 0, d: 0, t: 0 }, label + ': p2 review rows and notifications cascaded');
   const p2NotificationRead = await exec("SELECT COUNT(*) AS n FROM notification_read WHERE user_id = 'u-gov'");
   assert.equal(Number(p2NotificationRead.rows[0].n), 0, label + ': notification reads cascade with their notification');
+  // A notification with no project is allowed; it cannot be deleted directly but still cascades
+  // when its recipient is removed.
+  await exec("INSERT INTO app_user (id, username, display_name, password_hash) VALUES ('u-notify', 'notify-only', '通知用户', 'hash-u-notify')");
+  await exec("INSERT INTO notification (id, project_id, recipient_user_id, kind, payload) VALUES ('nt-orphan', NULL, 'u-notify', 'review.assigned', '{}')");
+  await expectReject("DELETE FROM notification WHERE id = 'nt-orphan'", [], /append-only|immutable/i);
+  await exec("INSERT INTO notification_read (notification_id, user_id, read_at) VALUES ('nt-orphan', 'u-notify', '2026-12-29T08:00:00.000Z')");
+  await exec("DELETE FROM app_user WHERE id = 'u-notify'");
+  const orphanLeft = await exec("SELECT (SELECT COUNT(*) FROM notification WHERE id = 'nt-orphan') AS n, (SELECT COUNT(*) FROM notification_read WHERE notification_id = 'nt-orphan') AS r");
+  assert.deepEqual({ n: Number(orphanLeft.rows[0].n), r: Number(orphanLeft.rows[0].r) }, { n: 0, r: 0 }, label + ': a projectless notification and its read cascade with the recipient');
 }
 
 test('sqlite: P1 domain tables contract (local default driver)', async () => {

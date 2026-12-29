@@ -65,7 +65,7 @@ CREATE INDEX review_decision_project_idx ON review_decision (project_id, created
 
 CREATE TABLE notification (
   id TEXT NOT NULL PRIMARY KEY,
-  project_id TEXT NOT NULL REFERENCES project (id) ON DELETE CASCADE,
+  project_id TEXT REFERENCES project (id) ON DELETE CASCADE,
   recipient_user_id TEXT NOT NULL REFERENCES app_user (id) ON DELETE CASCADE,
   kind TEXT NOT NULL CHECK (kind IN ('review.assigned', 'review.annotated', 'review.decided', 'review.version_changed')),
   payload TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(payload) AND json_type(payload) = 'object'),
@@ -132,7 +132,8 @@ BEGIN
   SELECT RAISE(ABORT, 'append-only: notification rows cannot be modified');
 END;
 CREATE TRIGGER notification_no_delete BEFORE DELETE ON notification
-WHEN EXISTS (SELECT 1 FROM project WHERE id = OLD.project_id)
+WHEN (OLD.project_id IS NULL OR EXISTS (SELECT 1 FROM project WHERE id = OLD.project_id))
+ AND EXISTS (SELECT 1 FROM app_user WHERE id = OLD.recipient_user_id)
 BEGIN
   SELECT RAISE(ABORT, 'append-only: notification rows cannot be deleted');
 END;
