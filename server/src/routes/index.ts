@@ -9,6 +9,7 @@ export { registerEgressRoutes } from './egress.js';
 export { registerAssetGovernanceRoutes } from './asset-governance.js';
 export { registerImageGenerationRoutes } from './image-generation.js';
 export { registerVideoRoutes } from './video.js';
+export { registerShotAdoptionRoutes } from './shot-adoption.js';
 export { registerVendorContractRoutes } from './vendor-contracts.js';
 export { registerSkillRoutes } from './skills.js';
 export { registerConversationRoutes } from './conversations.js';

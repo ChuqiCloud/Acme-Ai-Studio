@@ -727,3 +727,179 @@ export interface RunContractResult {
   capabilityPaused: boolean;
 }
 
+// ---- P3-07 professional mode ----
+
+export type ImageOperation = 'image.generate' | 'image.reference';
+
+export interface ImageCandidate {
+  id: string;
+  generationId: string;
+  projectId: string;
+  candidateIndex: number;
+  status: 'pending' | 'ready' | 'failed';
+  mediaObjectId: string | null;
+  fileId: string | null;
+  checksum: string | null;
+  contentType: string | null;
+  byteSize: number | null;
+  width: number | null;
+  height: number | null;
+  errorCode: string | null;
+  errorMessage: string | null;
+  jobId: string | null;
+  createdAt: string;
+  completedAt: string | null;
+}
+
+export interface ImageGenerationRoute {
+  routeId: string;
+  channelId: string;
+  modelId: string;
+  modelVersion: string;
+  region: string;
+  zone: 'internal' | 'external';
+}
+
+export interface ImageGeneration {
+  id: string;
+  projectId: string;
+  operation: ImageOperation;
+  prompt: string;
+  negativePrompt: string;
+  params: { size?: string; aspect?: string; seed?: number };
+  referenceIds: string[];
+  baseMediaObjectId: string | null;
+  candidateCount: number;
+  route: ImageGenerationRoute;
+  requestHash: string;
+  status: 'pending' | 'running' | 'succeeded' | 'partial' | 'failed';
+  errorCode: string | null;
+  errorMessage: string | null;
+  createdBy: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  completedAt: string | null;
+  candidates: ImageCandidate[];
+}
+
+export interface ImageRouteParameters {
+  operation: ImageOperation;
+  usable: boolean;
+  reason: string | null;
+  supported: string[];
+  maxReferences: number;
+  maxVariants: number;
+  sizes: string[];
+  aspects: string[];
+  verifiedAt: string | null;
+}
+
+export interface VerifiedImageRoute {
+  routeId: string;
+  operation: ImageOperation;
+  channelId: string;
+  channelName: string;
+  protocol: string;
+  region: string;
+  zone: 'internal' | 'external';
+  modelId: string;
+  modelVersion: string;
+  verifiedAt: string | null;
+  parameters: ImageRouteParameters;
+}
+
+export interface ImageCapabilityList {
+  routes: VerifiedImageRoute[];
+}
+
+export interface CreateImageGenerationRequest {
+  operation: ImageOperation;
+  prompt: string;
+  negativePrompt?: string;
+  references?: string[];
+  params?: { size?: string; aspect?: string; seed?: number };
+  candidates?: number;
+  shotId?: string;
+  route: { channelId: string; modelId: string; modelVersion: string; region: string };
+}
+
+export interface ShotAdoption {
+  id: string;
+  projectId: string;
+  shotId: string;
+  generationId: string;
+  candidateId: string;
+  sequence: number;
+  previousAdoptionId: string | null;
+  note: string;
+  adoptedBy: string | null;
+  createdAt: string;
+}
+
+export type ShotCandidateReviewState = 'adopted' | 'pending' | 'replaced' | 'failed';
+
+export interface ShotCandidate extends ImageCandidate {
+  version: number;
+  variantCount: number;
+  operation: ImageOperation;
+  prompt: string;
+  route: ImageGenerationRoute;
+  generationStatus: ImageGeneration['status'];
+  generationCreatedAt: string;
+  reviewState: ShotCandidateReviewState;
+}
+
+export interface ShotAdoptionGeneration {
+  linkId: string;
+  generationId: string;
+  sequence: number;
+  version: number;
+  generation: ImageGeneration;
+}
+
+export interface ShotAdoptionCounts {
+  total: number;
+  ready: number;
+  pending: number;
+  failed: number;
+  adopted: number;
+  unsaved: number;
+}
+
+export interface ShotAdoptionState {
+  shotId: string;
+  projectId: string;
+  current: ShotAdoption | null;
+  history: ShotAdoption[];
+  generations: ShotAdoptionGeneration[];
+  candidates: ShotCandidate[];
+  counts: ShotAdoptionCounts;
+}
+
+export interface ProShotState extends ShotAdoptionState {
+  shotNo: number;
+  title: string;
+  shotStatus: string;
+  shotSize: string | null;
+  cameraMove: string | null;
+  durationFrames: number;
+  lockVersion: number;
+  updatedAt: string;
+}
+
+export interface ProShotList {
+  shots: ProShotState[];
+}
+
+export interface AdoptCandidateRequest {
+  candidateId: string;
+  note?: string;
+  expectedAdoptionId?: string | null;
+}
+
+export interface AdoptCandidateResult {
+  adoption: ShotAdoption;
+  previous: ShotAdoption | null;
+  state: ShotAdoptionState;
+}
+

@@ -950,6 +950,47 @@ export function buildOpenApi(version: string) {
           },
         },
       },
+      '/v1/projects/{projectId}/pro-shots': {
+        get: {
+          operationId: 'listProShots',
+          summary: 'Professional mode table: every shot with its linked generations, candidates and current adoption pointer. Reading never writes state.',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'Shots with candidates and pointer', content: json('ProShotList') },
+            '403': { description: 'Not a project member', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/shots/{shotId}/adoption': {
+        get: {
+          operationId: 'getShotAdoption',
+          summary: 'The effective adoption pointer (latest row) and append-only history of one shot.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'shotId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          responses: {
+            '200': { description: 'Shot adoption state', content: json('ShotAdoptionState') },
+            '404': { description: 'Shot not found in this project', content: json('ErrorEnvelope') },
+          },
+        },
+        post: {
+          operationId: 'adoptShotCandidate',
+          summary: 'Adopt one ready candidate of a generation linked to this shot. Appends a pointer row; earlier rows, candidates and the cut history stay intact. A stale expectedAdoptionId is a 409 ADOPTION_CONFLICT; re-adopting the current pointer is a 409 ADOPTION_UNCHANGED.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'shotId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          requestBody: { required: true, content: json('AdoptCandidateRequest') },
+          responses: {
+            '201': { description: 'Adoption appended', content: json('AdoptCandidateResult') },
+            '400': { description: 'Candidate not ready or not linked to this shot (CANDIDATE_NOT_READY, CANDIDATE_NOT_IN_SHOT)', content: json('ErrorEnvelope') },
+            '403': { description: 'No content_write permission', content: json('ErrorEnvelope') },
+            '404': { description: 'Shot or candidate not found', content: json('ErrorEnvelope') },
+            '409': { description: 'Pointer conflict or unchanged adoption', content: json('ErrorEnvelope') },
+          },
+        },
+      },
       '/v1/projects/{projectId}/uploads': {
         get: {
           operationId: 'listUploads',
@@ -3544,6 +3585,7 @@ export function buildOpenApi(version: string) {
               properties: { size: { type: 'string' }, aspect: { type: 'string' }, seed: { type: 'integer', minimum: 0 } },
             },
             candidates: { type: 'integer', minimum: 1, maximum: 4 },
+            shotId: { type: 'string', description: 'Link the generation to a shot of this project so the shot history and adoption pointer cover it.' },
             route: { $ref: '#/components/schemas/ImageRouteInput' },
           },
         },
@@ -3579,6 +3621,82 @@ export function buildOpenApi(version: string) {
         ImageGenerationList: {
           type: 'object', additionalProperties: false, required: ['generations'],
           properties: { generations: { type: 'array', items: { $ref: '#/components/schemas/ImageGeneration' } } },
+        },
+        ShotAdoption: {
+          type: 'object', additionalProperties: false,
+          required: ['id', 'projectId', 'shotId', 'generationId', 'candidateId', 'sequence', 'previousAdoptionId', 'note', 'adoptedBy', 'createdAt'],
+          properties: {
+            id: { type: 'string' }, projectId: { type: 'string' }, shotId: { type: 'string' }, generationId: { type: 'string' }, candidateId: { type: 'string' },
+            sequence: { type: 'integer' }, previousAdoptionId: { type: ['string', 'null'] }, note: { type: 'string' },
+            adoptedBy: { type: ['string', 'null'] }, createdAt: { type: 'string' },
+          },
+        },
+        ShotCandidate: {
+          type: 'object', additionalProperties: false,
+          required: ['id', 'generationId', 'projectId', 'candidateIndex', 'version', 'variantCount', 'operation', 'prompt', 'route', 'generationStatus', 'generationCreatedAt', 'status', 'mediaObjectId', 'fileId', 'checksum', 'contentType', 'byteSize', 'width', 'height', 'errorCode', 'errorMessage', 'jobId', 'createdAt', 'completedAt', 'reviewState'],
+          properties: {
+            id: { type: 'string' }, generationId: { type: 'string' }, projectId: { type: 'string' }, candidateIndex: { type: 'integer' },
+            version: { type: 'integer' }, variantCount: { type: 'integer' }, operation: { type: 'string', enum: ['image.generate', 'image.reference'] }, prompt: { type: 'string' },
+            route: { type: 'object' }, generationStatus: { type: 'string' }, generationCreatedAt: { type: 'string' },
+            status: { type: 'string', enum: ['pending', 'ready', 'failed'] },
+            mediaObjectId: { type: ['string', 'null'] }, fileId: { type: ['string', 'null'] }, checksum: { type: ['string', 'null'] },
+            contentType: { type: ['string', 'null'] }, byteSize: { type: ['integer', 'null'] }, width: { type: ['integer', 'null'] }, height: { type: ['integer', 'null'] },
+            errorCode: { type: ['string', 'null'] }, errorMessage: { type: ['string', 'null'] }, jobId: { type: ['string', 'null'] },
+            createdAt: { type: 'string' }, completedAt: { type: ['string', 'null'] },
+            reviewState: { type: 'string', enum: ['adopted', 'pending', 'replaced', 'failed'] },
+          },
+        },
+        ShotAdoptionGeneration: {
+          type: 'object', additionalProperties: false,
+          required: ['linkId', 'generationId', 'sequence', 'version', 'generation'],
+          properties: { linkId: { type: 'string' }, generationId: { type: 'string' }, sequence: { type: 'integer' }, version: { type: 'integer' }, generation: { $ref: '#/components/schemas/ImageGeneration' } },
+        },
+        ShotAdoptionCounts: {
+          type: 'object', additionalProperties: false,
+          required: ['total', 'ready', 'pending', 'failed', 'adopted', 'unsaved'],
+          properties: { total: { type: 'integer' }, ready: { type: 'integer' }, pending: { type: 'integer' }, failed: { type: 'integer' }, adopted: { type: 'integer' }, unsaved: { type: 'integer' } },
+        },
+        ShotAdoptionState: {
+          type: 'object', additionalProperties: false,
+          required: ['shotId', 'projectId', 'current', 'history', 'generations', 'candidates', 'counts'],
+          properties: {
+            shotId: { type: 'string' }, projectId: { type: 'string' },
+            current: { anyOf: [{ $ref: '#/components/schemas/ShotAdoption' }, { type: 'null' }] },
+            history: { type: 'array', items: { $ref: '#/components/schemas/ShotAdoption' } },
+            generations: { type: 'array', items: { $ref: '#/components/schemas/ShotAdoptionGeneration' } },
+            candidates: { type: 'array', items: { $ref: '#/components/schemas/ShotCandidate' } },
+            counts: { $ref: '#/components/schemas/ShotAdoptionCounts' },
+          },
+        },
+        ProShotState: {
+          type: 'object', additionalProperties: false,
+          required: ['shotId', 'projectId', 'shotNo', 'title', 'shotStatus', 'shotSize', 'cameraMove', 'durationFrames', 'lockVersion', 'updatedAt', 'current', 'history', 'generations', 'candidates', 'counts'],
+          properties: {
+            shotId: { type: 'string' }, projectId: { type: 'string' }, shotNo: { type: 'integer' }, title: { type: 'string' },
+            shotStatus: { type: 'string' }, shotSize: { type: ['string', 'null'] }, cameraMove: { type: ['string', 'null'] },
+            durationFrames: { type: 'integer' }, lockVersion: { type: 'integer' }, updatedAt: { type: 'string' },
+            current: { anyOf: [{ $ref: '#/components/schemas/ShotAdoption' }, { type: 'null' }] },
+            history: { type: 'array', items: { $ref: '#/components/schemas/ShotAdoption' } },
+            generations: { type: 'array', items: { $ref: '#/components/schemas/ShotAdoptionGeneration' } },
+            candidates: { type: 'array', items: { $ref: '#/components/schemas/ShotCandidate' } },
+            counts: { $ref: '#/components/schemas/ShotAdoptionCounts' },
+          },
+        },
+        ProShotList: {
+          type: 'object', additionalProperties: false, required: ['shots'],
+          properties: { shots: { type: 'array', items: { $ref: '#/components/schemas/ProShotState' } } },
+        },
+        AdoptCandidateRequest: {
+          type: 'object', additionalProperties: false, required: ['candidateId'],
+          properties: { candidateId: { type: 'string', minLength: 1 }, note: { type: 'string', maxLength: 500 }, expectedAdoptionId: { type: ['string', 'null'] } },
+        },
+        AdoptCandidateResult: {
+          type: 'object', additionalProperties: false, required: ['adoption', 'previous', 'state'],
+          properties: {
+            adoption: { $ref: '#/components/schemas/ShotAdoption' },
+            previous: { anyOf: [{ $ref: '#/components/schemas/ShotAdoption' }, { type: 'null' }] },
+            state: { $ref: '#/components/schemas/ShotAdoptionState' },
+          },
         },
         JobCharge: {
           type: 'object', additionalProperties: false,

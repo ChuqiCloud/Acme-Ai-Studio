@@ -367,7 +367,7 @@ function mapGeneration(row: GenerationRow, candidates: ImageCandidateRecord[]): 
   };
 }
 
-async function readGeneration(db: DbExecutor, projectId: string, generationId: string): Promise<ImageGenerationRecord | null> {
+export async function readImageGeneration(db: DbExecutor, projectId: string, generationId: string): Promise<ImageGenerationRecord | null> {
   const rows = await db.query<GenerationRow>('SELECT * FROM image_generation WHERE id = ? AND project_id = ?', [generationId, projectId]);
   const row = rows.rows[0];
   if (row === undefined) return null;
@@ -398,6 +398,7 @@ export interface CreateImageGenerationInput {
   params?: unknown;
   candidates?: unknown;
   route?: unknown;
+  shotId?: unknown;
   now?: Date;
 }
 
@@ -437,6 +438,13 @@ export async function createImageGeneration(
   const nowIso = now.toISOString();
 
   return db.transaction(async (tx) => {
+    let linkedShotId: string | null = null;
+    if (input.shotId !== undefined) {
+      if (!nonEmpty(input.shotId)) throw new DomainError('VALIDATION_FAILED', 'shotId must be a non-empty string');
+      const shot = await tx.query<{ id: string }>('SELECT id FROM shot WHERE id = ? AND project_id = ?', [input.shotId.trim(), projectId]);
+      if (shot.rows.length === 0) throw new DomainError('NOT_FOUND', 'shot not found in this project', { code: 'SHOT_NOT_FOUND', shotId: input.shotId });
+      linkedShotId = input.shotId.trim();
+    }
     const resolved = await resolveRouteCapability(tx, {
       channelId: routeInput.channelId, modelId: routeInput.modelId, modelVersion: routeInput.modelVersion,
       operation, region: routeInput.region, projectId,
@@ -553,9 +561,17 @@ export async function createImageGeneration(
         width: null, height: null, error_code: null, error_message: null, created_at: nowIso, completed_at: null,
       });
     }
+    if (linkedShotId !== null) {
+      const seqRow = await tx.query<{ m: number | string | null }>('SELECT MAX(sequence) AS m FROM shot_generation WHERE shot_id = ?', [linkedShotId]);
+      const sequence = Number(seqRow.rows[0]?.m ?? 0) + 1;
+      await tx.query(
+        'INSERT INTO shot_generation (id, project_id, shot_id, generation_id, sequence, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [randomUUID(), projectId, linkedShotId, generationId, sequence, actor.userId, nowIso],
+      );
+    }
     await appendProjectEvent(tx, {
       projectId, type: 'image.generation_created', actorUserId: actor.userId,
-      payload: { generationId, operation, candidateCount, routeId: generation.route_id, zone: frozenRoute.zone, requestHash },
+      payload: { generationId, operation, candidateCount, routeId: generation.route_id, zone: frozenRoute.zone, requestHash, ...(linkedShotId === null ? {} : { shotId: linkedShotId }) },
       now,
     });
     return mapGeneration(generation, candidateRows.map(mapCandidate));
@@ -564,7 +580,7 @@ export async function createImageGeneration(
 
 export async function getImageGeneration(db: DbExecutor, actor: Actor, projectId: string, generationId: string): Promise<ImageGenerationRecord> {
   await requireProjectPermission(db, actor, projectId, 'read');
-  const found = await readGeneration(db, projectId, generationId);
+  const found = await readImageGeneration(db, projectId, generationId);
   if (found === null) throw new DomainError('NOT_FOUND', 'image generation not found', { generationId });
   return found;
 }
@@ -574,7 +590,7 @@ export async function listImageGenerations(db: DbExecutor, actor: Actor, project
   const rows = await db.query<{ id: string }>('SELECT id FROM image_generation WHERE project_id = ? ORDER BY created_at DESC, id DESC LIMIT 50', [projectId]);
   const out: ImageGenerationRecord[] = [];
   for (const row of rows.rows) {
-    const found = await readGeneration(db, projectId, row.id);
+    const found = await readImageGeneration(db, projectId, row.id);
     if (found !== null) out.push(found);
   }
   return out;

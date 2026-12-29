@@ -8,7 +8,7 @@ import { ApiError, errorBody, statusFor } from './errors.js';
 import { DomainError } from './domain/errors.js';
 import { REDACT_PATHS, scrub, scrubText } from './logging.js';
 import { buildOpenApi } from './openapi.js';
-import { registerAssetGovernanceRoutes, registerBudgetRoutes, registerChannelRoutes, registerContentRoutes, registerConversationRoutes, registerEgressRoutes, registerIdentityRoutes, registerImageGenerationRoutes, registerJobRoutes, registerVendorContractRoutes, registerVideoRoutes, registerMediaRoutes, registerProjectRoutes, registerSkillRoutes } from './routes/index.js';
+import { registerAssetGovernanceRoutes, registerBudgetRoutes, registerChannelRoutes, registerContentRoutes, registerConversationRoutes, registerEgressRoutes, registerIdentityRoutes, registerImageGenerationRoutes, registerJobRoutes, registerVendorContractRoutes, registerVideoRoutes, registerMediaRoutes, registerProjectRoutes, registerSkillRoutes, registerShotAdoptionRoutes } from './routes/index.js';
 import { registerAuthHook } from './auth.js';
 import type { StreamFn } from '@earendil-works/pi-agent-core';
 
@@ -142,6 +142,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     registerAssetGovernanceRoutes(app, options.database);
     registerImageGenerationRoutes(app, options.database);
     registerVideoRoutes(app, options.database, secretBox);
+    registerShotAdoptionRoutes(app, options.database);
     registerVendorContractRoutes(app, options.database, secretBox);
     registerSkillRoutes(app, options.database);
     registerConversationRoutes(app, options.database, secretBox, { ...(options.planningStreamFn === undefined ? {} : { planningStreamFn: options.planningStreamFn }) });

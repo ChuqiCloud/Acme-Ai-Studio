@@ -2,7 +2,7 @@ import type {
   Asset, AssetGovernanceSummary, AssetGovernanceView, AssetKind, AssetLicenseChange, AssetLicenseScope, AssetLicenseStatus, AssetFinalization, AssetRevision,
   AuthSession, BatchConfirmation, BatchProgress, BudgetExceededDetails, BudgetSummary, CompiledPlan,
   Capability, CapabilityStatus, Channel, ContractDefinitions, ContractMatrix, ContractRun,
-  Conversation, ConversationEvent, Episode, EventPage, FreshnessReport, FrozenQuote, MeEnvelope, Message,
+  AdoptCandidateRequest, AdoptCandidateResult, Conversation, ConversationEvent, CreateImageGenerationRequest, Episode, EventPage, FreshnessReport, FrozenQuote, ImageCapabilityList, ImageGeneration, MeEnvelope, Message, ProShotList, ShotAdoptionState,
   DraftAttempt, DraftValidationResult, Plan, PlanningEnvelope, Project, ProjectEventPage, RunContractRequest, RunContractResult, ScriptRevision, Shot, ShotRevision, Skill, Turn,
 } from './types';
 
@@ -389,6 +389,38 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
 
   async runContract(channelId: string, input: RunContractRequest): Promise<RunContractResult> {
     return request<RunContractResult>('/v1/admin/channels/' + channelId + '/contracts/run', { method: 'POST', body: input });
+  },
+
+
+  /** P3-07: professional mode shot table with candidates and adoption pointers. */
+  async proShots(projectId: string): Promise<ProShotList> {
+    return request<ProShotList>('/v1/projects/' + projectId + '/pro-shots');
+  },
+
+  async shotAdoption(projectId: string, shotId: string): Promise<ShotAdoptionState> {
+    return request<ShotAdoptionState>('/v1/projects/' + projectId + '/shots/' + shotId + '/adoption');
+  },
+
+  async adoptCandidate(projectId: string, shotId: string, input: AdoptCandidateRequest): Promise<AdoptCandidateResult> {
+    return request<AdoptCandidateResult>('/v1/projects/' + projectId + '/shots/' + shotId + '/adoption', { method: 'POST', body: input });
+  },
+
+  async imageCapabilities(projectId: string): Promise<ImageCapabilityList> {
+    return request<ImageCapabilityList>('/v1/projects/' + projectId + '/image-capabilities');
+  },
+
+  async createImageGeneration(projectId: string, input: CreateImageGenerationRequest): Promise<ImageGeneration> {
+    return request<ImageGeneration>('/v1/projects/' + projectId + '/image-generations', { method: 'POST', body: input });
+  },
+
+  /** Fetches a project file with the bearer token so images never need a public URL. */
+  async fileBlob(projectId: string, fileId: string, signal?: AbortSignal): Promise<Blob> {
+    const response = await fetch('/v1/projects/' + projectId + '/files/' + fileId + '/content', {
+      headers: token === null ? {} : { authorization: 'Bearer ' + token },
+      ...(signal === undefined ? {} : { signal }),
+    });
+    if (!response.ok) throw new ApiError(response.status, 'FILE_FETCH_FAILED', '无法读取图片（' + response.status + '）', '', null);
+    return response.blob();
   },
 
   /** The event log is the streaming channel; this helper collects every event after a cursor. */

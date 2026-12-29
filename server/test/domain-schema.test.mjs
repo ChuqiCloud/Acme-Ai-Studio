@@ -25,12 +25,12 @@ async function runContract(label, ctx) {
   };
 
   const first = await ctx.migrate();
-  assert.deepEqual(first, ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity', '0005_p1_content', '0006_p1_media', '0007_p1_channels', '0008_p1_egress', '0009_p1_skills', '0010_p2_conversations', '0011_p2_plan_schema', '0012_p2_shot_scope', '0013_p2_frozen_quote', '0014_p2_requote', '0015_p2_batch', '0016_p2_agent_safety', '0017_p3_asset_governance', '0018_p3_image_generation', '0019_p3_video_adapters', '0020_p3_vendor_contracts'], label + ': first migration run');
+  assert.deepEqual(first, ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity', '0005_p1_content', '0006_p1_media', '0007_p1_channels', '0008_p1_egress', '0009_p1_skills', '0010_p2_conversations', '0011_p2_plan_schema', '0012_p2_shot_scope', '0013_p2_frozen_quote', '0014_p2_requote', '0015_p2_batch', '0016_p2_agent_safety', '0017_p3_asset_governance', '0018_p3_image_generation', '0019_p3_video_adapters', '0020_p3_vendor_contracts', '0021_p3_shot_adoption'], label + ': first migration run');
   const second = await ctx.migrate();
   assert.deepEqual(second, [], label + ': migrations are idempotent');
 
   const names = await ctx.tables();
-  for (const table of ['project', 'shot', 'quote', 'quote_item', 'budget_reservation', 'ledger_entry', 'app_user', 'auth_session', 'project_member', 'project_event', 'project_file', 'episode', 'scene', 'script_revision', 'script_paragraph', 'shot_revision', 'shot_source_span', 'shot_binding', 'asset', 'asset_revision', 'asset_revision_media', 'media_object', 'upload_session', 'upload_part', 'media_derivative', 'provider_channel', 'channel_key', 'channel_key_audit', 'rate_version', 'rate_version_item', 'route_capability', 'route_capability_trial_project', 'schema_migrations', 'project_policy_revision', 'route_classification', 'skill_release', 'skill_grant', 'skill_pin', 'skill_audit', 'agent_planning_config', 'conversation', 'conversation_turn', 'conversation_message', 'conversation_event', 'conversation_plan', 'agent_tool_audit', 'agent_planning_config_audit', 'plan_locked_span', 'plan_locked_fact', 'agent_draft_attempt', 'asset_revision_license', 'asset_finalization', 'image_generation', 'image_candidate', 'job_charge', 'contract_run']) {
+  for (const table of ['project', 'shot', 'quote', 'quote_item', 'budget_reservation', 'ledger_entry', 'app_user', 'auth_session', 'project_member', 'project_event', 'project_file', 'episode', 'scene', 'script_revision', 'script_paragraph', 'shot_revision', 'shot_source_span', 'shot_binding', 'asset', 'asset_revision', 'asset_revision_media', 'media_object', 'upload_session', 'upload_part', 'media_derivative', 'provider_channel', 'channel_key', 'channel_key_audit', 'rate_version', 'rate_version_item', 'route_capability', 'route_capability_trial_project', 'schema_migrations', 'project_policy_revision', 'route_classification', 'skill_release', 'skill_grant', 'skill_pin', 'skill_audit', 'agent_planning_config', 'conversation', 'conversation_turn', 'conversation_message', 'conversation_event', 'conversation_plan', 'agent_tool_audit', 'agent_planning_config_audit', 'plan_locked_span', 'plan_locked_fact', 'agent_draft_attempt', 'asset_revision_license', 'asset_finalization', 'image_generation', 'image_candidate', 'job_charge', 'contract_run', 'shot_generation', 'shot_adoption']) {
     assert.ok(names.includes(table), label + ': missing table ' + table + ' in ' + names.join(','));
   }
 
@@ -240,6 +240,21 @@ async function runContract(label, ctx) {
   } else {
     await expectReject('TRUNCATE contract_run', [], /immutable/i);
   }
+  // P3-07 professional mode: shot generation links and adoption pointers are append-only.
+  await exec("INSERT INTO shot (id, project_id, shot_no, title) VALUES ('s-adopt', 'p2', 2, '待采纳镜头')");
+  await exec(`INSERT INTO shot_generation (id, project_id, shot_id, generation_id, sequence) VALUES ('sg-1', 'p2', 's-adopt', 'ig-1', 1)`);
+  await expectReject("INSERT INTO shot_generation (id, project_id, shot_id, generation_id, sequence) VALUES ('sg-dup', 'p2', 's-adopt', 'ig-1', 2)", [], /unique|duplicate|append-only/i);
+  await expectReject("UPDATE shot_generation SET sequence = 2 WHERE id = 'sg-1'", [], /append-only|immutable/i);
+  await expectReject("DELETE FROM shot_generation WHERE id = 'sg-1'", [], /append-only|immutable/i);
+  await exec(`INSERT INTO shot_adoption (id, project_id, shot_id, generation_id, candidate_id, sequence) VALUES ('sa-1', 'p2', 's-adopt', 'ig-1', 'ic-ready', 1)`);
+  await expectReject("INSERT INTO shot_adoption (id, project_id, shot_id, generation_id, candidate_id, sequence) VALUES ('sa-dup', 'p2', 's-adopt', 'ig-1', 'ic-ready', 1)", [], /unique|duplicate|append-only/i);
+  await expectReject("UPDATE shot_adoption SET sequence = 2 WHERE id = 'sa-1'", [], /append-only|immutable/i);
+  await expectReject("DELETE FROM shot_adoption WHERE id = 'sa-1'", [], /append-only|immutable/i);
+  if (dialect === 'sqlite') {
+    await expectReject("INSERT OR REPLACE INTO shot_adoption (id, project_id, shot_id, generation_id, candidate_id, sequence) VALUES ('sa-1', 'p2', 's-adopt', 'ig-1', 'ic-ready', 1)", [], /append-only|immutable/i);
+  } else {
+    await expectReject('TRUNCATE shot_adoption', [], /append-only|immutable/i);
+  }
 
   // Deleting a project with ledger history is blocked (RESTRICT) and leaves it intact; a clean project cascades.
   await expectReject("DELETE FROM project WHERE id = 'p1'", [], /foreign key/i);
@@ -254,6 +269,8 @@ async function runContract(label, ctx) {
   assert.equal(Number(p2Res.rows[0].n), 0, label + ': p2 reservations cascaded');
   const p2Images = await exec("SELECT (SELECT COUNT(*) FROM image_generation WHERE project_id = 'p2') AS g, (SELECT COUNT(*) FROM image_candidate WHERE project_id = 'p2') AS c");
   assert.deepEqual({ g: Number(p2Images.rows[0].g), c: Number(p2Images.rows[0].c) }, { g: 0, c: 0 }, label + ': p2 image generations and candidates cascaded');
+  const p2Adopt = await exec("SELECT (SELECT COUNT(*) FROM shot_generation WHERE project_id = 'p2') AS g, (SELECT COUNT(*) FROM shot_adoption WHERE project_id = 'p2') AS a");
+  assert.deepEqual({ g: Number(p2Adopt.rows[0].g), a: Number(p2Adopt.rows[0].a) }, { g: 0, a: 0 }, label + ': p2 shot generation links and adoptions cascaded');
 }
 
 test('sqlite: P1 domain tables contract (local default driver)', async () => {

@@ -35,6 +35,7 @@ export function registerImageGenerationRoutes(app: FastifyInstance, database: Da
       ...(body.references === undefined ? {} : { references: body.references }),
       ...(body.params === undefined ? {} : { params: body.params }),
       ...(body.candidates === undefined ? {} : { candidates: body.candidates }),
+      ...(body.shotId === undefined ? {} : { shotId: body.shotId }),
       route: body.route,
     });
     reply.code(201);

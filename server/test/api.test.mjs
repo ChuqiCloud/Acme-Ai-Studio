@@ -243,6 +243,9 @@ test('openapi document is 3.1 and lists probes plus the error schema', async () 
     for (const name of ['ContractCase', 'ContractRun', 'ContractRunList', 'ContractComboStatus', 'ContractMatrixRow', 'ContractMatrix', 'ContractOperationDefinition', 'ContractDefinitions', 'RunContractRequest', 'RunContractResult']) {
       assert.ok(doc.components.schemas[name], 'missing schema ' + name);
     }
+    for (const p of ['/v1/projects/{projectId}/pro-shots', '/v1/projects/{projectId}/shots/{shotId}/adoption']) assert.ok(doc.paths[p], 'missing path ' + p);
+    for (const name of ['ShotAdoption', 'ShotCandidate', 'ShotAdoptionGeneration', 'ShotAdoptionCounts', 'ShotAdoptionState', 'ProShotState', 'ProShotList', 'AdoptCandidateRequest', 'AdoptCandidateResult']) assert.ok(doc.components.schemas[name], 'missing schema ' + name);
+    assert.ok(doc.components.schemas.CreateImageGenerationRequest.properties.shotId);
     assert.ok(doc.paths['/v1/projects/{projectId}/assets/{assetId}/governance']);
     assert.ok(doc.paths['/v1/projects/{projectId}/assets/{assetId}/revisions/{revisionId}/license']);
     assert.ok(doc.paths['/v1/projects/{projectId}/assets/{assetId}/revisions/{revisionId}/finalize']);
