@@ -268,7 +268,8 @@ test('P3-05 worker: channel concurrency and per-minute rate limits hold queued j
       const rateChannel = await addChannel(inject, { protocol: 'xai_video', concurrencyLimit: 10, rateLimitPerMinute: 1 });
       await pointChannelAt(db, rateChannel.id, vendorUrl);
       const r1 = await enqueueJob(db, { projectId: project.id, channelId: rateChannel.id, kind: 'video.generate', idempotencyKey: 'rate-1', payload: { model: 'grok-imagine-video', prompt: '三', durationSeconds: 5 }, now: now() });
-      const r2 = await enqueueJob(db, { projectId: project.id, channelId: rateChannel.id, kind: 'video.generate', idempotencyKey: 'rate-2', payload: { model: 'grok-imagine-video', prompt: '四', durationSeconds: 5 }, now: now() });
+      // Enqueue r2 1 ms later so the claim order is deterministic (r1 first), never decided by UUID.
+      const r2 = await enqueueJob(db, { projectId: project.id, channelId: rateChannel.id, kind: 'video.generate', idempotencyKey: 'rate-2', payload: { model: 'grok-imagine-video', prompt: '四', durationSeconds: 5 }, now: new Date(current + 1) });
       await worker.tick();
       assert.equal((await getJobRecord(db, r1.job.id)).state, 'accepted');
       assert.equal((await getJobRecord(db, r2.job.id)).state, 'queued');
