@@ -587,3 +587,143 @@ export interface Asset {
   updatedAt: string;
   revisions: AssetRevision[];
 }
+
+export type ChannelProtocol =
+  | 'openai_compatible' | 'anthropic_compatible' | 'xai_video' | 'runway' | 'luma'
+  | 'gemini' | 'deepseek' | 'internal_http' | 'mock_vendor' | 'ark_video';
+
+export type CapabilityStatus = 'pending_verification' | 'trial' | 'enabled' | 'paused' | 'retired';
+
+export interface Channel {
+  id: string;
+  name: string;
+  protocol: ChannelProtocol;
+  baseUrl: string;
+  region: string;
+  zone: 'internal' | 'external';
+  concurrencyLimit: number;
+  rateLimitPerMinute: number;
+  availableAccounts: string[];
+  keyRef: string | null;
+  keyStatus: string | null;
+  keyMaskedHint: string | null;
+  rateTableVersion: string | null;
+  dataPolicy: Record<string, unknown>;
+  status: 'active' | 'disabled';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Capability {
+  id: string;
+  channelId: string;
+  modelId: string;
+  modelVersion: string;
+  operation: string;
+  region: string;
+  status: CapabilityStatus;
+  documentationUrl: string;
+  lastVerifiedAt: string | null;
+  passedTests: string[];
+  limits: Record<string, unknown>;
+  trialProjectIds: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ContractCase {
+  name: string;
+  status: 'passed' | 'failed' | 'skipped';
+  detail: string;
+}
+
+export interface ContractRun {
+  id: string;
+  channelId: string;
+  capabilityId: string | null;
+  modelId: string;
+  modelVersion: string;
+  operation: string;
+  inputCombination: string;
+  adapterVersion: string;
+  suiteVersion: string;
+  status: 'passed' | 'failed';
+  cases: ContractCase[];
+  durationMs: number;
+  createdBy: string | null;
+  createdAt: string;
+}
+
+export interface ContractComboStatus {
+  combo: string;
+  description: string;
+  tokens: string[];
+  supported: boolean;
+  status: 'passed' | 'failed' | 'never';
+  lastRunId: string | null;
+  lastRunAt: string | null;
+  adapterVersion: string | null;
+  suiteVersion: string | null;
+  verified: boolean;
+  cases: ContractCase[];
+}
+
+export interface ContractMatrixRow {
+  channelId: string;
+  channelName: string;
+  protocol: ChannelProtocol;
+  channelStatus: string;
+  capabilityId: string;
+  modelId: string;
+  modelVersion: string;
+  operation: string;
+  region: string;
+  capabilityStatus: CapabilityStatus;
+  lastVerifiedAt: string | null;
+  passedTests: string[];
+  combos: ContractComboStatus[];
+}
+
+export interface ContractMatrix {
+  suiteVersion: string;
+  adapterVersions: Record<string, string>;
+  rows: ContractMatrixRow[];
+}
+
+export interface ContractComboDefinition {
+  combo: string;
+  description: string;
+  tokens: string[];
+  protocols: string[];
+}
+
+export interface ContractOperationDefinition {
+  operation: string;
+  family: 'image' | 'video' | 'other';
+  combos: ContractComboDefinition[];
+}
+
+export interface ContractDefinitions {
+  suiteVersion: string;
+  adapterVersions: Record<string, string>;
+  operations: ContractOperationDefinition[];
+}
+
+export interface RunContractRequest {
+  operation: string;
+  inputCombination: string;
+  capabilityId?: string;
+  modelId?: string;
+  modelVersion?: string;
+  region?: string;
+  maxPolls?: number;
+  pollIntervalMs?: number;
+  noPause?: boolean;
+}
+
+export interface RunContractResult {
+  run: ContractRun;
+  capability: Capability;
+  capabilityPaused: boolean;
+}
+

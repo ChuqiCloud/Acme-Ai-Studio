@@ -1,8 +1,9 @@
 import type {
   Asset, AssetGovernanceSummary, AssetGovernanceView, AssetKind, AssetLicenseChange, AssetLicenseScope, AssetLicenseStatus, AssetFinalization, AssetRevision,
   AuthSession, BatchConfirmation, BatchProgress, BudgetExceededDetails, BudgetSummary, CompiledPlan,
+  Capability, CapabilityStatus, Channel, ContractDefinitions, ContractMatrix, ContractRun,
   Conversation, ConversationEvent, Episode, EventPage, FreshnessReport, FrozenQuote, MeEnvelope, Message,
-  DraftAttempt, DraftValidationResult, Plan, PlanningEnvelope, Project, ProjectEventPage, ScriptRevision, Shot, ShotRevision, Skill, Turn,
+  DraftAttempt, DraftValidationResult, Plan, PlanningEnvelope, Project, ProjectEventPage, RunContractRequest, RunContractResult, ScriptRevision, Shot, ShotRevision, Skill, Turn,
 } from './types';
 
 /**
@@ -347,6 +348,47 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
 
   async agentMetrics(conversationId: string): Promise<{ metrics: { toolCalls: number; blockedCalls: number; turns: { started: number; completed: number; failed: number; cancelled: number } } }> {
     return request('/v1/conversations/' + conversationId + '/agent-metrics');
+  },
+
+
+  async channels(): Promise<{ channels: Channel[] }> {
+    return request<{ channels: Channel[] }>('/v1/admin/channels');
+  },
+
+  async createChannel(input: { name: string; protocol: string; baseUrl: string; region: string; concurrencyLimit: number; rateLimitPerMinute: number; apiKey?: string; keyLabel?: string }): Promise<Channel> {
+    return request<Channel>('/v1/admin/channels', { method: 'POST', body: input });
+  },
+
+  async patchChannel(channelId: string, input: { name?: string; baseUrl?: string; region?: string; status?: 'active' | 'disabled'; concurrencyLimit?: number; rateLimitPerMinute?: number }): Promise<Channel> {
+    return request<Channel>('/v1/admin/channels/' + channelId, { method: 'PATCH', body: input });
+  },
+
+  async capabilities(channelId?: string, status?: CapabilityStatus): Promise<{ capabilities: Capability[] }> {
+    return request<{ capabilities: Capability[] }>('/v1/admin/capabilities' + query({ channelId, status }));
+  },
+
+  async createCapability(channelId: string, input: { modelId: string; modelVersion: string; operation: string; region: string; documentationUrl: string; status?: CapabilityStatus; passedTests?: string[]; lastVerifiedAt?: string | null; limits?: Record<string, unknown>; trialProjectIds?: string[] }): Promise<Capability> {
+    return request<Capability>('/v1/admin/channels/' + channelId + '/capabilities', { method: 'POST', body: input });
+  },
+
+  async patchCapability(capabilityId: string, input: { status?: CapabilityStatus; documentationUrl?: string; lastVerifiedAt?: string | null; passedTests?: string[]; limits?: Record<string, unknown>; trialProjectIds?: string[] }): Promise<Capability> {
+    return request<Capability>('/v1/admin/capabilities/' + capabilityId, { method: 'PATCH', body: input });
+  },
+
+  async contractDefinitions(): Promise<ContractDefinitions> {
+    return request<ContractDefinitions>('/v1/admin/contracts/definitions');
+  },
+
+  async contractMatrix(channelId?: string): Promise<ContractMatrix> {
+    return request<ContractMatrix>('/v1/admin/contracts/matrix' + query({ channelId }));
+  },
+
+  async contractRuns(filter?: { channelId?: string; capabilityId?: string; operation?: string; limit?: number }): Promise<{ runs: ContractRun[] }> {
+    return request<{ runs: ContractRun[] }>('/v1/admin/contracts/runs' + query({ channelId: filter?.channelId, capabilityId: filter?.capabilityId, operation: filter?.operation, limit: filter?.limit }));
+  },
+
+  async runContract(channelId: string, input: RunContractRequest): Promise<RunContractResult> {
+    return request<RunContractResult>('/v1/admin/channels/' + channelId + '/contracts/run', { method: 'POST', body: input });
   },
 
   /** The event log is the streaming channel; this helper collects every event after a cursor. */

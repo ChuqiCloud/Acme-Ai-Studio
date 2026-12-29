@@ -1259,6 +1259,70 @@ export function buildOpenApi(version: string) {
           },
         },
       },
+      '/v1/admin/contracts/definitions': {
+        get: {
+          operationId: 'getContractDefinitions',
+          summary: 'Operation x input combination catalog with contract suite and adapter versions.',
+          responses: {
+            '200': { description: 'Contract definitions', content: json('ContractDefinitions') },
+            '403': { description: 'Administrator only', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/admin/contracts/matrix': {
+        get: {
+          operationId: 'getContractMatrix',
+          summary: 'Per capability, each operation x input combination with its latest contract run and verification state.',
+          parameters: [{ name: 'channelId', in: 'query', schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'Contract matrix', content: json('ContractMatrix') },
+            '403': { description: 'Administrator only', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/admin/contracts/runs': {
+        get: {
+          operationId: 'listContractRuns',
+          summary: 'Append-only contract run history, newest first.',
+          parameters: [
+            { name: 'channelId', in: 'query', schema: { type: 'string' } },
+            { name: 'capabilityId', in: 'query', schema: { type: 'string' } },
+            { name: 'operation', in: 'query', schema: { type: 'string' } },
+            { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 500 } },
+          ],
+          responses: {
+            '200': { description: 'Contract runs', content: json('ContractRunList') },
+            '403': { description: 'Administrator only', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/admin/contracts/runs/{runId}': {
+        get: {
+          operationId: 'getContractRun',
+          summary: 'One contract run with its per-case evidence.',
+          parameters: [{ name: 'runId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'Contract run', content: json('ContractRun') },
+            '403': { description: 'Administrator only', content: json('ErrorEnvelope') },
+            '404': { description: 'Contract run not found', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/admin/channels/{channelId}/contracts/run': {
+        post: {
+          operationId: 'runVendorContract',
+          summary: 'Run one operation x input combination contract against the channel through the real adapter; passing writes tokens and lastVerifiedAt back to the capability, failing pauses an enabled or trial capability unless noPause is set.',
+          parameters: [{ name: 'channelId', in: 'path', required: true, schema: { type: 'string' } }],
+          requestBody: { required: true, content: json('RunContractRequest') },
+          responses: {
+            '200': { description: 'Contract executed', content: json('RunContractResult') },
+            '400': { description: 'Validation failed or unsupported combination', content: json('ErrorEnvelope') },
+            '403': { description: 'Administrator only', content: json('ErrorEnvelope') },
+            '404': { description: 'Channel or capability not found', content: json('ErrorEnvelope') },
+            '409': { description: 'Channel disabled', content: json('ErrorEnvelope') },
+          },
+        },
+      },
       '/v1/projects/{projectId}/policy': {
         get: {
           operationId: 'getProjectPolicy',
@@ -2300,6 +2364,150 @@ export function buildOpenApi(version: string) {
           properties: {
             status: { enum: ['pending_verification', 'trial', 'enabled', 'paused', 'retired'] },
             lastVerifiedAt: { type: ['string', 'null'] },
+          },
+        },
+        ContractCase: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['name', 'status', 'detail'],
+          properties: {
+            name: { type: 'string' },
+            status: { enum: ['passed', 'failed', 'skipped'] },
+            detail: { type: 'string' },
+          },
+        },
+        ContractRun: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id', 'channelId', 'capabilityId', 'modelId', 'modelVersion', 'operation', 'inputCombination', 'adapterVersion', 'suiteVersion', 'status', 'cases', 'durationMs', 'createdBy', 'createdAt'],
+          properties: {
+            id: { type: 'string' },
+            channelId: { type: 'string' },
+            capabilityId: { type: ['string', 'null'] },
+            modelId: { type: 'string' },
+            modelVersion: { type: 'string' },
+            operation: { type: 'string' },
+            inputCombination: { type: 'string' },
+            adapterVersion: { type: 'string' },
+            suiteVersion: { type: 'string' },
+            status: { enum: ['passed', 'failed'] },
+            cases: { type: 'array', items: { $ref: '#/components/schemas/ContractCase' } },
+            durationMs: { type: 'integer' },
+            createdBy: { type: ['string', 'null'] },
+            createdAt: { type: 'string' },
+          },
+        },
+        ContractRunList: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['runs'],
+          properties: { runs: { type: 'array', items: { $ref: '#/components/schemas/ContractRun' } } },
+        },
+        ContractComboStatus: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['combo', 'description', 'tokens', 'supported', 'status', 'lastRunId', 'lastRunAt', 'adapterVersion', 'suiteVersion', 'verified', 'cases'],
+          properties: {
+            combo: { type: 'string' },
+            description: { type: 'string' },
+            tokens: { type: 'array', items: { type: 'string' } },
+            supported: { type: 'boolean' },
+            status: { enum: ['passed', 'failed', 'never'] },
+            lastRunId: { type: ['string', 'null'] },
+            lastRunAt: { type: ['string', 'null'] },
+            adapterVersion: { type: ['string', 'null'] },
+            suiteVersion: { type: ['string', 'null'] },
+            verified: { type: 'boolean' },
+            cases: { type: 'array', items: { $ref: '#/components/schemas/ContractCase' } },
+          },
+        },
+        ContractMatrixRow: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['channelId', 'channelName', 'protocol', 'channelStatus', 'capabilityId', 'modelId', 'modelVersion', 'operation', 'region', 'capabilityStatus', 'lastVerifiedAt', 'passedTests', 'combos'],
+          properties: {
+            channelId: { type: 'string' },
+            channelName: { type: 'string' },
+            protocol: { type: 'string' },
+            channelStatus: { type: 'string' },
+            capabilityId: { type: 'string' },
+            modelId: { type: 'string' },
+            modelVersion: { type: 'string' },
+            operation: { type: 'string' },
+            region: { type: 'string' },
+            capabilityStatus: { enum: ['pending_verification', 'trial', 'enabled', 'paused', 'retired'] },
+            lastVerifiedAt: { type: ['string', 'null'] },
+            passedTests: { type: 'array', items: { type: 'string' } },
+            combos: { type: 'array', items: { $ref: '#/components/schemas/ContractComboStatus' } },
+          },
+        },
+        ContractMatrix: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['suiteVersion', 'adapterVersions', 'rows'],
+          properties: {
+            suiteVersion: { type: 'string' },
+            adapterVersions: { type: 'object', additionalProperties: { type: 'string' } },
+            rows: { type: 'array', items: { $ref: '#/components/schemas/ContractMatrixRow' } },
+          },
+        },
+        ContractOperationDefinition: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['operation', 'family', 'combos'],
+          properties: {
+            operation: { type: 'string' },
+            family: { enum: ['image', 'video', 'other'] },
+            combos: {
+              type: 'array',
+              items: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['combo', 'description', 'tokens', 'protocols'],
+                properties: {
+                  combo: { type: 'string' },
+                  description: { type: 'string' },
+                  tokens: { type: 'array', items: { type: 'string' } },
+                  protocols: { type: 'array', items: { type: 'string' } },
+                },
+              },
+            },
+          },
+        },
+        ContractDefinitions: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['suiteVersion', 'adapterVersions', 'operations'],
+          properties: {
+            suiteVersion: { type: 'string' },
+            adapterVersions: { type: 'object', additionalProperties: { type: 'string' } },
+            operations: { type: 'array', items: { $ref: '#/components/schemas/ContractOperationDefinition' } },
+          },
+        },
+        RunContractRequest: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['operation', 'inputCombination'],
+          properties: {
+            operation: { type: 'string' },
+            inputCombination: { type: 'string' },
+            capabilityId: { type: 'string' },
+            modelId: { type: 'string' },
+            modelVersion: { type: 'string' },
+            region: { type: 'string' },
+            maxPolls: { type: 'integer', minimum: 1, maximum: 200 },
+            pollIntervalMs: { type: 'integer', minimum: 0, maximum: 60000 },
+            noPause: { type: 'boolean' },
+          },
+        },
+        RunContractResult: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['run', 'capability', 'capabilityPaused'],
+          properties: {
+            run: { $ref: '#/components/schemas/ContractRun' },
+            capability: { $ref: '#/components/schemas/Capability' },
+            capabilityPaused: { type: 'boolean' },
           },
         },
         Liveness: {

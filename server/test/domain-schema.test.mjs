@@ -25,12 +25,12 @@ async function runContract(label, ctx) {
   };
 
   const first = await ctx.migrate();
-  assert.deepEqual(first, ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity', '0005_p1_content', '0006_p1_media', '0007_p1_channels', '0008_p1_egress', '0009_p1_skills', '0010_p2_conversations', '0011_p2_plan_schema', '0012_p2_shot_scope', '0013_p2_frozen_quote', '0014_p2_requote', '0015_p2_batch', '0016_p2_agent_safety', '0017_p3_asset_governance', '0018_p3_image_generation', '0019_p3_video_adapters'], label + ': first migration run');
+  assert.deepEqual(first, ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity', '0005_p1_content', '0006_p1_media', '0007_p1_channels', '0008_p1_egress', '0009_p1_skills', '0010_p2_conversations', '0011_p2_plan_schema', '0012_p2_shot_scope', '0013_p2_frozen_quote', '0014_p2_requote', '0015_p2_batch', '0016_p2_agent_safety', '0017_p3_asset_governance', '0018_p3_image_generation', '0019_p3_video_adapters', '0020_p3_vendor_contracts'], label + ': first migration run');
   const second = await ctx.migrate();
   assert.deepEqual(second, [], label + ': migrations are idempotent');
 
   const names = await ctx.tables();
-  for (const table of ['project', 'shot', 'quote', 'quote_item', 'budget_reservation', 'ledger_entry', 'app_user', 'auth_session', 'project_member', 'project_event', 'project_file', 'episode', 'scene', 'script_revision', 'script_paragraph', 'shot_revision', 'shot_source_span', 'shot_binding', 'asset', 'asset_revision', 'asset_revision_media', 'media_object', 'upload_session', 'upload_part', 'media_derivative', 'provider_channel', 'channel_key', 'channel_key_audit', 'rate_version', 'rate_version_item', 'route_capability', 'route_capability_trial_project', 'schema_migrations', 'project_policy_revision', 'route_classification', 'skill_release', 'skill_grant', 'skill_pin', 'skill_audit', 'agent_planning_config', 'conversation', 'conversation_turn', 'conversation_message', 'conversation_event', 'conversation_plan', 'agent_tool_audit', 'agent_planning_config_audit', 'plan_locked_span', 'plan_locked_fact', 'agent_draft_attempt', 'asset_revision_license', 'asset_finalization', 'image_generation', 'image_candidate', 'job_charge']) {
+  for (const table of ['project', 'shot', 'quote', 'quote_item', 'budget_reservation', 'ledger_entry', 'app_user', 'auth_session', 'project_member', 'project_event', 'project_file', 'episode', 'scene', 'script_revision', 'script_paragraph', 'shot_revision', 'shot_source_span', 'shot_binding', 'asset', 'asset_revision', 'asset_revision_media', 'media_object', 'upload_session', 'upload_part', 'media_derivative', 'provider_channel', 'channel_key', 'channel_key_audit', 'rate_version', 'rate_version_item', 'route_capability', 'route_capability_trial_project', 'schema_migrations', 'project_policy_revision', 'route_classification', 'skill_release', 'skill_grant', 'skill_pin', 'skill_audit', 'agent_planning_config', 'conversation', 'conversation_turn', 'conversation_message', 'conversation_event', 'conversation_plan', 'agent_tool_audit', 'agent_planning_config_audit', 'plan_locked_span', 'plan_locked_fact', 'agent_draft_attempt', 'asset_revision_license', 'asset_finalization', 'image_generation', 'image_candidate', 'job_charge', 'contract_run']) {
     assert.ok(names.includes(table), label + ': missing table ' + table + ' in ' + names.join(','));
   }
 
@@ -230,6 +230,16 @@ async function runContract(label, ctx) {
   await expectReject("DELETE FROM project WHERE id = 'p3'", [], /foreign key/i);
   const chargeKept = await exec("SELECT amount FROM job_charge WHERE id = 'jc-1'");
   assert.equal(Number(chargeKept.rows[0].amount), 240, label + ': billed charge survives project delete attempt');
+  // P3-06 vendor contract runs: append-only per channel/operation/combination.
+  await exec(`INSERT INTO contract_run (id, channel_id, capability_id, model_id, model_version, operation, input_combination, adapter_version, suite_version, status, cases, duration_ms) VALUES ('cr-1', 'ch-ark', NULL, 'doubao-seedance-1-0-pro', 'v1', 'video.generate', 'first_frame', 'ark-video/2026-12-29.p3-05', '2026-12-29.p3-06', 'passed', ${ph(1)}, 120)`, [JSON.stringify([{ name: 'submit', status: 'passed', detail: 'ok' }])]);
+  await exec(`INSERT INTO contract_run (id, channel_id, capability_id, model_id, model_version, operation, input_combination, adapter_version, suite_version, status, cases, duration_ms) VALUES ('cr-2', 'ch-ark', NULL, 'doubao-seedance-1-0-pro', 'v1', 'video.generate', 'first_frame', 'ark-video/2026-12-29.p3-05', '2026-12-29.p3-07', 'failed', ${ph(1)}, 90)`, [JSON.stringify([])]);
+  await expectReject("UPDATE contract_run SET status = 'passed' WHERE id = 'cr-2'", [], /immutable|append-only/i);
+  await expectReject("DELETE FROM contract_run WHERE id = 'cr-1'", [], /immutable|append-only/i);
+  if (dialect === 'sqlite') {
+    await expectReject("INSERT OR REPLACE INTO contract_run (id, channel_id, capability_id, model_id, model_version, operation, input_combination, adapter_version, suite_version, status, cases, duration_ms) VALUES ('cr-1', 'ch-ark', NULL, 'm', 'v1', 'video.generate', 'first_frame', 'a', 's', 'failed', '[]', 1)", [], /append-only|immutable/i);
+  } else {
+    await expectReject('TRUNCATE contract_run', [], /immutable/i);
+  }
 
   // Deleting a project with ledger history is blocked (RESTRICT) and leaves it intact; a clean project cascades.
   await expectReject("DELETE FROM project WHERE id = 'p1'", [], /foreign key/i);

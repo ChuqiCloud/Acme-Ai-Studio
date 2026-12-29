@@ -12,6 +12,7 @@ import { ImportWizard } from './components/ImportWizard';
 import { ActivityFeed } from './components/ActivityFeed';
 import { ScriptWorkbench } from './components/ScriptWorkbench';
 import { AssetLibrary } from './components/AssetLibrary';
+import { CapabilityCatalog } from './components/CapabilityCatalog';
 import { money } from './lib/format';
 import type { Conversation, PlanningEnvelope, Project } from './lib/types';
 
@@ -140,6 +141,7 @@ export function App(): JSX.Element {
 
   const planningData: PlanningEnvelope | undefined = planning.data;
   const hasProjects = (projects.data?.projects ?? []).length > 0;
+  const isAdmin = session.user.instanceRole === 'admin';
   const showHome = view === 'home' || (view === null && projects.data !== undefined && !hasProjects);
 
   if (showHome) {
@@ -150,6 +152,9 @@ export function App(): JSX.Element {
           <span className="mode">项目首页</span>
           <span className="spacer" />
           <span className="who">{session.user.displayName}</span>
+          {isAdmin ? (
+            <button className="flat" type="button" onClick={() => { setPanel('catalog'); setView('studio'); }}>能力目录</button>
+          ) : null}
           {hasProjects ? (
             <button className="flat" type="button" onClick={() => setView('studio')}>返回工作台</button>
           ) : null}
@@ -174,13 +179,20 @@ export function App(): JSX.Element {
       <header className="topbar">
         <div className="brand"><span className="mark" aria-hidden="true" />Acme AI Studio</div>
         <span className="mode">普通模式</span>
-        {project === undefined ? null : (
+        {project !== undefined || isAdmin ? (
           <span className="modeswitch" role="tablist" aria-label="工作区面板">
-            <button type="button" role="tab" aria-selected={panel === 'chat'} className={panel === 'chat' ? 'on' : ''} onClick={() => setPanel('chat')}>对话</button>
-            <button type="button" role="tab" aria-selected={panel === 'script'} className={panel === 'script' ? 'on' : ''} onClick={() => setPanel('script')}>编剧</button>
-            <button type="button" role="tab" aria-selected={panel === 'assets'} className={panel === 'assets' ? 'on' : ''} onClick={() => setPanel('assets')}>资产</button>
+            {project === undefined ? null : (
+              <>
+                <button type="button" role="tab" aria-selected={panel === 'chat'} className={panel === 'chat' ? 'on' : ''} onClick={() => setPanel('chat')}>对话</button>
+                <button type="button" role="tab" aria-selected={panel === 'script'} className={panel === 'script' ? 'on' : ''} onClick={() => setPanel('script')}>编剧</button>
+                <button type="button" role="tab" aria-selected={panel === 'assets'} className={panel === 'assets' ? 'on' : ''} onClick={() => setPanel('assets')}>资产</button>
+              </>
+            )}
+            {isAdmin ? (
+              <button type="button" role="tab" aria-selected={panel === 'catalog'} className={panel === 'catalog' ? 'on' : ''} onClick={() => setPanel('catalog')}>能力目录</button>
+            ) : null}
           </span>
-        )}
+        ) : null}
         {project === undefined ? null : (
           <span className="project">
             {project.name}
@@ -263,9 +275,11 @@ export function App(): JSX.Element {
         </ul>
       </aside>
 
-      <main className={(panel === 'script' || panel === 'assets') && project !== undefined ? 'workspace fullscript' : 'workspace'}>
+      <main className={(panel === 'script' || panel === 'assets') && project !== undefined ? 'workspace fullscript' : panel === 'catalog' && isAdmin ? 'workspace fullscript' : 'workspace'}>
         {wizardTemplate === null ? null : <ImportWizard templateId={wizardTemplate} />}
-        {panel === 'script' && project !== undefined ? (
+        {panel === 'catalog' && isAdmin ? (
+          <CapabilityCatalog />
+        ) : panel === 'script' && project !== undefined ? (
           <ScriptWorkbench projectId={project.id} conversationId={conversation?.id} />
         ) : panel === 'assets' && project !== undefined ? (
           <AssetLibrary projectId={project.id} />

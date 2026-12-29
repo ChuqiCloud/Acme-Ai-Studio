@@ -44,9 +44,9 @@ interface StudioState {
   view: 'home' | 'studio' | null;
   /** Template the import wizard was opened for; null keeps the wizard closed. */
   wizardTemplate: string | null;
-  /** Which studio panel the workspace shows: the chat, the screenplay workbench or the asset library. */
-  panel: 'chat' | 'script' | 'assets';
-  setPanel(panel: 'chat' | 'script' | 'assets'): void;
+  /** Which studio panel the workspace shows: the chat, the screenplay workbench, the asset library or the admin capability catalog. */
+  panel: 'chat' | 'script' | 'assets' | 'catalog';
+  setPanel(panel: 'chat' | 'script' | 'assets' | 'catalog'): void;
 
   setView(view: 'home' | 'studio' | null): void;
   openWizard(templateId: string | null): void;

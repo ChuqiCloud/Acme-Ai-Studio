@@ -237,6 +237,12 @@ test('openapi document is 3.1 and lists probes plus the error schema', async () 
     assert.ok(doc.components.schemas.CreateChannelRequest.properties.protocol.enum.includes('ark_video'));
     assert.ok(doc.components.schemas.Job.properties.channelId);
     assert.ok(doc.components.schemas.Job.properties.usage);
+    for (const p of ['/v1/admin/contracts/definitions', '/v1/admin/contracts/matrix', '/v1/admin/contracts/runs', '/v1/admin/contracts/runs/{runId}', '/v1/admin/channels/{channelId}/contracts/run']) {
+      assert.ok(doc.paths[p], 'missing path ' + p);
+    }
+    for (const name of ['ContractCase', 'ContractRun', 'ContractRunList', 'ContractComboStatus', 'ContractMatrixRow', 'ContractMatrix', 'ContractOperationDefinition', 'ContractDefinitions', 'RunContractRequest', 'RunContractResult']) {
+      assert.ok(doc.components.schemas[name], 'missing schema ' + name);
+    }
     assert.ok(doc.paths['/v1/projects/{projectId}/assets/{assetId}/governance']);
     assert.ok(doc.paths['/v1/projects/{projectId}/assets/{assetId}/revisions/{revisionId}/license']);
     assert.ok(doc.paths['/v1/projects/{projectId}/assets/{assetId}/revisions/{revisionId}/finalize']);
