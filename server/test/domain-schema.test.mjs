@@ -221,7 +221,7 @@ async function runContract(label, ctx) {
   const p2Res = await exec("SELECT COUNT(*) AS n FROM budget_reservation WHERE project_id = 'p2'");
   assert.equal(Number(p2Res.rows[0].n), 0, label + ': p2 reservations cascaded');
   const p2Images = await exec("SELECT (SELECT COUNT(*) FROM image_generation WHERE project_id = 'p2') AS g, (SELECT COUNT(*) FROM image_candidate WHERE project_id = 'p2') AS c");
-  assert.deepEqual({ ...p2Images.rows[0] }, { g: 0, c: 0 }, label + ': p2 image generations and candidates cascaded');
+  assert.deepEqual({ g: Number(p2Images.rows[0].g), c: Number(p2Images.rows[0].c) }, { g: 0, c: 0 }, label + ': p2 image generations and candidates cascaded');
 }
 
 test('sqlite: P1 domain tables contract (local default driver)', async () => {
