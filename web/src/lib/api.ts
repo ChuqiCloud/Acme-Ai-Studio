@@ -1,0 +1,280 @@
+import type {
+  AuthSession, BatchConfirmation, BatchProgress, BudgetExceededDetails, BudgetSummary, CompiledPlan,
+  Conversation, ConversationEvent, EventPage, FreshnessReport, FrozenQuote, MeEnvelope, Message,
+  Plan, PlanningEnvelope, Project, Shot, Skill, Turn,
+} from './types';
+
+/**
+ * Typed API client for the studio web app.
+ *
+ * The server answers every failure with the shared envelope
+ * `{ error: { code, message, requestId, details? } }`, and the useful diagnosis is often in
+ * `details.code` (BUDGET_EXCEEDED, AGENT_DISABLED, COSTS_CHANGED...). Carrying both in ApiError
+ * lets the quote card react to the specific reason instead of a generic failure toast.
+ */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly detailCode: string | null;
+  readonly requestId: string;
+  readonly details: unknown;
+
+  constructor(status: number, code: string, message: string, requestId: string, details: unknown) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+    this.requestId = requestId;
+    this.details = details;
+    this.detailCode = typeof details === 'object' && details !== null && typeof (details as { code?: unknown }).code === 'string'
+      ? (details as { code: string }).code
+      : null;
+  }
+
+  /** True when the failure is the over-budget refusal that offers narrowing instead of an error. */
+  get budgetExceeded(): BudgetExceededDetails | null {
+    if (this.code !== 'BUDGET_EXCEEDED') return null;
+    const d = this.details;
+    if (typeof d !== 'object' || d === null) return null;
+    return d as BudgetExceededDetails;
+  }
+}
+
+const TOKEN_KEY = 'acme.studio.token';
+
+export function readStoredToken(): string | null {
+  try {
+    return window.localStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function storeToken(token: string | null): void {
+  try {
+    if (token === null) window.localStorage.removeItem(TOKEN_KEY);
+    else window.localStorage.setItem(TOKEN_KEY, token);
+  } catch {
+    // Private-mode storage failures must not break the session held in memory.
+  }
+}
+
+let token: string | null = readStoredToken();
+
+export function setToken(next: string | null): void {
+  token = next;
+  storeToken(next);
+}
+
+export function currentToken(): string | null {
+  return token;
+}
+
+interface RequestOptions {
+  method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
+  body?: unknown;
+  headers?: Record<string, string>;
+  signal?: AbortSignal;
+}
+
+async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const headers: Record<string, string> = { accept: 'application/json', ...(options.headers ?? {}) };
+  if (options.body !== undefined) headers['content-type'] = 'application/json';
+  if (token !== null) headers.authorization = 'Bearer ' + token;
+  const response = await fetch(path, {
+    method: options.method ?? 'GET',
+    headers,
+    ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
+    ...(options.signal === undefined ? {} : { signal: options.signal }),
+  });
+  const text = await response.text();
+  const parsed: unknown = text.length === 0 ? null : safeJson(text);
+  if (!response.ok) {
+    const envelope = parsed as { error?: { code?: string; message?: string; requestId?: string; details?: unknown } } | null;
+    const error = envelope?.error;
+    throw new ApiError(
+      response.status,
+      typeof error?.code === 'string' ? error.code : 'INTERNAL_ERROR',
+      typeof error?.message === 'string' ? error.message : '请求失败（' + response.status + '）',
+      typeof error?.requestId === 'string' ? error.requestId : '',
+      error?.details,
+    );
+  }
+  return parsed as T;
+}
+
+function safeJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+function query(params: Record<string, string | number | undefined>): string {
+  const entries = Object.entries(params).filter(([, v]) => v !== undefined && v !== '');
+  if (entries.length === 0) return '';
+  return '?' + entries.map(([k, v]) => encodeURIComponent(k) + '=' + encodeURIComponent(String(v))).join('&');
+}
+
+/** The studio's only login screen action: password login. Bootstrap is a separate first-run step. */
+export const api = {
+  async login(username: string, password: string): Promise<AuthSession> {
+    const session = await request<AuthSession>('/v1/auth/login', { method: 'POST', body: { username, password } });
+    setToken(session.token);
+    return session;
+  },
+
+  async bootstrap(username: string, password: string, displayName: string): Promise<AuthSession> {
+    const session = await request<AuthSession>('/v1/auth/bootstrap', { method: 'POST', body: { username, password, displayName } });
+    setToken(session.token);
+    return session;
+  },
+
+  async me(): Promise<MeEnvelope> {
+    return request<MeEnvelope>('/v1/auth/me');
+  },
+
+  async logout(): Promise<void> {
+    try {
+      await request<unknown>('/v1/auth/logout', { method: 'POST' });
+    } finally {
+      setToken(null);
+    }
+  },
+
+  async projects(): Promise<{ projects: Project[] }> {
+    return request<{ projects: Project[] }>('/v1/projects');
+  },
+
+  async createProject(input: { name: string; template?: string; aspect?: string; budgetLimit?: number }): Promise<Project> {
+    return request<Project>('/v1/projects', { method: 'POST', body: input });
+  },
+
+  async conversations(projectId: string): Promise<{ conversations: Conversation[] }> {
+    return request<{ conversations: Conversation[] }>('/v1/projects/' + projectId + '/conversations');
+  },
+
+  async createConversation(projectId: string, input: { title?: string; shotScopeMode?: 'project' | 'shots'; shotScopeIds?: string[] }): Promise<Conversation> {
+    return request<Conversation>('/v1/projects/' + projectId + '/conversations', { method: 'POST', body: input });
+  },
+
+  async conversation(conversationId: string): Promise<Conversation> {
+    return request<Conversation>('/v1/conversations/' + conversationId);
+  },
+
+  async planning(conversationId: string): Promise<PlanningEnvelope> {
+    return request<PlanningEnvelope>('/v1/conversations/' + conversationId + '/planning');
+  },
+
+  async shotScope(conversationId: string): Promise<{ scope: { mode: 'project' | 'shots'; shotIds: string[]; version: number } }> {
+    return request<{ scope: { mode: 'project' | 'shots'; shotIds: string[]; version: number } }>('/v1/conversations/' + conversationId + '/shot-scope');
+  },
+
+  async setShotScope(conversationId: string, mode: 'project' | 'shots', shotIds: string[]): Promise<{ scope: { mode: 'project' | 'shots'; shotIds: string[]; version: number }; changed: boolean }> {
+    return request('/v1/conversations/' + conversationId + '/shot-scope', {
+      method: 'PUT',
+      body: mode === 'shots' ? { mode, shotIds } : { mode },
+    });
+  },
+
+  async messages(conversationId: string, limit = 100): Promise<{ messages: Message[] }> {
+    return request<{ messages: Message[] }>('/v1/conversations/' + conversationId + '/messages' + query({ limit }));
+  },
+
+  async turns(conversationId: string): Promise<{ turns: Turn[] }> {
+    return request<{ turns: Turn[] }>('/v1/conversations/' + conversationId + '/turns');
+  },
+
+  async sendMessage(conversationId: string, clientMessageId: string, text: string): Promise<{ replayed: boolean; turn: Turn; conversation: Conversation }> {
+    return request('/v1/conversations/' + conversationId + '/messages', { method: 'POST', body: { clientMessageId, text } });
+  },
+
+  async cancelTurn(conversationId: string, turnId: string): Promise<Turn> {
+    return request<Turn>('/v1/conversations/' + conversationId + '/turns/' + turnId + '/cancel', { method: 'POST', body: {} });
+  },
+
+  async events(conversationId: string, afterSeq: number): Promise<EventPage> {
+    return request<EventPage>('/v1/conversations/' + conversationId + '/events' + query({ afterSeq, limit: 200 }));
+  },
+
+  async plans(conversationId: string): Promise<{ plans: Plan[] }> {
+    return request<{ plans: Plan[] }>('/v1/conversations/' + conversationId + '/plans');
+  },
+
+  async acceptPlan(conversationId: string, planId: string): Promise<Plan> {
+    return request<Plan>('/v1/conversations/' + conversationId + '/plans/' + planId + '/accept', { method: 'POST', body: {} });
+  },
+
+  async shots(projectId: string): Promise<{ shots: Shot[] }> {
+    return request<{ shots: Shot[] }>('/v1/projects/' + projectId + '/shots');
+  },
+
+  async skills(projectId: string): Promise<{ skills: Skill[]; pins: unknown[] }> {
+    return request<{ skills: Skill[]; pins: unknown[] }>('/v1/projects/' + projectId + '/skills');
+  },
+
+  async budget(projectId: string): Promise<BudgetSummary> {
+    return request<BudgetSummary>('/v1/projects/' + projectId + '/budget');
+  },
+
+  async compilePlan(projectId: string, input: { packageIds: string[]; shotIds?: string[]; versions?: Record<string, string> }): Promise<CompiledPlan> {
+    return request<CompiledPlan>('/v1/projects/' + projectId + '/skill-plans', { method: 'POST', body: input });
+  },
+
+  /** Freezes a real quote. An over-budget selection is a 422 BUDGET_EXCEEDED, not a quote. */
+  async quote(projectId: string, input: { packageIds: string[]; shotIds?: string[]; versions?: Record<string, string>; ttlMinutes?: number }): Promise<FrozenQuote> {
+    return request<FrozenQuote>('/v1/projects/' + projectId + '/skill-quotes', { method: 'POST', body: { ttlMinutes: 30, ...input } });
+  },
+
+  async quoteById(projectId: string, quoteId: string): Promise<FrozenQuote> {
+    return request<FrozenQuote>('/v1/projects/' + projectId + '/skill-quotes/' + quoteId);
+  },
+
+  async freshness(projectId: string, quoteId: string): Promise<FreshnessReport> {
+    return request<FreshnessReport>('/v1/projects/' + projectId + '/skill-quotes/' + quoteId + '/freshness');
+  },
+
+  async requote(projectId: string, quoteId: string): Promise<FrozenQuote> {
+    return request<FrozenQuote>('/v1/projects/' + projectId + '/skill-quotes/' + quoteId + '/requote', { method: 'POST', body: {} });
+  },
+
+  /** The single user confirmation: one atomic reservation for the whole batch. */
+  async confirm(projectId: string, quoteId: string, idempotencyKey: string): Promise<BatchConfirmation> {
+    return request<BatchConfirmation>('/v1/projects/' + projectId + '/skill-quotes/' + quoteId + '/confirm', {
+      method: 'POST', body: {}, headers: { 'idempotency-key': idempotencyKey },
+    });
+  },
+
+  async dispatchBatch(projectId: string, quoteId: string): Promise<BatchProgress> {
+    return request<BatchProgress>('/v1/projects/' + projectId + '/skill-quotes/' + quoteId + '/batch', { method: 'POST', body: {} });
+  },
+
+  async batch(projectId: string, batchId: string): Promise<BatchProgress> {
+    return request<BatchProgress>('/v1/projects/' + projectId + '/batches/' + batchId);
+  },
+
+  async batches(projectId: string): Promise<{ batches: BatchProgress[] }> {
+    return request<{ batches: BatchProgress[] }>('/v1/projects/' + projectId + '/batches');
+  },
+
+  async cancelBatch(projectId: string, batchId: string, excludeNodeKeys: string[]): Promise<BatchProgress> {
+    return request<BatchProgress>('/v1/projects/' + projectId + '/batches/' + batchId + '/cancel', {
+      method: 'POST', body: { excludeNodeKeys },
+    });
+  },
+
+  async toolAudit(conversationId: string): Promise<{ audit: Array<{ id: string; toolName: string; resultCode: string; createdAt: string }> }> {
+    return request('/v1/conversations/' + conversationId + '/tool-audit' + query({ limit: 50 }));
+  },
+
+  async agentMetrics(conversationId: string): Promise<{ metrics: { toolCalls: number; blockedCalls: number; turns: { started: number; completed: number; failed: number; cancelled: number } } }> {
+    return request('/v1/conversations/' + conversationId + '/agent-metrics');
+  },
+
+  /** The event log is the streaming channel; this helper collects every event after a cursor. */
+  async allEvents(conversationId: string, afterSeq: number): Promise<ConversationEvent[]> {
+    const page = await api.events(conversationId, afterSeq);
+    return page.events;
+  },
+};

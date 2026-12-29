@@ -1,0 +1,396 @@
+/**
+ * Shapes returned by the server API. They are transcribed from the domain records the API
+ * serialises (server/src/domain, server/src/routes) so a wrong field name fails typecheck here
+ * instead of rendering an empty panel at runtime.
+ */
+
+export interface User {
+  id: string;
+  username: string;
+  displayName: string;
+  instanceRole: 'admin' | 'member';
+  status: string;
+}
+
+export interface AuthSession {
+  token: string;
+  csrfToken: string;
+  expiresAt: string;
+  user: User;
+  session: { id: string; expiresAt?: string };
+}
+
+export interface MeEnvelope {
+  user: User;
+  session: { id: string; expiresAt: string };
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  template: string;
+  aspect: string;
+  status: string;
+  budgetLimit: number;
+  egressPolicy: string;
+  policyVersion: number;
+  role: 'owner' | 'director' | 'editor' | 'viewer';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Conversation {
+  id: string;
+  projectId: string;
+  episodeId: string | null;
+  title: string;
+  createdBy: string | null;
+  status: string;
+  contextVersion: number;
+  shotScopeMode: 'project' | 'shots';
+  shotScopeIds: string[];
+  lastPlanId: string | null;
+  nextEventSeq: number;
+  planningCostMinor: number;
+  planningTokensIn: number;
+  planningTokensOut: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Turn {
+  id: string;
+  conversationId: string;
+  status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+  text: string;
+  errorCode: string | null;
+  errorMessage: string | null;
+  createdAt: string;
+}
+
+export interface Message {
+  id: string;
+  conversationId: string;
+  turnId: string | null;
+  seq: number;
+  role: 'user' | 'assistant' | 'tool' | 'system';
+  content: string;
+  stopReason: string | null;
+  createdAt: string;
+}
+
+export type ConversationEventType =
+  | 'turn_started'
+  | 'text_delta'
+  | 'message_completed'
+  | 'tool_call'
+  | 'tool_result'
+  | 'plan_updated'
+  | 'plan_rejected'
+  | 'turn_completed'
+  | 'turn_failed'
+  | 'turn_cancelled'
+  | 'turn_replayed'
+  | 'planning_blocked'
+  | 'shot_scope_updated';
+
+export interface ConversationEvent {
+  id: string;
+  conversationId: string;
+  turnId: string | null;
+  seq: number;
+  type: ConversationEventType;
+  payload: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface EventPage {
+  events: ConversationEvent[];
+  nextCursor: string | null;
+  latestSeq: number;
+  hasMore: boolean;
+}
+
+export interface Plan {
+  id: string;
+  conversationId: string;
+  projectId: string;
+  turnId: string | null;
+  version: number;
+  status: 'draft' | 'superseded' | 'accepted';
+  scope: Record<string, unknown>;
+  content: Record<string, unknown>;
+  digest: string;
+  createdBy: string | null;
+  createdAt: string;
+}
+
+export interface Shot {
+  id: string;
+  projectId: string;
+  episodeId: string | null;
+  sceneId: string | null;
+  shotNo: number;
+  title: string;
+  description: string;
+  shotSize: string | null;
+  cameraMove: string | null;
+  durationFrames: number;
+  status: string;
+  lockVersion: number;
+  updatedAt: string;
+}
+
+export interface SkillVersionRef {
+  id: string;
+  version: string;
+  status: string;
+  pinned: boolean;
+  granted: boolean;
+  disabledReason: string | null;
+}
+
+export interface Skill {
+  packageId: string;
+  title: string;
+  description: string;
+  kind: string;
+  scope: string;
+  origin: string;
+  effective: {
+    id: string;
+    version: string;
+    title: string;
+    kind: string;
+    status: string;
+    contentHash?: string;
+  };
+  versions: SkillVersionRef[];
+  pinnedReleaseId: string | null;
+  permissions: string[];
+}
+
+export interface BudgetSummary {
+  projectId: string;
+  budgetLimit: number;
+  committed: number;
+  held: number;
+  spent: number;
+  disputed: number;
+  available: number;
+}
+
+export interface CompiledNode {
+  nodeKey: string;
+  ordinal: number;
+  skillPackageId: string;
+  skillId: string;
+  title: string;
+  kind: string;
+  scope: string;
+  units: number;
+  shotId: string | null;
+  shotNo: number | null;
+  reuseKey: string;
+  outputSlot: string;
+  outputIndex: number;
+  dependsOn: string[];
+  missingInputs: string[];
+  reusedAsset: boolean;
+}
+
+export interface CompileIssue {
+  code: string;
+  message: string;
+  hint: string;
+  nodeKey: string | null;
+  skillPackageId: string | null;
+  slot: string | null;
+  cycle?: string[];
+  remedies?: string[];
+}
+
+export interface CompiledPlan {
+  version: string;
+  projectId: string;
+  shotIds: string[];
+  digest: string;
+  confirmable: boolean;
+  nodeCount: number;
+  selection: Array<{ packageId: string; version: string; title: string; pinned: boolean }>;
+  nodes: CompiledNode[];
+  issues: CompileIssue[];
+  shared: Array<{ nodeKey: string; skillPackageId: string; outputSlot: string; usedByShotCount: number; shotIds: string[] }>;
+}
+
+export interface FrozenQuoteNode {
+  nodeKey: string;
+  ordinal: number;
+  skillPackageId: string;
+  skillId: string;
+  skillVersion: string;
+  outputSlot: string;
+  outputIndex: number;
+  shotId: string | null;
+  reuseKey: string;
+  scope: string;
+  units: number;
+  dependsOn: string[];
+  maxStepAmount: number;
+}
+
+export interface FrozenQuoteItem {
+  id: string;
+  nodeKey: string | null;
+  shotId: string | null;
+  skillId: string;
+  skillVersion: string | null;
+  operation: string;
+  route: string;
+  zone: 'internal' | 'external';
+  channelId: string | null;
+  region: string | null;
+  modelId: string | null;
+  modelVersion: string | null;
+  outputSlot: string | null;
+  outputIndex: number | null;
+  rateUnit: string | null;
+  quantity: number;
+  unitAmount: number;
+  minimumCharge: number;
+  amount: number;
+}
+
+export interface FrozenQuoteSelection {
+  packageIds: string[];
+  versions: Record<string, string>;
+  shotIds: string[] | null;
+  scopeMode: 'project' | 'shots';
+  scopeShotIds: string[];
+  scopeVersion: number;
+  externalInputs: Record<string, string>;
+  scriptRevisionId: string | null;
+  reserveBufferBps: number;
+  maxNodes: number;
+}
+
+export interface FrozenQuote {
+  id: string;
+  projectId: string;
+  status: string;
+  currency: string;
+  totalAmount: number;
+  reserveCeiling: number;
+  reservedAmount: number;
+  digest: string;
+  rateVersion: string;
+  policyVersion: number;
+  egressPolicy: string | null;
+  budgetLimitAtQuote: number | null;
+  availableAtQuote: number | null;
+  quotedAt: string | null;
+  expiresAt: string;
+  needsReservation: boolean;
+  shotIds: string[];
+  selection: Array<{ packageId: string; version: string; title: string; scope: string; pinned: boolean }>;
+  nodes: FrozenQuoteNode[];
+  items: FrozenQuoteItem[];
+  budget: BudgetSummary;
+  selectionInputs: FrozenQuoteSelection | null;
+  supersededByQuoteId: string | null;
+}
+
+export interface FreshnessDifference {
+  code: string;
+  field: string;
+  expected: string | number | null;
+  actual: string | number | null;
+  message: string;
+  nodeKey?: string;
+  slot?: string;
+}
+
+export interface FreshnessReport {
+  quoteId: string;
+  projectId: string;
+  fresh: boolean;
+  checkedAt: string;
+  differences: FreshnessDifference[];
+}
+
+export interface BatchConfirmation {
+  reservationId: string;
+  quoteId: string;
+  idempotencyKey: string;
+  status: string;
+  amount: number;
+  currency: string;
+  replayed: boolean;
+  nodeCount: number;
+  shotIds: string[];
+  outboxIds: string[];
+  budget: BudgetSummary;
+}
+
+export type BatchNodeState = 'pending' | 'ready' | 'submitting' | 'succeeded' | 'failed' | 'cancelled' | 'blocked';
+
+export interface BatchNode {
+  nodeKey: string;
+  ordinal: number;
+  shotId: string | null;
+  skillPackageId: string;
+  outputSlot: string;
+  outputIndex: number;
+  state: BatchNodeState;
+  jobId: string | null;
+  attemptCount: number;
+  resultRef: string | null;
+  errorCode: string | null;
+  blockedReason: string | null;
+  dependsOn: string[];
+  isBlockedUpstream: boolean;
+}
+
+export interface BatchProgress {
+  batchId: string;
+  projectId: string;
+  quoteId: string;
+  reservationId: string | null;
+  status: string;
+  total: number;
+  counts: Record<BatchNodeState, number>;
+  settled: number;
+  progress: number;
+  produced: number;
+  failed: number;
+  cancelled: number;
+  blocked: number;
+  pending: number;
+  nodes: BatchNode[];
+  createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
+}
+
+export interface PlanningEnvelope {
+  subscription: {
+    configured: boolean;
+    paidAllowed: boolean;
+    disabledReason: string | null;
+    limits: { conversationCostLimitMinor: number; turnCostLimitMinor: number; maxToolCallsPerTurn: number };
+  };
+  conversationBudget: { allowed: boolean; reason: string | null };
+  conversationPlanningCostMinor: number;
+  agentEnabled: boolean;
+  disabledReason?: string;
+}
+
+export interface BudgetExceededDetails {
+  code: 'BUDGET_EXCEEDED';
+  totalAmount: number;
+  reserveCeiling: number;
+  budgetLimit: number;
+  committed: number;
+  available: number;
+  items: Array<{ nodeKey: string; skillPackageId: string; operation: string; route: string; amount: number }>;
+}
