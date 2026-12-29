@@ -6,6 +6,7 @@ import { requireInstanceAdmin } from '../domain/identity.js';
 import { requireProjectPermission } from '../domain/projects.js';
 import { confirmFrozenQuoteBatch, readBatchConfirmation } from '../domain/batch-confirm.js';
 import { requoteFrozenQuote } from '../domain/frozen-quote.js';
+import { verifyDispatch } from '../domain/dispatch.js';
 import {
   getSkillRelease,
   grantSkillToProject,
@@ -325,6 +326,18 @@ export function registerSkillRoutes(app: FastifyInstance, database: Database): v
     const { projectId, idempotencyKey } = request.params as { projectId: string; idempotencyKey: string };
     await requireProjectPermission(database, actor, projectId, 'budget_view');
     return readBatchConfirmation(database, actor, projectId, idempotencyKey);
+  });
+
+  // P2-12: what a worker may submit right now for a confirmed batch, and what it must hold.
+  app.get('/v1/projects/:projectId/skill-quotes/:quoteId/dispatch', async (request) => {
+    const actor = requireActor(request);
+    const { projectId, quoteId } = request.params as { projectId: string; quoteId: string };
+    const query = request.query as Record<string, unknown>;
+    await requireProjectPermission(database, actor, projectId, 'read');
+    return verifyDispatch(database, actor, {
+      projectId, quoteId,
+      ...(typeof query.reservationId === 'string' && query.reservationId.length > 0 ? { reservationId: query.reservationId } : {}),
+    });
   });
 
   app.get('/v1/projects/:projectId/skills/:packageId', async (request) => {

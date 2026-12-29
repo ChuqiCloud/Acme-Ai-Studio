@@ -1415,6 +1415,23 @@ export function buildOpenApi(version: string) {
           },
         },
       },
+      '/v1/projects/{projectId}/skill-quotes/{quoteId}/dispatch': {
+        get: {
+          operationId: 'verifySkillQuoteDispatch',
+          summary: 'Re-verify a confirmed frozen quote against the live database before a worker submits it. Each frozen node is checked for the exact release version, the project grant, the frozen per-step ceiling, the licence of every input edge (including the exact approved asset revision), the egress policy and the route capability. The result splits the batch into dispatchable nodes and blocked nodes, each with a fixed code, the field that moved, the frozen and live values and a remedy. Read-only: it never mutates the quote, the reservation or the ledger, and a blocked node keeps its hold.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'quoteId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'reservationId', in: 'query', required: false, schema: { type: 'string' }, description: 'Echoed back so a worker can prove which reservation it is about to spend.' },
+          ],
+          responses: {
+            '200': { description: 'Dispatch verification with the submittable and blocked nodes', content: json('DispatchVerification') },
+            '403': { description: 'Not a project member', content: json('ErrorEnvelope') },
+            '404': { description: 'Quote not found in this project', content: json('ErrorEnvelope') },
+            '409': { description: 'The quote is not confirmed yet (QUOTE_NOT_CONFIRMED)', content: json('ErrorEnvelope') },
+          },
+        },
+      },
       '/v1/projects/{projectId}/skill-quotes/{quoteId}/requote': {
         post: {
           operationId: 'requoteSkillQuote',
@@ -3562,7 +3579,7 @@ export function buildOpenApi(version: string) {
         },
         BatchPlanNode: {
           type: 'object', additionalProperties: false,
-          required: ['nodeKey', 'ordinal', 'skillPackageId', 'skillReleaseId', 'skillVersion', 'skillId', 'operation', 'shotId', 'outputSlot', 'outputIndex', 'route', 'channelId', 'region', 'modelId', 'modelVersion', 'dependsOn', 'maxStepAmount', 'inputs'],
+          required: ['nodeKey', 'ordinal', 'skillPackageId', 'skillReleaseId', 'skillVersion', 'skillId', 'operation', 'shotId', 'outputSlot', 'outputIndex', 'route', 'channelId', 'region', 'modelId', 'modelVersion', 'dependsOn', 'maxStepAmount', 'permissions', 'limits', 'contentHash', 'inputs'],
           properties: {
             nodeKey: { type: 'string' }, ordinal: { type: 'integer' },
             skillPackageId: { type: 'string' }, skillReleaseId: { type: 'string' }, skillVersion: { type: 'string' }, skillId: { type: 'string' },
@@ -3573,17 +3590,47 @@ export function buildOpenApi(version: string) {
             modelId: { type: ['string', 'null'] }, modelVersion: { type: ['string', 'null'] },
             dependsOn: { type: 'array', items: { type: 'string' } },
             maxStepAmount: { type: 'integer', description: 'Per-node ceiling: this node may never be dispatched for more than the amount it was quoted at.' },
+            permissions: { type: 'array', items: { type: 'string' }, description: 'Skill permissions the node was priced under.' },
+            limits: { type: 'object', additionalProperties: { type: 'integer' }, description: 'Declared per-step limits from the effective release.' },
+            contentHash: { type: 'string', description: 'Hash of the compiled node; a worker proves it submits exactly the priced node.' },
             inputs: {
               type: 'array',
               items: {
                 type: 'object', additionalProperties: false,
-                required: ['slot', 'source', 'fromKey', 'assetRevisionId'],
+                required: ['slot', 'source', 'fromKey', 'outputIndex', 'licenseState', 'assetRevisionId', 'contentHash'],
                 properties: {
                   slot: { type: 'string' }, source: { enum: ['skill', 'asset', 'project'] },
-                  fromKey: { type: 'string' }, assetRevisionId: { type: ['string', 'null'] },
+                  fromKey: { type: 'string' }, outputIndex: { type: 'integer' },
+                  licenseState: { enum: ['project', 'asset', 'produced'] },
+                  assetRevisionId: { type: ['string', 'null'] }, contentHash: { type: ['string', 'null'] },
                 },
               },
             },
+          },
+        },
+        DispatchVerification: {
+          type: 'object', additionalProperties: false,
+          required: ['version', 'projectId', 'quoteId', 'reservationId', 'quoteDigest', 'skillPlanDigest', 'skillCompileVersion', 'policyVersion', 'permissionVersion', 'dispatchable', 'blocked', 'hasWork', 'requiresRequote', 'checkedAt'],
+          properties: {
+            version: { type: 'string' }, projectId: { type: 'string' }, quoteId: { type: 'string' },
+            reservationId: { type: ['string', 'null'] },
+            quoteDigest: { type: 'string' }, skillPlanDigest: { type: ['string', 'null'] }, skillCompileVersion: { type: ['string', 'null'] },
+            policyVersion: { type: 'integer' }, permissionVersion: { type: ['integer', 'null'] },
+            dispatchable: { type: 'array', items: { type: 'object', additionalProperties: true } },
+            blocked: {
+              type: 'array',
+              items: {
+                type: 'object', additionalProperties: false,
+                required: ['nodeKey', 'ordinal', 'code', 'field', 'frozen', 'live', 'skillPackageId', 'shotId', 'remedy'],
+                properties: {
+                  nodeKey: { type: 'string' }, ordinal: { type: 'integer' },
+                  code: { enum: ['SKILL_RELEASE_DISABLED', 'SKILL_VERSION_CHANGED', 'SKILL_NOT_GRANTED', 'ASSET_REVISION_GONE', 'ROUTE_NOT_ALLOWED', 'EGRESS_BLOCKED', 'PERMISSION_REVOKED', 'STEP_LIMIT_EXCEEDED', 'DEPENDENCY_BLOCKED'] },
+                  field: { type: 'string' }, frozen: { type: ['string', 'null'] }, live: { type: ['string', 'null'] },
+                  skillPackageId: { type: 'string' }, shotId: { type: ['string', 'null'] }, remedy: { type: 'string' },
+                },
+              },
+            },
+            hasWork: { type: 'boolean' }, requiresRequote: { type: 'boolean' }, checkedAt: { type: 'string' },
           },
         },
         BatchConfirmation: {

@@ -54,8 +54,24 @@ export interface BatchPlanNode {
   modelId: string | null;
   modelVersion: string | null;
   dependsOn: string[];
+  /** Per-step ceiling: the most this one node may spend, frozen at quote time. */
   maxStepAmount: number;
-  inputs: Array<{ slot: string; source: 'skill' | 'asset' | 'project'; fromKey: string; assetRevisionId: string | null }>;
+  /** Skill permissions the node was priced under; a worker re-checks them before submitting. */
+  permissions: string[];
+  /** Declared per-step limits (for example maxImages, maxVariants) from the effective release. */
+  limits: Record<string, number>;
+  /** Content hash of the compiled node, so a worker can prove it submits what was priced. */
+  contentHash: string;
+  /** Input edges with the licence state and output ordinal each downstream read depends on. */
+  inputs: Array<{
+    slot: string;
+    source: 'skill' | 'asset' | 'project';
+    fromKey: string;
+    outputIndex: number;
+    licenseState: 'project' | 'asset' | 'produced';
+    assetRevisionId: string | null;
+    contentHash: string | null;
+  }>;
 }
 
 export interface BatchConfirmation {
@@ -185,9 +201,16 @@ export function buildBatchNodes(quote: FrozenQuote): BatchPlanNode[] {
         modelVersion: item.modelVersion,
         dependsOn: node.dependsOn,
         maxStepAmount: node.maxStepAmount,
+        permissions: [...node.permissions],
+        limits: { ...node.limits },
+        contentHash: node.contentHash,
         inputs: quote.inputs
           .filter((edge) => edge.nodeKey === node.nodeKey)
-          .map((edge) => ({ slot: edge.slot, source: edge.source, fromKey: edge.fromKey, assetRevisionId: edge.assetRevisionId })),
+          .map((edge) => ({
+            slot: edge.slot, source: edge.source, fromKey: edge.fromKey, outputIndex: edge.outputIndex,
+            licenseState: edge.licenseState, assetRevisionId: edge.assetRevisionId, contentHash: edge.contentHash,
+          }))
+          .sort((a, b) => a.slot.localeCompare(b.slot) || a.fromKey.localeCompare(b.fromKey)),
       };
     });
 }

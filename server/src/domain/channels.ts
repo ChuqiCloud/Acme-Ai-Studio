@@ -800,9 +800,24 @@ export async function publishRateVersion(
 
 export async function listRateVersions(db: DbExecutor, channelId: string): Promise<RateVersionRecord[]> {
   await readChannelRow(db, channelId);
-  const versions = await db.query<RateVersionRow>('SELECT * FROM rate_version WHERE channel_id = ? ORDER BY created_at DESC, id DESC', [channelId]);
+  const versions = await db.query<RateVersionRow>('SELECT * FROM rate_version WHERE channel_id = ?', [channelId]);
+  // newest first by the recorded supersede chain, not by timestamp: two versions published in the
+  // same millisecond still have a defined order, and a second publish is never a tie.
+  const byId = new Map(versions.rows.map((row) => [row.id, row]));
+  const positionOf = (row: RateVersionRow): number => {
+    let depth = 0;
+    let cursor: RateVersionRow | undefined = row;
+    const seen = new Set<string>();
+    while (cursor !== undefined && cursor.supersedes_id !== null && !seen.has(cursor.id)) {
+      seen.add(cursor.id);
+      depth += 1;
+      cursor = byId.get(cursor.supersedes_id);
+    }
+    return depth;
+  };
+  const ordered = [...versions.rows].sort((a, b) => positionOf(b) - positionOf(a) || a.version.localeCompare(b.version));
   const out: RateVersionRecord[] = [];
-  for (const row of versions.rows) {
+  for (const row of ordered) {
     const items = await db.query<RateItemRow>('SELECT * FROM rate_version_item WHERE rate_version_id = ? ORDER BY operation ASC, unit ASC, variant ASC', [row.id]);
     out.push(mapRateVersion(row, items.rows));
   }
