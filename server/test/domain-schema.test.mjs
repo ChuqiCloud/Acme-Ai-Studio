@@ -25,12 +25,12 @@ async function runContract(label, ctx) {
   };
 
   const first = await ctx.migrate();
-  assert.deepEqual(first, ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity', '0005_p1_content', '0006_p1_media', '0007_p1_channels', '0008_p1_egress', '0009_p1_skills', '0010_p2_conversations', '0011_p2_plan_schema', '0012_p2_shot_scope', '0013_p2_frozen_quote', '0014_p2_requote', '0015_p2_batch', '0016_p2_agent_safety', '0017_p3_asset_governance', '0018_p3_image_generation', '0019_p3_video_adapters', '0020_p3_vendor_contracts', '0021_p3_shot_adoption', '0022_p3_cut_timeline'], label + ': first migration run');
+  assert.deepEqual(first, ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity', '0005_p1_content', '0006_p1_media', '0007_p1_channels', '0008_p1_egress', '0009_p1_skills', '0010_p2_conversations', '0011_p2_plan_schema', '0012_p2_shot_scope', '0013_p2_frozen_quote', '0014_p2_requote', '0015_p2_batch', '0016_p2_agent_safety', '0017_p3_asset_governance', '0018_p3_image_generation', '0019_p3_video_adapters', '0020_p3_vendor_contracts', '0021_p3_shot_adoption', '0022_p3_cut_timeline', '0023_p3_render_export'], label + ': first migration run');
   const second = await ctx.migrate();
   assert.deepEqual(second, [], label + ': migrations are idempotent');
 
   const names = await ctx.tables();
-  for (const table of ['project', 'shot', 'quote', 'quote_item', 'budget_reservation', 'ledger_entry', 'app_user', 'auth_session', 'project_member', 'project_event', 'project_file', 'episode', 'scene', 'script_revision', 'script_paragraph', 'shot_revision', 'shot_source_span', 'shot_binding', 'asset', 'asset_revision', 'asset_revision_media', 'media_object', 'upload_session', 'upload_part', 'media_derivative', 'provider_channel', 'channel_key', 'channel_key_audit', 'rate_version', 'rate_version_item', 'route_capability', 'route_capability_trial_project', 'schema_migrations', 'project_policy_revision', 'route_classification', 'skill_release', 'skill_grant', 'skill_pin', 'skill_audit', 'agent_planning_config', 'conversation', 'conversation_turn', 'conversation_message', 'conversation_event', 'conversation_plan', 'agent_tool_audit', 'agent_planning_config_audit', 'plan_locked_span', 'plan_locked_fact', 'agent_draft_attempt', 'asset_revision_license', 'asset_finalization', 'image_generation', 'image_candidate', 'job_charge', 'contract_run', 'shot_generation', 'shot_adoption', 'cut_revision', 'cut_clip', 'cut_cue']) {
+  for (const table of ['project', 'shot', 'quote', 'quote_item', 'budget_reservation', 'ledger_entry', 'app_user', 'auth_session', 'project_member', 'project_event', 'project_file', 'episode', 'scene', 'script_revision', 'script_paragraph', 'shot_revision', 'shot_source_span', 'shot_binding', 'asset', 'asset_revision', 'asset_revision_media', 'media_object', 'upload_session', 'upload_part', 'media_derivative', 'provider_channel', 'channel_key', 'channel_key_audit', 'rate_version', 'rate_version_item', 'route_capability', 'route_capability_trial_project', 'schema_migrations', 'project_policy_revision', 'route_classification', 'skill_release', 'skill_grant', 'skill_pin', 'skill_audit', 'agent_planning_config', 'conversation', 'conversation_turn', 'conversation_message', 'conversation_event', 'conversation_plan', 'agent_tool_audit', 'agent_planning_config_audit', 'plan_locked_span', 'plan_locked_fact', 'agent_draft_attempt', 'asset_revision_license', 'asset_finalization', 'image_generation', 'image_candidate', 'job_charge', 'contract_run', 'shot_generation', 'shot_adoption', 'cut_revision', 'cut_clip', 'cut_cue', 'render_snapshot', 'render_output', 'render_report']) {
     assert.ok(names.includes(table), label + ': missing table ' + table + ' in ' + names.join(','));
   }
 
@@ -282,6 +282,26 @@ async function runContract(label, ctx) {
     await expectReject('TRUNCATE cut_clip', [], /append-only|foreign key/i);
     await expectReject('TRUNCATE cut_cue', [], /append-only/i);
   }
+  // P3-09 render exports: snapshots transition status, outputs and reports are append-only.
+  await exec("INSERT INTO render_snapshot (id, project_id, cut_revision_id, cut_revision_no, kind, format, fps_num, fps_den, width, height, total_frames, duration_ms, snapshot) VALUES ('rs-1', 'p2', 'cr-1', 1, 'review', 'mp4', 25, 1, 1280, 720, 125, 5000, '{}')");
+  await exec("UPDATE render_snapshot SET status = 'running', started_at = '2026-12-29T08:00:00Z' WHERE id = 'rs-1'");
+  await exec("UPDATE render_snapshot SET status = 'succeeded', completed_at = '2026-12-29T08:00:05Z' WHERE id = 'rs-1'");
+  await expectReject("INSERT INTO render_snapshot (id, project_id, cut_revision_id, cut_revision_no, kind, format, fps_num, fps_den, width, height, total_frames, duration_ms, snapshot) VALUES ('rs-bad', 'p2', 'cr-1', 1, 'review', 'mp4', 25, 1, 1280, 720, 125, 5000, '[]')", [], /check|constraint|json/i);
+  await exec("INSERT INTO render_output (id, render_id, project_id, kind, name, content_type, storage_key, byte_size, checksum) VALUES ('ro-1', 'rs-1', 'p2', 'mp4', 'render-r1.mp4', 'video/mp4', 'renders/p2/rs-1/output.mp4', 1024, '0000000000000000000000000000000000000000000000000000000000000000')");
+  await expectReject("INSERT INTO render_output (id, render_id, project_id, kind, name, content_type, storage_key, byte_size, checksum) VALUES ('ro-short', 'rs-1', 'p2', 'mp4', 'x.mp4', 'video/mp4', 'k', 10, 'abc')", [], /check|constraint/i);
+  await expectReject("UPDATE render_output SET byte_size = 1 WHERE id = 'ro-1'", [], /append-only|immutable/i);
+  await expectReject("DELETE FROM render_output WHERE id = 'ro-1'", [], /append-only|immutable/i);
+  await exec("INSERT INTO render_report (id, render_id, project_id, status, probed_frames, probed_duration_ms, expected_frames, expected_duration_ms, has_audio, width, height, fps_num, fps_den, checksum, details) VALUES ('rr-1', 'rs-1', 'p2', 'passed', 125, 5000, 125, 5000, false, 1280, 720, 25, 1, '0000000000000000000000000000000000000000000000000000000000000000', '{}')");
+  await expectReject("INSERT INTO render_report (id, render_id, project_id, status, probed_frames, probed_duration_ms, expected_frames, expected_duration_ms, has_audio, width, height, fps_num, fps_den, checksum, details) VALUES ('rr-dup', 'rs-1', 'p2', 'passed', 125, 5000, 125, 5000, false, 1280, 720, 25, 1, '0000000000000000000000000000000000000000000000000000000000000000', '{}')", [], /unique|duplicate|append-only/i);
+  await expectReject("UPDATE render_report SET status = 'failed' WHERE id = 'rr-1'", [], /append-only|immutable/i);
+  await expectReject("DELETE FROM render_report WHERE id = 'rr-1'", [], /append-only|immutable/i);
+  if (dialect === 'sqlite') {
+    await expectReject("INSERT OR REPLACE INTO render_output (id, render_id, project_id, kind, name, content_type, storage_key, byte_size, checksum) VALUES ('ro-1', 'rs-1', 'p2', 'mp4', 'x.mp4', 'video/mp4', 'k', 10, '0000000000000000000000000000000000000000000000000000000000000000')", [], /append-only|immutable/i);
+    await expectReject("INSERT OR REPLACE INTO render_report (id, render_id, project_id, status, probed_frames, probed_duration_ms, expected_frames, expected_duration_ms, has_audio, width, height, fps_num, fps_den, checksum, details) VALUES ('rr-1', 'rs-1', 'p2', 'passed', 1, 1, 1, 1, 0, 16, 16, 25, 1, '0000000000000000000000000000000000000000000000000000000000000000', '{}')", [], /append-only|immutable/i);
+  } else {
+    await expectReject('TRUNCATE render_output', [], /append-only|foreign key/i);
+    await expectReject('TRUNCATE render_report', [], /append-only|foreign key/i);
+  }
   // Deleting a project with ledger history is blocked (RESTRICT) and leaves it intact; a clean project cascades.
   await expectReject("DELETE FROM project WHERE id = 'p1'", [], /foreign key/i);
   const p1Still = await exec("SELECT COUNT(*) AS n FROM shot WHERE project_id = 'p1'");
@@ -299,6 +319,8 @@ async function runContract(label, ctx) {
   assert.deepEqual({ g: Number(p2Adopt.rows[0].g), a: Number(p2Adopt.rows[0].a) }, { g: 0, a: 0 }, label + ': p2 shot generation links and adoptions cascaded');
   const p2Cut = await exec("SELECT (SELECT COUNT(*) FROM cut_revision WHERE project_id = 'p2') AS r, (SELECT COUNT(*) FROM cut_clip WHERE project_id = 'p2') AS c, (SELECT COUNT(*) FROM cut_cue WHERE project_id = 'p2') AS q");
   assert.deepEqual({ r: Number(p2Cut.rows[0].r), c: Number(p2Cut.rows[0].c), q: Number(p2Cut.rows[0].q) }, { r: 0, c: 0, q: 0 }, label + ': p2 cut revisions cascaded');
+  const p2Render = await exec("SELECT (SELECT COUNT(*) FROM render_snapshot WHERE project_id = 'p2') AS s, (SELECT COUNT(*) FROM render_output WHERE project_id = 'p2') AS o, (SELECT COUNT(*) FROM render_report WHERE project_id = 'p2') AS p");
+  assert.deepEqual({ s: Number(p2Render.rows[0].s), o: Number(p2Render.rows[0].o), p: Number(p2Render.rows[0].p) }, { s: 0, o: 0, p: 0 }, label + ': p2 render snapshots, outputs and reports cascaded');
 }
 
 test('sqlite: P1 domain tables contract (local default driver)', async () => {

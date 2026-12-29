@@ -1025,6 +1025,95 @@ export interface MediaManifestCue {
   clipOrder: number | null;
 }
 
+export interface RenderOutput {
+  id: string;
+  renderId: string;
+  kind: 'mp4' | 'srt' | 'manifest_json' | 'project_json' | 'package';
+  name: string;
+  contentType: string;
+  byteSize: number;
+  checksum: string;
+  createdAt: string;
+}
+
+export interface RenderReport {
+  id: string;
+  renderId: string;
+  status: 'passed' | 'warning' | 'failed';
+  probedFrames: number;
+  probedDurationMs: number;
+  expectedFrames: number;
+  expectedDurationMs: number;
+  hasAudio: boolean;
+  width: number;
+  height: number;
+  fpsNum: number;
+  fpsDen: number;
+  checksum: string;
+  details: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface Render {
+  id: string;
+  projectId: string;
+  cutRevisionId: string | null;
+  cutRevisionNo: number;
+  kind: 'review' | 'delivery';
+  status: 'pending' | 'running' | 'succeeded' | 'failed';
+  format: 'mp4' | 'package';
+  fpsNum: number;
+  fpsDen: number;
+  width: number;
+  height: number;
+  totalFrames: number;
+  durationMs: number;
+  burnSubtitles: boolean;
+  snapshot: Record<string, unknown>;
+  errorCode: string | null;
+  errorMessage: string | null;
+  createdBy: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  completedAt: string | null;
+  outputs: RenderOutput[];
+  report: RenderReport | null;
+}
+
+export interface RenderSummary {
+  id: string;
+  cutRevisionId: string | null;
+  cutRevisionNo: number;
+  kind: 'review' | 'delivery';
+  status: 'pending' | 'running' | 'succeeded' | 'failed';
+  format: 'mp4' | 'package';
+  width: number;
+  height: number;
+  fpsNum: number;
+  fpsDen: number;
+  totalFrames: number;
+  durationMs: number;
+  burnSubtitles: boolean;
+  errorCode: string | null;
+  createdAt: string;
+  completedAt: string | null;
+  outputCount: number;
+  reportStatus: 'passed' | 'warning' | 'failed' | null;
+}
+
+export interface RenderList {
+  renders: RenderSummary[];
+}
+
+export interface CreateRenderRequest {
+  revisionId?: string | null;
+  kind?: 'review' | 'delivery';
+  format?: 'mp4' | 'package';
+  width?: number;
+  height?: number;
+  burnSubtitles?: boolean;
+}
+
 export interface MediaManifest {
   revisionId: string;
   revisionNo: number;

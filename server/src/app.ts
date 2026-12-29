@@ -8,7 +8,7 @@ import { ApiError, errorBody, statusFor } from './errors.js';
 import { DomainError } from './domain/errors.js';
 import { REDACT_PATHS, scrub, scrubText } from './logging.js';
 import { buildOpenApi } from './openapi.js';
-import { registerAssetGovernanceRoutes, registerBudgetRoutes, registerChannelRoutes, registerContentRoutes, registerConversationRoutes, registerEgressRoutes, registerIdentityRoutes, registerImageGenerationRoutes, registerJobRoutes, registerVendorContractRoutes, registerVideoRoutes, registerMediaRoutes, registerProjectRoutes, registerSkillRoutes, registerShotAdoptionRoutes, registerCutTimelineRoutes } from './routes/index.js';
+import { registerAssetGovernanceRoutes, registerBudgetRoutes, registerChannelRoutes, registerContentRoutes, registerConversationRoutes, registerEgressRoutes, registerIdentityRoutes, registerImageGenerationRoutes, registerJobRoutes, registerVendorContractRoutes, registerVideoRoutes, registerMediaRoutes, registerProjectRoutes, registerSkillRoutes, registerShotAdoptionRoutes, registerCutTimelineRoutes, registerRenderRoutes } from './routes/index.js';
 import { registerAuthHook } from './auth.js';
 import type { StreamFn } from '@earendil-works/pi-agent-core';
 
@@ -30,6 +30,8 @@ export interface AppOptions {
   planningStreamFn?: StreamFn;
   /** Test hook: receives every already-scrubbed log line written by the logger. */
   logSink?: { write(line: string): void };
+  /** P3-09 render engine overrides (binary paths, process runner for tests). */
+  render?: { ffmpegPath?: string | undefined; ffprobePath?: string | undefined; timeoutMs?: number | undefined; runProcess?: import('./domain/render-engine.js').RenderProcessRunner | undefined; mp4Runner?: import('./domain/render.js').RenderServiceOptions['mp4Runner'] | undefined };
 }
 
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
@@ -144,6 +146,10 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     registerVideoRoutes(app, options.database, secretBox);
     registerShotAdoptionRoutes(app, options.database);
     registerCutTimelineRoutes(app, options.database);
+    registerRenderRoutes(app, options.database, {
+      ...(options.mediaStore === undefined ? {} : { mediaStore: options.mediaStore }),
+      ...(options.render ?? {}),
+    });
     registerVendorContractRoutes(app, options.database, secretBox);
     registerSkillRoutes(app, options.database);
     registerConversationRoutes(app, options.database, secretBox, { ...(options.planningStreamFn === undefined ? {} : { planningStreamFn: options.planningStreamFn }) });

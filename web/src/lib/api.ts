@@ -3,7 +3,7 @@ import type {
   AuthSession, BatchConfirmation, BatchProgress, BudgetExceededDetails, BudgetSummary, CompiledPlan,
   Capability, CapabilityStatus, Channel, ContractDefinitions, ContractMatrix, ContractRun,
   AdoptCandidateRequest, AdoptCandidateResult, Conversation, ConversationEvent, CreateImageGenerationRequest, Episode, EventPage, FreshnessReport, FrozenQuote, ImageCapabilityList, ImageGeneration, MeEnvelope, Message, ProShotList, ShotAdoptionState,
-  CreateCutRevisionRequest, CutRevision, CutState, DraftAttempt, DraftValidationResult, MediaManifest, Plan, PlanningEnvelope, Project, ProjectEventPage, RunContractRequest, RunContractResult, ScriptRevision, Shot, ShotRevision, Skill, Turn,
+  CreateCutRevisionRequest, CreateRenderRequest, CutRevision, CutState, DraftAttempt, DraftValidationResult, MediaManifest, Plan, PlanningEnvelope, Project, ProjectEventPage, Render, RenderList, RunContractRequest, RunContractResult, ScriptRevision, Shot, ShotRevision, Skill, Turn,
 } from './types';
 
 /**
@@ -433,6 +433,28 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
     });
     if (!response.ok) throw new ApiError(response.status, 'SRT_EXPORT_FAILED', '无法导出字幕（' + response.status + '）', '', null);
     return response.text();
+  },
+
+  /** P3-09 render exports. */
+  async renders(projectId: string): Promise<RenderList> {
+    return request<RenderList>('/v1/projects/' + projectId + '/renders');
+  },
+
+  async render(projectId: string, renderId: string): Promise<Render> {
+    return request<Render>('/v1/projects/' + projectId + '/renders/' + renderId);
+  },
+
+  async createRender(projectId: string, input: CreateRenderRequest): Promise<Render> {
+    return request<Render>('/v1/projects/' + projectId + '/renders', { method: 'POST', body: input });
+  },
+
+  /** Downloads a render output with the bearer token; used for blob URLs and save-as. */
+  async renderOutputBlob(projectId: string, renderId: string, outputId: string): Promise<Blob> {
+    const response = await fetch('/v1/projects/' + projectId + '/renders/' + renderId + '/outputs/' + outputId + '/content', {
+      headers: token === null ? {} : { authorization: 'Bearer ' + token },
+    });
+    if (!response.ok) throw new ApiError(response.status, 'RENDER_OUTPUT_FETCH_FAILED', '无法读取渲染产物（' + response.status + '）', '', null);
+    return response.blob();
   },
 
   async cutManifest(projectId: string, revisionId: string): Promise<MediaManifest> {

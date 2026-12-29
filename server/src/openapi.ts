@@ -1009,6 +1009,55 @@ export function buildOpenApi(version: string) {
           },
         },
       },
+      '/v1/projects/{projectId}/renders': {
+        get: {
+          operationId: 'listRenders',
+          summary: 'Render history for a project, newest first, with status, output count and report verdict.',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'Render snapshots', content: json('RenderList') },
+            '404': { description: 'Project not found', content: json('ErrorEnvelope') },
+          },
+        },
+        post: {
+          operationId: 'createRender',
+          summary: 'Freeze the selected (or latest) cut revision and render it: real ffmpeg MP4 probed against the plan, or a portable project package ZIP with manifest, SRT, project.json and media.',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          requestBody: { required: true, content: json('CreateRenderRequest') },
+          responses: {
+            '201': { description: 'Render snapshot with outputs and report (status may be failed with RENDER_* details)', content: json('Render') },
+            '400': { description: 'RENDER_INVALID or RENDER_REVISION_REQUIRED', content: json('ErrorEnvelope') },
+            '403': { description: 'FORBIDDEN: content_write is required', content: json('ErrorEnvelope') },
+            '404': { description: 'CUT_REVISION_NOT_FOUND', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/renders/{renderId}': {
+        get: {
+          operationId: 'getRender',
+          summary: 'One render snapshot with its immutable outputs and probe report.',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }, { name: 'renderId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'Render snapshot', content: json('Render') },
+            '404': { description: 'RENDER_NOT_FOUND', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/renders/{renderId}/outputs/{outputId}/content': {
+        get: {
+          operationId: 'downloadRenderOutput',
+          summary: 'Download one render output. MP4 and package downloads need file_download; SRT and manifest need read.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'renderId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'outputId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          responses: {
+            '200': { description: 'Output bytes (Content-Type of the output, X-Content-Checksum header)', content: { 'application/octet-stream': { schema: { type: 'string', format: 'binary' } } } },
+            '404': { description: 'RENDER_OUTPUT_NOT_FOUND', content: json('ErrorEnvelope') },
+          },
+        },
+      },
       '/v1/projects/{projectId}/pro-shots': {
         get: {
           operationId: 'listProShots',
@@ -3861,6 +3910,68 @@ export function buildOpenApi(version: string) {
             fpsNum: { type: 'integer', minimum: 1 }, fpsDen: { type: 'integer', minimum: 1 }, totalFrames: { type: 'integer', minimum: 0 }, durationMs: { type: 'integer', minimum: 0 },
             clips: { type: 'array', items: { $ref: '#/components/schemas/MediaManifestClip' } },
             cues: { type: 'array', items: { $ref: '#/components/schemas/MediaManifestCue' } },
+          },
+        },
+        RenderOutput: {
+          type: 'object', additionalProperties: false,
+          required: ['id', 'renderId', 'kind', 'name', 'contentType', 'byteSize', 'checksum', 'createdAt'],
+          properties: {
+            id: { type: 'string' }, renderId: { type: 'string' },
+            kind: { type: 'string', enum: ['mp4', 'srt', 'manifest_json', 'project_json', 'package'] },
+            name: { type: 'string' }, contentType: { type: 'string' }, byteSize: { type: 'integer', minimum: 1 },
+            checksum: { type: 'string' }, createdAt: { type: 'string' },
+          },
+        },
+        RenderReport: {
+          type: 'object', additionalProperties: false,
+          required: ['id', 'renderId', 'status', 'probedFrames', 'probedDurationMs', 'expectedFrames', 'expectedDurationMs', 'hasAudio', 'width', 'height', 'fpsNum', 'fpsDen', 'checksum', 'details', 'createdAt'],
+          properties: {
+            id: { type: 'string' }, renderId: { type: 'string' }, status: { type: 'string', enum: ['passed', 'warning', 'failed'] },
+            probedFrames: { type: 'integer', minimum: 0 }, probedDurationMs: { type: 'integer', minimum: 0 },
+            expectedFrames: { type: 'integer', minimum: 0 }, expectedDurationMs: { type: 'integer', minimum: 0 },
+            hasAudio: { type: 'boolean' }, width: { type: 'integer', minimum: 0 }, height: { type: 'integer', minimum: 0 },
+            fpsNum: { type: 'integer', minimum: 1 }, fpsDen: { type: 'integer', minimum: 1 }, checksum: { type: 'string' },
+            details: { type: 'object' }, createdAt: { type: 'string' },
+          },
+        },
+        Render: {
+          type: 'object', additionalProperties: false,
+          required: ['id', 'projectId', 'cutRevisionId', 'cutRevisionNo', 'kind', 'status', 'format', 'fpsNum', 'fpsDen', 'width', 'height', 'totalFrames', 'durationMs', 'burnSubtitles', 'snapshot', 'errorCode', 'errorMessage', 'createdBy', 'createdAt', 'startedAt', 'completedAt', 'outputs', 'report'],
+          properties: {
+            id: { type: 'string' }, projectId: { type: 'string' }, cutRevisionId: { type: ['string', 'null'] }, cutRevisionNo: { type: 'integer', minimum: 1 },
+            kind: { type: 'string', enum: ['review', 'delivery'] }, status: { type: 'string', enum: ['pending', 'running', 'succeeded', 'failed'] },
+            format: { type: 'string', enum: ['mp4', 'package'] },
+            fpsNum: { type: 'integer', minimum: 1 }, fpsDen: { type: 'integer', minimum: 1 }, width: { type: 'integer', minimum: 1 }, height: { type: 'integer', minimum: 1 },
+            totalFrames: { type: 'integer', minimum: 0 }, durationMs: { type: 'integer', minimum: 0 }, burnSubtitles: { type: 'boolean' },
+            snapshot: { type: 'object' }, errorCode: { type: ['string', 'null'] }, errorMessage: { type: ['string', 'null'] },
+            createdBy: { type: ['string', 'null'] }, createdAt: { type: 'string' }, startedAt: { type: ['string', 'null'] }, completedAt: { type: ['string', 'null'] },
+            outputs: { type: 'array', items: { $ref: '#/components/schemas/RenderOutput' } },
+            report: { anyOf: [{ $ref: '#/components/schemas/RenderReport' }, { type: 'null' }] },
+          },
+        },
+        RenderSummary: {
+          type: 'object', additionalProperties: false,
+          required: ['id', 'cutRevisionId', 'cutRevisionNo', 'kind', 'status', 'format', 'width', 'height', 'fpsNum', 'fpsDen', 'totalFrames', 'durationMs', 'burnSubtitles', 'errorCode', 'createdAt', 'completedAt', 'outputCount', 'reportStatus'],
+          properties: {
+            id: { type: 'string' }, cutRevisionId: { type: ['string', 'null'] }, cutRevisionNo: { type: 'integer', minimum: 1 },
+            kind: { type: 'string', enum: ['review', 'delivery'] }, status: { type: 'string', enum: ['pending', 'running', 'succeeded', 'failed'] },
+            format: { type: 'string', enum: ['mp4', 'package'] },
+            width: { type: 'integer', minimum: 1 }, height: { type: 'integer', minimum: 1 }, fpsNum: { type: 'integer', minimum: 1 }, fpsDen: { type: 'integer', minimum: 1 },
+            totalFrames: { type: 'integer', minimum: 0 }, durationMs: { type: 'integer', minimum: 0 }, burnSubtitles: { type: 'boolean' },
+            errorCode: { type: ['string', 'null'] }, createdAt: { type: 'string' }, completedAt: { type: ['string', 'null'] },
+            outputCount: { type: 'integer', minimum: 0 }, reportStatus: { type: ['string', 'null'], enum: ['passed', 'warning', 'failed', null] },
+          },
+        },
+        RenderList: {
+          type: 'object', additionalProperties: false,
+          required: ['renders'],
+          properties: { renders: { type: 'array', items: { $ref: '#/components/schemas/RenderSummary' } } },
+        },
+        CreateRenderRequest: {
+          type: 'object', additionalProperties: false,
+          properties: {
+            revisionId: { type: ['string', 'null'] }, kind: { type: 'string', enum: ['review', 'delivery'] }, format: { type: 'string', enum: ['mp4', 'package'] },
+            width: { type: 'integer', minimum: 16, maximum: 8192 }, height: { type: 'integer', minimum: 16, maximum: 8192 }, burnSubtitles: { type: 'boolean' },
           },
         },
         JobCharge: {

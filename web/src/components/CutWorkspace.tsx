@@ -7,6 +7,7 @@ import {
   draftFromShot, draftLayout, effectiveDuration, layoutTotalFrames, manifestSummary, moveClip, revisionRows, shortageOf,
   type CueDraft, type CutClipDraft,
 } from '../lib/timeline';
+import { RenderPanel } from './RenderPanel';
 import { useStudio } from '../state/store';
 import type { CutRevision, MediaManifest, Shot } from '../lib/types';
 
@@ -430,6 +431,12 @@ export function CutWorkspace({ projectId }: { projectId: string }): JSX.Element 
               <p className="hint">字幕 {manifest.cues.length} 条 · 总 {manifest.durationMs} ms（{cutSeconds(manifest.totalFrames, manifest.fpsNum, manifest.fpsDen)}）</p>
             </div>
           )}
+
+          <RenderPanel
+            projectId={projectId}
+            latestRevisionNo={displayedRevision?.revisionNo ?? null}
+            revisions={cut.data?.revisions ?? []}
+          />
         </aside>
       </div>
     </div>
