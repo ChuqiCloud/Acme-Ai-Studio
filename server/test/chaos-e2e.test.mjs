@@ -992,9 +992,11 @@ test('postgres: P5-03 concurrent confirm and cross-tenant isolation invariants h
         method: 'POST', url: '/v1/projects/' + p1.id + '/budget/confirm', headers: { 'idempotency-key': 'pg-k-' + i }, payload: { quoteId: qid },
       })));
       const createdCount = results.filter((r) => r.statusCode === 201).length;
-      assert.equal(createdCount, 3, 'at most 3 x 30 = 90 fits in budget 100; expected 3 holds, got ' + createdCount + ' statuses=' + JSON.stringify(results.map((r) => r.statusCode)));
+      // Cost is statistics-only: project budget never blocks concurrent confirmations (all 10 holds succeed).
+      assert.equal(createdCount, 10, 'all 10 concurrent confirmations succeed regardless of budget 100; statuses=' + JSON.stringify(results.map((r) => r.statusCode)));
       const sum = await getBudgetSummary(db, p1.id);
-      assert.equal(sum.committed, 90);
+      assert.equal(sum.committed, 300);
+      assert.equal(sum.available, -200, 'over-budget balance is reported truthfully as negative reference');
       // Cross-project quote confirm on p2 with p1 quote ids is rejected (never crosses project).
       for (const qid of quotes) {
         const r = await inject({ method: 'POST', url: '/v1/projects/' + p2.id + '/budget/confirm', headers: { 'idempotency-key': 'pg-cross-' + qid }, payload: { quoteId: qid } });

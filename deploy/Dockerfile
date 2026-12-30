@@ -16,7 +16,8 @@ ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     PORT=8787 \
     WORKER_ENABLED=1 \
-    MEDIA_STORAGE_DIR=/data/media
+    MEDIA_STORAGE_DIR=/data/media \
+    SECRET_KEY_FILE=/data/master.key
 WORKDIR /app
 COPY --from=build --chown=node:node /app/package.json ./package.json
 COPY --from=build --chown=node:node /app/node_modules ./node_modules
