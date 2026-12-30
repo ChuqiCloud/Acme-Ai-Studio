@@ -67,6 +67,8 @@ export interface ReviewAnnotationRecord {
   authorUsername: string | null;
   authorDisplayName: string | null;
   createdAt: string;
+  /** Client-generated idempotency key of an offline draft; null for web/API calls without one. */
+  clientAnnotationId: string | null;
   /** True when the current adoption pointer of the annotated shot no longer matches the anchor. */
   stale: boolean;
   /** Current photometric version of the annotated candidate, or null for cut annotations. */
@@ -89,6 +91,8 @@ export interface ReviewDecisionRecord {
   decidedByUsername: string | null;
   decidedByDisplayName: string | null;
   createdAt: string;
+  /** Client-generated idempotency key of an offline draft; null for web/API calls without one. */
+  clientDecisionId: string | null;
   /** True when the shot's adoption pointer moved after this decision was recorded. */
   stale: boolean;
 }
@@ -143,6 +147,7 @@ interface AnnotationRow {
   shot_id: string | null; candidate_id: string | null; candidate_version: number | string | null; source_frame: number | string | null;
   cut_revision_id: string | null; cut_revision_no: number | string | null; sequence_frame: number | string | null;
   body: string; blocking: number | boolean; author_user_id: string | null; created_at: string | Date;
+  client_annotation_id?: string | null;
   author_username?: string | null; author_display_name?: string | null;
 }
 
@@ -150,6 +155,7 @@ interface DecisionRow {
   id: string; project_id: string; shot_id: string; candidate_id: string; candidate_version: number | string;
   decision: string; reason: string; adoption_id: string | null; sequence: number | string;
   decided_by: string | null; created_at: string | Date;
+  client_decision_id?: string | null;
   decided_username?: string | null; decided_display_name?: string | null;
 }
 
@@ -202,6 +208,7 @@ function mapDecision(row: DecisionRow): ReviewDecisionRecord {
     decidedByUsername: row.decided_username ?? '',
     decidedByDisplayName: row.decided_display_name ?? '',
     createdAt: iso(row.created_at),
+    clientDecisionId: row.client_decision_id ?? null,
     stale: false,
   };
 }
@@ -295,6 +302,39 @@ function requireInteger(value: unknown, field: string, min: number, max: number)
 function requireBoolean(value: unknown, field: string): boolean {
   if (typeof value !== 'boolean') throw new DomainError('VALIDATION_FAILED', field + ' must be a boolean', { code: 'REVIEW_INVALID', field });
   return value;
+}
+
+const MAX_CLIENT_KEY = 200;
+
+/** P4-04: caller-generated idempotency key from an offline draft; null when absent. */
+function normalizeClientKey(value: unknown, field: string): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'string') {
+    throw new DomainError('VALIDATION_FAILED', field + ' must be a string', { code: 'REVIEW_INVALID', field });
+  }
+  const key = value.trim();
+  if (key.length === 0 || key.length > MAX_CLIENT_KEY) {
+    throw new DomainError('VALIDATION_FAILED', field + ' must be 1..' + MAX_CLIENT_KEY + ' characters', { code: 'REVIEW_INVALID', field });
+  }
+  return key;
+}
+
+/** P4-04: optional positive integer a candidate/latest version must match. */
+function optionalPositiveInteger(value: unknown, field: string): number | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
+    throw new DomainError('VALIDATION_FAILED', field + ' must be a positive integer', { code: 'REVIEW_INVALID', field });
+  }
+  return value;
+}
+
+/** Number of generation links of a shot, i.e. its newest candidate version (0 when none). */
+async function latestCandidateVersion(tx: DbExecutor, projectId: string, shotId: string): Promise<number> {
+  const row = await tx.query<{ n: number | string | null }>(
+    'SELECT COUNT(*) AS n FROM shot_generation WHERE shot_id = ? AND project_id = ?',
+    [shotId, projectId],
+  );
+  return toNumber(row.rows[0]?.n ?? 0);
 }
 
 /**
@@ -392,7 +432,24 @@ export interface CreateAnnotationInput {
   blocking?: unknown;
   /** Optional optimistic check: when given it must match the shot's current adoption pointer id. */
   expectedAdoptionId?: unknown;
+  /** P4-04 offline drafts: optional integer the candidate version must match. */
+  expectedCandidateVersion?: unknown;
+  /** P4-04 offline drafts: optional integer the shot's newest candidate version must match. */
+  expectedLatestCandidateVersion?: unknown;
+  /** P4-04 offline drafts: caller-generated idempotency key; a matching retry returns the original row. */
+  clientAnnotationId?: unknown;
   now?: Date;
+}
+
+/**
+ * True for a unique-constraint violation from either driver (PostgreSQL 23505, SQLite message).
+ * Used by P4-04 idempotent review writes to turn a concurrent same-key insert into a replay.
+ */
+function isUniqueViolation(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  if ((error as { code?: unknown }).code === '23505') return true;
+  const message = (error as { message?: unknown }).message;
+  return typeof message === 'string' && /UNIQUE constraint failed|duplicate key value/i.test(message);
 }
 
 /**
@@ -400,13 +457,20 @@ export interface CreateAnnotationInput {
  * candidate (with its version number and source frame) or a saved cut revision (number and
  * sequence frame). With expectedAdoptionId the call fails with REVIEW_VERSION_CHANGED when the
  * shot's adoption pointer moved, so a stale reviewer is asked to re-check first.
+ *
+ * P4-04 offline drafts: clientAnnotationId is an idempotency key generated once on the phone.
+ * A retry with the same key and the same content returns the original annotation with
+ * replayed=true and sends no second notification; the same key with different content is a 409.
+ * expectedCandidateVersion / expectedLatestCandidateVersion pin the version the draft was
+ * written against; a moved version is 409 REVIEW_VERSION_CHANGED and the server never silently
+ * attaches the draft to a newer version.
  */
 export async function createReviewAnnotation(
   db: Database,
   actor: Actor,
   projectId: string,
   input: CreateAnnotationInput,
-): Promise<{ annotation: ReviewAnnotationRecord; notificationIds: string[] }> {
+): Promise<{ annotation: ReviewAnnotationRecord; notificationIds: string[]; replayed: boolean }> {
   await requireProjectPermission(db, actor, projectId, 'review_write');
   const scope = input.scope;
   if (scope !== 'candidate' && scope !== 'cut') {
@@ -414,9 +478,43 @@ export async function createReviewAnnotation(
   }
   const body = normalizeBody(input.body, 'body');
   const blocking = input.blocking === undefined ? false : requireBoolean(input.blocking, 'blocking');
+  const clientAnnotationId = normalizeClientKey(input.clientAnnotationId, 'clientAnnotationId');
+  const expectedCandidateVersion = optionalPositiveInteger(input.expectedCandidateVersion, 'expectedCandidateVersion');
+  const expectedLatestCandidateVersion = optionalPositiveInteger(input.expectedLatestCandidateVersion, 'expectedLatestCandidateVersion');
   const now = input.now ?? new Date();
   const nowIso = now.toISOString();
-  return db.transaction(async (tx) => {
+
+  const findReplay = async (tx: DbExecutor): Promise<{ annotation: ReviewAnnotationRecord; notificationIds: string[]; replayed: boolean } | null> => {
+    if (clientAnnotationId === null) return null;
+    const existing = await tx.query<AnnotationRow>(
+      'SELECT a.*, u.username AS author_username, u.display_name AS author_display_name FROM review_annotation a ' +
+        'LEFT JOIN app_user u ON u.id = a.author_user_id WHERE a.project_id = ? AND a.author_user_id = ? AND a.client_annotation_id = ?',
+      [projectId, actor.userId, clientAnnotationId],
+    );
+    const row = existing.rows[0];
+    if (row === undefined) return null;
+    const record = await readAnnotation(tx, projectId, row.id);
+    if (record === null) throw new DomainError('INTERNAL_ERROR', 'annotation was not returned');
+    const same = row.scope === scope
+      && row.body === body
+      && (row.blocking === true || toNumber(row.blocking) === 1) === blocking
+      && (scope === 'candidate'
+        ? row.shot_id === (typeof input.shotId === 'string' ? input.shotId.trim() : null)
+          && row.candidate_id === (typeof input.candidateId === 'string' ? input.candidateId.trim() : null)
+          && nullableNumber(row.source_frame) === (typeof input.sourceFrame === 'number' ? input.sourceFrame : null)
+        : row.cut_revision_id === (typeof input.cutRevisionId === 'string' ? input.cutRevisionId.trim() : null)
+          && nullableNumber(row.sequence_frame) === (typeof input.sequenceFrame === 'number' ? input.sequenceFrame : null));
+    if (!same) {
+      throw new DomainError('CONFLICT', 'this clientAnnotationId was already used for a different annotation', {
+        code: 'REVIEW_IDEMPOTENCY_KEY_REUSED', clientAnnotationId,
+      });
+    }
+    return { annotation: record, notificationIds: [], replayed: true };
+  };
+
+  const run = () => db.transaction(async (tx) => {
+    const replay = await findReplay(tx);
+    if (replay !== null) return replay;
     const maxRow = await tx.query<{ m: number | string | null }>('SELECT MAX(ord) AS m FROM review_annotation WHERE project_id = ?', [projectId]);
     const ord = toNumber(maxRow.rows[0]?.m ?? 0) + 1;
     const id = randomUUID();
@@ -439,6 +537,21 @@ export async function createReviewAnnotation(
           code: 'REVIEW_INVALID', field: 'sourceFrame', sourceFrames: shot.durationFrames,
         });
       }
+      // P4-04 offline drafts: the draft pins the candidate version and the shot's newest version
+      // it was written against. If either moved, refuse instead of silently re-anchoring.
+      if (expectedCandidateVersion !== null && candidate.version !== expectedCandidateVersion) {
+        throw new DomainError('CONFLICT', 'the candidate version changed since this draft was written', {
+          code: 'REVIEW_VERSION_CHANGED', shotId, candidateId, expectedCandidateVersion, currentCandidateVersion: candidate.version,
+        });
+      }
+      if (expectedLatestCandidateVersion !== null) {
+        const latestVersion = await latestCandidateVersion(tx, projectId, shotId);
+        if (latestVersion !== expectedLatestCandidateVersion) {
+          throw new DomainError('CONFLICT', 'the shot has a newer candidate version since this draft was written', {
+            code: 'REVIEW_VERSION_CHANGED', shotId, candidateId, expectedLatestCandidateVersion, currentLatestCandidateVersion: latestVersion,
+          });
+        }
+      }
       const adoption = await currentAdoption(tx, projectId, shotId);
       if (input.expectedAdoptionId !== undefined) {
         if (input.expectedAdoptionId !== null && typeof input.expectedAdoptionId !== 'string') {
@@ -453,9 +566,9 @@ export async function createReviewAnnotation(
         }
       }
       await tx.query(
-        'INSERT INTO review_annotation (id, project_id, ord, scope, shot_id, candidate_id, candidate_version, source_frame, body, blocking, author_user_id, created_at) ' +
-          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        [id, projectId, ord, 'candidate', shotId, candidateId, candidate.version, sourceFrame, body, blocking ? 1 : 0, actor.userId, nowIso],
+        'INSERT INTO review_annotation (id, project_id, ord, scope, shot_id, candidate_id, candidate_version, source_frame, body, blocking, author_user_id, client_annotation_id, created_at) ' +
+          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [id, projectId, ord, 'candidate', shotId, candidateId, candidate.version, sourceFrame, body, blocking ? 1 : 0, actor.userId, clientAnnotationId, nowIso],
       );
       notifyShotId = shotId;
       notificationPayload = {
@@ -473,9 +586,9 @@ export async function createReviewAnnotation(
       }
       const sequenceFrame = requireInteger(input.sequenceFrame, 'sequenceFrame', 0, revision.totalFrames - 1);
       await tx.query(
-        'INSERT INTO review_annotation (id, project_id, ord, scope, cut_revision_id, cut_revision_no, sequence_frame, body, blocking, author_user_id, created_at) ' +
-          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        [id, projectId, ord, 'cut', revision.id, revision.revisionNo, sequenceFrame, body, blocking ? 1 : 0, actor.userId, nowIso],
+        'INSERT INTO review_annotation (id, project_id, ord, scope, cut_revision_id, cut_revision_no, sequence_frame, body, blocking, author_user_id, client_annotation_id, created_at) ' +
+          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [id, projectId, ord, 'cut', revision.id, revision.revisionNo, sequenceFrame, body, blocking ? 1 : 0, actor.userId, clientAnnotationId, nowIso],
       );
       notificationPayload = { cutRevisionId: revision.id, cutRevisionNo: revision.revisionNo, sequenceFrame, blocking, annotationId: id };
     }
@@ -495,8 +608,20 @@ export async function createReviewAnnotation(
     });
     const record = await readAnnotation(tx, projectId, id);
     if (record === null) throw new DomainError('INTERNAL_ERROR', 'annotation was not returned');
-    return { annotation: record, notificationIds };
+    return { annotation: record, notificationIds, replayed: false };
   });
+
+  // A concurrent retry with the same key can slip past the in-transaction lookup and hit the
+  // unique index; the entire first attempt is rolled back by then, so a second read sees it.
+  try {
+    return await run();
+  } catch (error) {
+    if (clientAnnotationId !== null && isUniqueViolation(error)) {
+      const replay = await db.transaction((tx) => findReplay(tx));
+      if (replay !== null) return replay;
+    }
+    throw error;
+  }
 }
 
 function candidateMaxSourceFrame(durationFrames: number): number {
@@ -577,6 +702,7 @@ async function listAnnotations(
       authorUsername: row.author_username ?? '',
       authorDisplayName: row.author_display_name ?? '',
       createdAt: iso(row.created_at),
+      clientAnnotationId: row.client_annotation_id ?? null,
       stale,
       currentCandidateVersion: currentVersion,
       candidateAdopted,
@@ -591,6 +717,12 @@ export interface DecideReviewInput {
   reason?: unknown;
   /** The adoption pointer the reviewer looked at; a moved pointer is refused with REVIEW_VERSION_CHANGED. */
   expectedAdoptionId?: unknown;
+  /** P4-04 offline drafts: optional integer the candidate version must match. */
+  expectedCandidateVersion?: unknown;
+  /** P4-04 offline drafts: optional integer the shot's newest candidate version must match. */
+  expectedLatestCandidateVersion?: unknown;
+  /** P4-04 offline drafts: caller-generated idempotency key; a matching retry returns the original row. */
+  clientDecisionId?: unknown;
   now?: Date;
 }
 
@@ -600,6 +732,12 @@ export interface DecideReviewInput {
  * pointer has moved (or the candidate is no longer the adopted one while the reviewer expected
  * it to be), the call fails with 409 REVIEW_VERSION_CHANGED and the caller must re-compare.
  * A later decision never changes an older row; history stays.
+ *
+ * P4-04 offline drafts: clientDecisionId is an idempotency key generated once on the phone.
+ * A retry with the same key and the same content returns the original decision with
+ * replayed=true and sends no second notification; the same key with different content is a
+ * 409 REVIEW_IDEMPOTENCY_KEY_REUSED. expectedCandidateVersion / expectedLatestCandidateVersion
+ * pin the version the draft was written against; a moved version is 409 REVIEW_VERSION_CHANGED.
  */
 export async function decideReview(
   db: Database,
@@ -607,7 +745,7 @@ export async function decideReview(
   projectId: string,
   shotId: string,
   input: DecideReviewInput,
-): Promise<{ decision: ReviewDecisionRecord; decisions: ReviewDecisionRecord[]; state: ShotReviewSummary; notificationIds: string[] }> {
+): Promise<{ decision: ReviewDecisionRecord; decisions: ReviewDecisionRecord[]; state: ShotReviewSummary; notificationIds: string[]; replayed: boolean }> {
   await requireProjectPermission(db, actor, projectId, 'review_write');
   if (typeof input.candidateId !== 'string' || input.candidateId.trim().length === 0) {
     throw new DomainError('VALIDATION_FAILED', 'candidateId is required', { code: 'REVIEW_INVALID', field: 'candidateId' });
@@ -621,15 +759,54 @@ export async function decideReview(
   if (decision === 'rejected' && reason.length === 0) {
     throw new DomainError('VALIDATION_FAILED', 'a rejected decision needs a reason', { code: 'REVIEW_INVALID', field: 'reason' });
   }
+  const clientDecisionId = normalizeClientKey(input.clientDecisionId, 'clientDecisionId');
+  const expectedCandidateVersion = optionalPositiveInteger(input.expectedCandidateVersion, 'expectedCandidateVersion');
+  const expectedLatestCandidateVersion = optionalPositiveInteger(input.expectedLatestCandidateVersion, 'expectedLatestCandidateVersion');
   const now = input.now ?? new Date();
   const nowIso = now.toISOString();
-  return db.transaction(async (tx) => {
+
+  const findReplay = async (tx: DbExecutor): Promise<{ decision: ReviewDecisionRecord; decisions: ReviewDecisionRecord[]; state: ShotReviewSummary; notificationIds: string[]; replayed: boolean } | null> => {
+    if (clientDecisionId === null) return null;
+    const existing = await tx.query<DecisionRow>(
+      'SELECT * FROM review_decision WHERE project_id = ? AND decided_by = ? AND client_decision_id = ?',
+      [projectId, actor.userId, clientDecisionId],
+    );
+    const row = existing.rows[0];
+    if (row === undefined) return null;
+    const same = row.shot_id === shotId && row.candidate_id === candidateId && row.decision === decision && row.reason === reason;
+    if (!same) {
+      throw new DomainError('CONFLICT', 'this clientDecisionId was already used for a different decision', {
+        code: 'REVIEW_IDEMPOTENCY_KEY_REUSED', clientDecisionId,
+      });
+    }
+    const summary = await buildShotReviewSummary(tx, projectId, projectId, shotId);
+    const record = summary.decisions.find((d) => d.id === row.id);
+    if (record === undefined) throw new DomainError('INTERNAL_ERROR', 'review decision was not returned');
+    return { decision: record, decisions: summary.decisions, state: summary, notificationIds: [], replayed: true };
+  };
+
+  const run = () => db.transaction(async (tx) => {
+    const replay = await findReplay(tx);
+    if (replay !== null) return replay;
     const shot = await requireShot(tx, projectId, shotId);
     const candidate = await readCandidate(tx, projectId, shotId, candidateId);
     if (candidate.status !== 'ready') {
       throw new DomainError('VALIDATION_FAILED', 'only a ready candidate can receive a review decision', {
         code: 'CANDIDATE_NOT_READY', candidateId, status: candidate.status,
       });
+    }
+    if (expectedCandidateVersion !== null && candidate.version !== expectedCandidateVersion) {
+      throw new DomainError('CONFLICT', 'the candidate version changed since this draft was written', {
+        code: 'REVIEW_VERSION_CHANGED', shotId, candidateId, expectedCandidateVersion, currentCandidateVersion: candidate.version,
+      });
+    }
+    if (expectedLatestCandidateVersion !== null) {
+      const latestVersion = await latestCandidateVersion(tx, projectId, shotId);
+      if (latestVersion !== expectedLatestCandidateVersion) {
+        throw new DomainError('CONFLICT', 'the shot has a newer candidate version since this draft was written', {
+          code: 'REVIEW_VERSION_CHANGED', shotId, candidateId, expectedLatestCandidateVersion, currentLatestCandidateVersion: latestVersion,
+        });
+      }
     }
     const adoption = await currentAdoption(tx, projectId, shotId);
     if (input.expectedAdoptionId !== undefined) {
@@ -649,9 +826,9 @@ export async function decideReview(
     const sequence = toNumber(latest.rows[0]?.sequence ?? 0) + 1;
     const id = randomUUID();
     await tx.query(
-      'INSERT INTO review_decision (id, project_id, shot_id, candidate_id, candidate_version, decision, reason, adoption_id, sequence, decided_by, created_at) ' +
-        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      [id, projectId, shotId, candidateId, candidate.version, decision, reason, adoption?.id ?? null, sequence, actor.userId, nowIso],
+      'INSERT INTO review_decision (id, project_id, shot_id, candidate_id, candidate_version, decision, reason, adoption_id, sequence, decided_by, client_decision_id, created_at) ' +
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [id, projectId, shotId, candidateId, candidate.version, decision, reason, adoption?.id ?? null, sequence, actor.userId, clientDecisionId, nowIso],
     );
     const recipients = await notificationRecipients(tx, projectId, shotId, actor.userId);
     const notificationIds = await insertNotifications(tx, {
@@ -670,8 +847,18 @@ export async function decideReview(
     const summary = await buildShotReviewSummary(tx, projectId, projectId, shotId);
     const record = summary.decisions.find((row) => row.id === id);
     if (record === undefined) throw new DomainError('INTERNAL_ERROR', 'review decision was not returned');
-    return { decision: record, decisions: summary.decisions, state: summary, notificationIds };
+    return { decision: record, decisions: summary.decisions, state: summary, notificationIds, replayed: false };
   });
+
+  try {
+    return await run();
+  } catch (error) {
+    if (clientDecisionId !== null && isUniqueViolation(error)) {
+      const replay = await db.transaction((tx) => findReplay(tx));
+      if (replay !== null) return replay;
+    }
+    throw error;
+  }
 }
 
 async function buildShotReviewSummary(tx: DbExecutor, projectId: string, _p: string, shotId: string): Promise<ShotReviewSummary> {

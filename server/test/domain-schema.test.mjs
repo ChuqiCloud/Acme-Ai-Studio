@@ -25,7 +25,7 @@ async function runContract(label, ctx) {
   };
 
   const first = await ctx.migrate();
-  assert.deepEqual(first, ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity', '0005_p1_content', '0006_p1_media', '0007_p1_channels', '0008_p1_egress', '0009_p1_skills', '0010_p2_conversations', '0011_p2_plan_schema', '0012_p2_shot_scope', '0013_p2_frozen_quote', '0014_p2_requote', '0015_p2_batch', '0016_p2_agent_safety', '0017_p3_asset_governance', '0018_p3_image_generation', '0019_p3_video_adapters', '0020_p3_vendor_contracts', '0021_p3_shot_adoption', '0022_p3_cut_timeline', '0023_p3_render_export', '0024_p3_review', '0025_p3_skill_execution', '0026_p3_shot_overrides', '0027_p3_playable_prompts', '0028_p3_continuity_repair', '0029_p4_device_pairing'], label + ': first migration run');
+  assert.deepEqual(first, ['0001_init', '0002_p1_domain', '0003_p1_jobs', '0004_p1_identity', '0005_p1_content', '0006_p1_media', '0007_p1_channels', '0008_p1_egress', '0009_p1_skills', '0010_p2_conversations', '0011_p2_plan_schema', '0012_p2_shot_scope', '0013_p2_frozen_quote', '0014_p2_requote', '0015_p2_batch', '0016_p2_agent_safety', '0017_p3_asset_governance', '0018_p3_image_generation', '0019_p3_video_adapters', '0020_p3_vendor_contracts', '0021_p3_shot_adoption', '0022_p3_cut_timeline', '0023_p3_render_export', '0024_p3_review', '0025_p3_skill_execution', '0026_p3_shot_overrides', '0027_p3_playable_prompts', '0028_p3_continuity_repair', '0029_p4_device_pairing', '0030_p4_offline_review'], label + ': first migration run');
   const second = await ctx.migrate();
   assert.deepEqual(second, [], label + ': migrations are idempotent');
 
@@ -329,6 +329,13 @@ async function runContract(label, ctx) {
   await expectReject("INSERT INTO notification_read (notification_id, user_id, read_at) VALUES ('nt-1', 'u-gov', '2026-12-29T08:00:01.000Z')", [], /unique|duplicate|append-only/i);
   await expectReject("UPDATE notification_read SET read_at = '2026-12-29T08:00:02.000Z' WHERE notification_id = 'nt-1'", [], /append-only|immutable/i);
   await expectReject("DELETE FROM notification_read WHERE notification_id = 'nt-1'", [], /append-only|immutable/i);
+  // P4-04 offline drafts: client keys are unique per project + author, blank keys are refused.
+  await exec("INSERT INTO review_annotation (id, project_id, ord, scope, shot_id, candidate_id, candidate_version, source_frame, body, client_annotation_id, author_user_id) VALUES ('rna-off-1', 'p2', 6, 'candidate', 's-adopt', 'ic-ready', 1, 10, '离线批注', 'off-key-1', 'u-gov')");
+  await expectReject("INSERT INTO review_annotation (id, project_id, ord, scope, shot_id, candidate_id, candidate_version, source_frame, body, client_annotation_id, author_user_id) VALUES ('rna-off-2', 'p2', 7, 'candidate', 's-adopt', 'ic-ready', 1, 10, '不同内容', 'off-key-1', 'u-gov')", [], /unique|duplicate/i);
+  await expectReject("INSERT INTO review_annotation (id, project_id, ord, scope, shot_id, candidate_id, candidate_version, source_frame, body, client_annotation_id) VALUES ('rna-off-blank', 'p2', 8, 'candidate', 's-adopt', 'ic-ready', 1, 10, '空键', '   ')", [], /check|constraint/i);
+  await exec("INSERT INTO review_decision (id, project_id, shot_id, candidate_id, candidate_version, decision, reason, adoption_id, sequence, client_decision_id, decided_by) VALUES ('rvd-off-1', 'p2', 's-adopt', 'ic-ready', 1, 'approved', '', 'sa-1', 2, 'off-dec-1', 'u-gov')");
+  await expectReject("INSERT INTO review_decision (id, project_id, shot_id, candidate_id, candidate_version, decision, reason, adoption_id, sequence, client_decision_id, decided_by) VALUES ('rvd-off-2', 'p2', 's-adopt', 'ic-ready', 1, 'approved', '', 'sa-1', 3, 'off-dec-1', 'u-gov')", [], /unique|duplicate/i);
+  await expectReject("INSERT INTO review_decision (id, project_id, shot_id, candidate_id, candidate_version, decision, reason, adoption_id, sequence, client_decision_id) VALUES ('rvd-off-blank', 'p2', 's-adopt', 'ic-ready', 1, 'approved', '', 'sa-1', 4, '')", [], /check|constraint/i);
   if (dialect === 'sqlite') {
     await expectReject("INSERT OR REPLACE INTO review_annotation (id, project_id, ord, scope, shot_id, candidate_id, candidate_version, source_frame, body) VALUES ('rna-1', 'p2', 1, 'candidate', 's-adopt', 'ic-ready', 1, 10, 'x')", [], /append-only|immutable/i);
     await expectReject("INSERT OR REPLACE INTO review_decision (id, project_id, shot_id, candidate_id, candidate_version, decision, adoption_id, sequence) VALUES ('rvd-1', 'p2', 's-adopt', 'ic-ready', 1, 'approved', 'sa-1', 1)", [], /append-only|immutable/i);

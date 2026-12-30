@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, SafeAreaView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, Platform, Pressable, SafeAreaView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import * as Linking from 'expo-linking';
 import { createApiClient, type ApiClient } from './src/lib/api';
 import { parseDeepLink, type DeepLinkTarget } from './src/lib/deepLink';
 import { createSessionStore, type StoredSession } from './src/lib/sessionStore';
+import { loadPrivacyMode, savePrivacyMode } from './src/lib/privacy';
 import type { Project } from './src/lib/types';
 import { secureKeyValueStore } from './src/native/keyValue';
-import { configureNotifications, consumeInitialNotificationId, ensureNotificationPermission, onNotificationTap, presentNotification } from './src/native/notifications';
+import { configureNotifications, consumeInitialNotificationId, ensureNotificationPermission, onNotificationTap, presentNotification, setNotificationPrivacy } from './src/native/notifications';
+import { attachDraftQueueForUser, detachDraftQueue, draftQueue } from './src/state/drafts';
 import { SessionContext } from './src/state/session';
 import { NotificationsScreen } from './src/ui/NotificationsScreen';
 import { PairingScreen } from './src/ui/PairingScreen';
@@ -41,6 +43,8 @@ export default function App() {
   const [lastInstanceUrl, setLastInstanceUrl] = useState('');
   const [pendingTarget, setPendingTarget] = useState<DeepLinkTarget | null>(null);
   const [stack, setStack] = useState<Screen[]>([{ name: 'projects' }]);
+  const [privacyMode, setPrivacyMode] = useState(true);
+  const [draftCount, setDraftCount] = useState(0);
   const sessionRef = useRef<StoredSession | null>(null);
   sessionRef.current = session;
 
@@ -63,6 +67,8 @@ export default function App() {
     setSession(next);
     setApi(buildApi(next));
     setStack([{ name: 'projects' }]);
+    // Offline drafts are per user: bind the queue to this user's file before any screen loads.
+    void attachDraftQueueForUser(next.user.id);
     void ensureNotificationPermission();
   }, [buildApi, store]);
 
@@ -73,6 +79,7 @@ export default function App() {
       await client.logout();
     }
     await store.clear();
+    detachDraftQueue();
     sessionRef.current = null;
     setSession(null);
     setApi(null);
@@ -81,6 +88,7 @@ export default function App() {
 
   const expireSession = useCallback(async (): Promise<void> => {
     await store.clear();
+    detachDraftQueue();
     sessionRef.current = null;
     setSession(null);
     setApi(null);
@@ -93,17 +101,57 @@ export default function App() {
     void (async () => {
       const saved = await store.load(Date.now());
       const rememberedUrl = await store.loadInstanceUrl();
+      const privacy = await loadPrivacyMode(secureKeyValueStore);
       if (cancelled) return;
+      setPrivacyMode(privacy);
+      setNotificationPrivacy(privacy);
       if (rememberedUrl !== null) setLastInstanceUrl(rememberedUrl);
       if (saved !== null) {
         sessionRef.current = saved;
         setSession(saved);
         setApi(buildApi(saved));
+        void attachDraftQueueForUser(saved.user.id);
       }
       setBooting(false);
     })();
     return () => { cancelled = true; };
   }, [buildApi, store]);
+
+  // P4-04: keep a pending-draft counter in the topbar and sync pending drafts on resume.
+  useEffect(() => {
+    const off = draftQueue.subscribe((drafts) => setDraftCount(drafts.filter((d) => d.status !== 'failed').length));
+    return off;
+  }, []);
+
+  useEffect(() => {
+    if (api === null || session === null) return;
+    let cancelled = false;
+    const run = async (): Promise<void> => {
+      await draftQueue.ensureLoaded();
+      if (cancelled) return;
+      const hasPending = draftQueue.list().some((d) => d.status === 'pending');
+      if (!hasPending) return;
+      const summary = await draftQueue.sync(api);
+      if (cancelled) return;
+      if (summary.accepted > 0 || summary.replayed > 0) {
+        // Screens reload their own state when focused; the counters update through the queue subscription.
+      }
+    };
+    void run();
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next === 'active') void run();
+    });
+    return () => { cancelled = true; sub.remove(); };
+  }, [api, session]);
+
+  const togglePrivacy = useCallback((): void => {
+    setPrivacyMode((prev) => {
+      const next = !prev;
+      setNotificationPrivacy(next);
+      void savePrivacyMode(secureKeyValueStore, next);
+      return next;
+    });
+  }, []);
 
   const applyTarget = useCallback((target: DeepLinkTarget): void => {
     if (target.kind === 'pair') {
@@ -218,7 +266,13 @@ export default function App() {
         ) : (
           <View style={styles.fill}>
             <View style={styles.topbar}>
-              <Text style={styles.brand}>Acme AI Studio</Text>
+              <Text style={styles.brand} numberOfLines={1}>Acme AI Studio</Text>
+              {draftCount > 0 ? (
+                <Text style={styles.draftBadge} accessibilityLabel={'离线草稿 ' + draftCount + ' 条'}>草稿 {draftCount}</Text>
+              ) : null}
+              <Pressable style={styles.privacyBtn} onPress={togglePrivacy} accessibilityRole="button" accessibilityLabel={privacyMode ? '隐私通知已开启，点击关闭' : '隐私通知已关闭，点击开启'}>
+                <Text style={styles.privacyText}>{privacyMode ? '隐私开' : '隐私关'}</Text>
+              </Pressable>
               <Text style={styles.who} numberOfLines={1}>{session.user.displayName}</Text>
               <Pressable style={styles.signOut} onPress={() => void signOut()} accessibilityRole="button" accessibilityLabel="退出登录">
                 <Text style={styles.signOutText}>退出</Text>
@@ -276,7 +330,10 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   topbar: { flexDirection: 'row', alignItems: 'center', gap: theme.space.sm, paddingHorizontal: theme.space.lg, paddingVertical: theme.space.sm, borderBottomWidth: 1, borderBottomColor: theme.color.border, minHeight: 52 },
   brand: { color: theme.color.text, fontWeight: '700', fontSize: theme.font.md, flex: 1 },
-  who: { color: theme.color.textMuted, fontSize: theme.font.sm, maxWidth: 120 },
+  who: { color: theme.color.textMuted, fontSize: theme.font.sm, maxWidth: 90 },
+  draftBadge: { color: '#f0c97a', fontSize: theme.font.sm },
+  privacyBtn: { minHeight: 40, paddingHorizontal: theme.space.xs, justifyContent: 'center' },
+  privacyText: { color: theme.color.textMuted, fontSize: theme.font.sm },
   signOut: { minHeight: 40, paddingHorizontal: theme.space.sm, justifyContent: 'center' },
   signOutText: { color: theme.color.accent, fontSize: theme.font.sm },
 });

@@ -130,8 +130,11 @@ export function registerReviewRoutes(app: FastifyInstance, database: Database, m
       body: body.body,
       ...(body.blocking === undefined ? {} : { blocking: body.blocking }),
       ...(body.expectedAdoptionId === undefined ? {} : { expectedAdoptionId: body.expectedAdoptionId }),
+      ...(body.expectedCandidateVersion === undefined ? {} : { expectedCandidateVersion: body.expectedCandidateVersion }),
+      ...(body.expectedLatestCandidateVersion === undefined ? {} : { expectedLatestCandidateVersion: body.expectedLatestCandidateVersion }),
+      ...(body.clientAnnotationId === undefined ? {} : { clientAnnotationId: body.clientAnnotationId }),
     });
-    reply.code(201);
+    reply.code(result.replayed ? 200 : 201);
     return result;
   });
 
@@ -144,8 +147,11 @@ export function registerReviewRoutes(app: FastifyInstance, database: Database, m
       decision: body.decision,
       ...(body.reason === undefined ? {} : { reason: body.reason }),
       ...(body.expectedAdoptionId === undefined ? {} : { expectedAdoptionId: body.expectedAdoptionId }),
+      ...(body.expectedCandidateVersion === undefined ? {} : { expectedCandidateVersion: body.expectedCandidateVersion }),
+      ...(body.expectedLatestCandidateVersion === undefined ? {} : { expectedLatestCandidateVersion: body.expectedLatestCandidateVersion }),
+      ...(body.clientDecisionId === undefined ? {} : { clientDecisionId: body.clientDecisionId }),
     });
-    reply.code(201);
+    reply.code(result.replayed ? 200 : 201);
     return result;
   });
 

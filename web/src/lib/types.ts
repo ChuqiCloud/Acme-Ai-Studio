@@ -1210,6 +1210,8 @@ export interface ReviewAnnotation {
   authorUsername: string;
   authorDisplayName: string;
   createdAt: string;
+  /** P4-04: client idempotency key of an offline draft; null for calls without one. */
+  clientAnnotationId: string | null;
   stale: boolean;
   currentCandidateVersion: number | null;
   candidateAdopted: boolean;
@@ -1229,6 +1231,8 @@ export interface ReviewDecision {
   decidedByUsername: string;
   decidedByDisplayName: string;
   createdAt: string;
+  /** P4-04: client idempotency key of an offline draft; null for calls without one. */
+  clientDecisionId: string | null;
   stale: boolean;
 }
 
@@ -1292,11 +1296,17 @@ export interface CreateReviewAnnotationRequest {
   body: string;
   blocking?: boolean;
   expectedAdoptionId?: string | null;
+  /** P4-04 offline drafts: version guards and an idempotency key (1..200 chars). */
+  expectedCandidateVersion?: number;
+  expectedLatestCandidateVersion?: number;
+  clientAnnotationId?: string;
 }
 
 export interface CreateReviewAnnotationResult {
   annotation: ReviewAnnotation;
   notificationIds: string[];
+  /** P4-04: true when the same clientAnnotationId replayed; no new row or notification was written. */
+  replayed: boolean;
 }
 
 export interface DecideReviewRequest {
@@ -1304,6 +1314,10 @@ export interface DecideReviewRequest {
   decision: 'approved' | 'rejected';
   reason?: string;
   expectedAdoptionId?: string | null;
+  /** P4-04 offline drafts: version guards and an idempotency key (1..200 chars). */
+  expectedCandidateVersion?: number;
+  expectedLatestCandidateVersion?: number;
+  clientDecisionId?: string;
 }
 
 export interface DecideReviewResult {
@@ -1311,6 +1325,8 @@ export interface DecideReviewResult {
   decisions: ReviewDecision[];
   state: ShotReviewSummary;
   notificationIds: string[];
+  /** P4-04: true when the same clientDecisionId replayed; no new row or notification was written. */
+  replayed: boolean;
 }
 
 export type NotificationKind = 'review.assigned' | 'review.annotated' | 'review.decided' | 'review.version_changed';

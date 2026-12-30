@@ -1,8 +1,8 @@
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import type { NotificationRecord } from '../lib/types';
-import { notificationSummary } from '../lib/review';
 import { notificationTapTarget } from '../lib/notifications';
+import { notificationPresentation } from '../lib/privacy';
 
 /**
  * Local notification bridge for the phone (P4-03).
@@ -16,6 +16,30 @@ import { notificationTapTarget } from '../lib/notifications';
 
 const CHANNEL_ID = 'review';
 
+/**
+ * Privacy mode (P4-04): on by default. While on, a notification's visible text is generic and
+ * the Android channel's lock-screen visibility is SECRET, so a locked phone never reveals shot
+ * numbers, versions or frames; details stay inside the unlocked app's inbox.
+ */
+let privacyMode = true;
+
+export function setNotificationPrivacy(enabled: boolean): void {
+  privacyMode = enabled;
+  configureChannel();
+}
+
+function configureChannel(): void {
+  if (Platform.OS !== 'android') return;
+  void Notifications.setNotificationChannelAsync(CHANNEL_ID, {
+    name: '审片通知',
+    importance: Notifications.AndroidImportance.DEFAULT,
+    sound: null,
+    lockscreenVisibility: privacyMode
+      ? Notifications.AndroidNotificationVisibility.SECRET
+      : Notifications.AndroidNotificationVisibility.PUBLIC,
+  }).catch(() => undefined);
+}
+
 export function configureNotifications(): void {
   Notifications.setNotificationHandler({
     handleNotification: async () => ({
@@ -25,13 +49,7 @@ export function configureNotifications(): void {
       shouldSetBadge: false,
     }),
   });
-  if (Platform.OS === 'android') {
-    void Notifications.setNotificationChannelAsync(CHANNEL_ID, {
-      name: '审片通知',
-      importance: Notifications.AndroidImportance.DEFAULT,
-      sound: null,
-    }).catch(() => undefined);
-  }
+  configureChannel();
 }
 
 export async function ensureNotificationPermission(): Promise<boolean> {
@@ -45,16 +63,21 @@ export async function ensureNotificationPermission(): Promise<boolean> {
   }
 }
 
-/** Presents one local notification for an unread symbolic inbox item. */
+/**
+ * Presents one local notification for an unread inbox item. Text follows the privacy preference:
+ * generic while privacy mode is on, symbolic summary otherwise (never annotation body or
+ * rejection reason in either case). The Android channel carries lock-screen visibility.
+ */
 export async function presentNotification(record: NotificationRecord): Promise<void> {
   try {
+    const text = notificationPresentation(record, privacyMode);
     await Notifications.scheduleNotificationAsync({
       content: {
-        title: 'Acme AI Studio',
-        body: notificationSummary(record),
+        title: text.title,
+        body: text.body,
         data: { notificationId: record.id },
       },
-      trigger: null,
+      trigger: Platform.OS === 'android' ? { channelId: CHANNEL_ID } : null,
     });
   } catch {
     // A missing permission or unsupported simulator must not break the inbox screen.

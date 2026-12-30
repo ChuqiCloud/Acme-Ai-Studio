@@ -1148,11 +1148,12 @@ export function buildOpenApi(version: string) {
       '/v1/projects/{projectId}/review/annotations': {
         post: {
           operationId: 'createReviewAnnotation',
-          summary: 'Append a review annotation anchored to the exact candidate version (shotId + candidateId + sourceFrame) or to a saved cut revision (cutRevisionId + sequenceFrame). When expectedAdoptionId is given and the shot adoption pointer moved, the call is refused with 409 REVIEW_VERSION_CHANGED so the reviewer re-compares.',
+          summary: 'Append a review annotation anchored to the exact candidate version (shotId + candidateId + sourceFrame) or to a saved cut revision (cutRevisionId + sequenceFrame). When expectedAdoptionId is given and the shot adoption pointer moved, the call is refused with 409 REVIEW_VERSION_CHANGED so the reviewer re-compares. P4-04 offline drafts pass clientAnnotationId plus expectedCandidateVersion/expectedLatestCandidateVersion: a retry with the same key replays with 200 and replayed=true (no duplicate row, no second notification); a moved version is 409 REVIEW_VERSION_CHANGED; a reused key with different content is 409 REVIEW_IDEMPOTENCY_KEY_REUSED.',
           parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
           requestBody: { required: true, content: json('CreateReviewAnnotationRequest') },
           responses: {
             '201': { description: 'Annotation appended', content: json('CreateReviewAnnotationResult') },
+            '200': { description: 'Same clientAnnotationId replayed the original annotation', content: json('CreateReviewAnnotationResult') },
             '400': { description: 'REVIEW_INVALID, CANDIDATE_NOT_IN_SHOT or CUT_REVISION_NOT_FOUND', content: json('ErrorEnvelope') },
             '403': { description: 'FORBIDDEN: review_write is required', content: json('ErrorEnvelope') },
             '404': { description: 'SHOT_NOT_FOUND or CUT_REVISION_NOT_FOUND', content: json('ErrorEnvelope') },
@@ -1163,7 +1164,7 @@ export function buildOpenApi(version: string) {
       '/v1/projects/{projectId}/shots/{shotId}/review-decisions': {
         post: {
           operationId: 'decideReview',
-          summary: 'Append an approved or rejected decision for a ready candidate of a shot, recording the candidate version and the adoption pointer it was judged against. A moved pointer with a stale expectedAdoptionId is a 409 REVIEW_VERSION_CHANGED; older decisions stay untouched.',
+          summary: 'Append an approved or rejected decision for a ready candidate of a shot, recording the candidate version and the adoption pointer it was judged against. A moved pointer with a stale expectedAdoptionId is a 409 REVIEW_VERSION_CHANGED; older decisions stay untouched. P4-04 offline drafts pass clientDecisionId plus expectedCandidateVersion/expectedLatestCandidateVersion: a retry with the same key replays with 200 and replayed=true; a moved version is 409 REVIEW_VERSION_CHANGED; a reused key with different content is 409 REVIEW_IDEMPOTENCY_KEY_REUSED.',
           parameters: [
             { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
             { name: 'shotId', in: 'path', required: true, schema: { type: 'string' } },
@@ -1171,6 +1172,7 @@ export function buildOpenApi(version: string) {
           requestBody: { required: true, content: json('DecideReviewRequest') },
           responses: {
             '201': { description: 'Decision appended with the refreshed shot summary', content: json('DecideReviewResult') },
+            '200': { description: 'Same clientDecisionId replayed the original decision', content: json('DecideReviewResult') },
             '400': { description: 'REVIEW_INVALID, CANDIDATE_NOT_IN_SHOT or CANDIDATE_NOT_READY', content: json('ErrorEnvelope') },
             '403': { description: 'FORBIDDEN: review_write is required', content: json('ErrorEnvelope') },
             '404': { description: 'SHOT_NOT_FOUND', content: json('ErrorEnvelope') },
@@ -4520,7 +4522,7 @@ export function buildOpenApi(version: string) {
         },
         ReviewAnnotation: {
           type: 'object', additionalProperties: false,
-          required: ['id', 'projectId', 'ord', 'scope', 'shotId', 'candidateId', 'candidateVersion', 'sourceFrame', 'cutRevisionId', 'cutRevisionNo', 'sequenceFrame', 'body', 'blocking', 'authorUserId', 'authorUsername', 'authorDisplayName', 'createdAt', 'stale', 'currentCandidateVersion', 'candidateAdopted'],
+          required: ['id', 'projectId', 'ord', 'scope', 'shotId', 'candidateId', 'candidateVersion', 'sourceFrame', 'cutRevisionId', 'cutRevisionNo', 'sequenceFrame', 'body', 'blocking', 'authorUserId', 'authorUsername', 'authorDisplayName', 'createdAt', 'clientAnnotationId', 'stale', 'currentCandidateVersion', 'candidateAdopted'],
           properties: {
             id: { type: 'string' }, projectId: { type: 'string' }, ord: { type: 'integer', minimum: 1 },
             scope: { type: 'string', enum: ['candidate', 'cut'] },
@@ -4528,18 +4530,19 @@ export function buildOpenApi(version: string) {
             sourceFrame: { type: ['integer', 'null'] }, cutRevisionId: { type: ['string', 'null'] }, cutRevisionNo: { type: ['integer', 'null'] }, sequenceFrame: { type: ['integer', 'null'] },
             body: { type: 'string' }, blocking: { type: 'boolean' },
             authorUserId: { type: ['string', 'null'] }, authorUsername: { type: 'string' }, authorDisplayName: { type: 'string' }, createdAt: { type: 'string' },
+            clientAnnotationId: { type: ['string', 'null'] },
             stale: { type: 'boolean' }, currentCandidateVersion: { type: ['integer', 'null'] }, candidateAdopted: { type: 'boolean' },
           },
         },
         ReviewDecision: {
           type: 'object', additionalProperties: false,
-          required: ['id', 'projectId', 'shotId', 'candidateId', 'candidateVersion', 'decision', 'reason', 'adoptionId', 'sequence', 'decidedBy', 'decidedByUsername', 'decidedByDisplayName', 'createdAt', 'stale'],
+          required: ['id', 'projectId', 'shotId', 'candidateId', 'candidateVersion', 'decision', 'reason', 'adoptionId', 'sequence', 'decidedBy', 'decidedByUsername', 'decidedByDisplayName', 'createdAt', 'clientDecisionId', 'stale'],
           properties: {
             id: { type: 'string' }, projectId: { type: 'string' }, shotId: { type: 'string' }, candidateId: { type: 'string' },
             candidateVersion: { type: 'integer', minimum: 1 },
             decision: { type: 'string', enum: ['approved', 'rejected'] }, reason: { type: 'string' }, adoptionId: { type: ['string', 'null'] },
             sequence: { type: 'integer', minimum: 1 }, decidedBy: { type: ['string', 'null'] }, decidedByUsername: { type: 'string' }, decidedByDisplayName: { type: 'string' },
-            createdAt: { type: 'string' }, stale: { type: 'boolean' },
+            createdAt: { type: 'string' }, clientDecisionId: { type: ['string', 'null'] }, stale: { type: 'boolean' },
           },
         },
         ShotReviewSummary: {
@@ -4608,13 +4611,17 @@ export function buildOpenApi(version: string) {
             cutRevisionId: { type: 'string' }, sequenceFrame: { type: 'integer', minimum: 0 },
             body: { type: 'string', minLength: 1, maxLength: 2000 }, blocking: { type: 'boolean' },
             expectedAdoptionId: { type: ['string', 'null'] },
+            expectedCandidateVersion: { type: 'integer', minimum: 1 },
+            expectedLatestCandidateVersion: { type: 'integer', minimum: 1 },
+            clientAnnotationId: { type: 'string', minLength: 1, maxLength: 200 },
           },
         },
         CreateReviewAnnotationResult: {
-          type: 'object', additionalProperties: false, required: ['annotation', 'notificationIds'],
+          type: 'object', additionalProperties: false, required: ['annotation', 'notificationIds', 'replayed'],
           properties: {
             annotation: { $ref: '#/components/schemas/ReviewAnnotation' },
             notificationIds: { type: 'array', items: { type: 'string' } },
+            replayed: { type: 'boolean', description: 'True when the same clientAnnotationId returned the original row without a new notification.' },
           },
         },
         DecideReviewRequest: {
@@ -4622,15 +4629,19 @@ export function buildOpenApi(version: string) {
           properties: {
             candidateId: { type: 'string' }, decision: { type: 'string', enum: ['approved', 'rejected'] },
             reason: { type: 'string', maxLength: 1000 }, expectedAdoptionId: { type: ['string', 'null'] },
+            expectedCandidateVersion: { type: 'integer', minimum: 1 },
+            expectedLatestCandidateVersion: { type: 'integer', minimum: 1 },
+            clientDecisionId: { type: 'string', minLength: 1, maxLength: 200 },
           },
         },
         DecideReviewResult: {
-          type: 'object', additionalProperties: false, required: ['decision', 'decisions', 'state', 'notificationIds'],
+          type: 'object', additionalProperties: false, required: ['decision', 'decisions', 'state', 'notificationIds', 'replayed'],
           properties: {
             decision: { $ref: '#/components/schemas/ReviewDecision' },
             decisions: { type: 'array', items: { $ref: '#/components/schemas/ReviewDecision' } },
             state: { $ref: '#/components/schemas/ShotReviewSummary' },
             notificationIds: { type: 'array', items: { type: 'string' } },
+            replayed: { type: 'boolean', description: 'True when the same clientDecisionId returned the original row without a new notification.' },
           },
         },
         Notification: {

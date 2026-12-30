@@ -66,6 +66,7 @@ export function describeApiError(error: unknown): string {
   if (error.code === 'UNAUTHORIZED') return '登录已失效，请重新配对或登录';
   if (error.code === 'FORBIDDEN') return error.detailCode === 'CSRF_INVALID' ? '会话校验失败，请重新登录' : '没有权限执行该操作';
   if (error.detailCode === 'REVIEW_VERSION_CHANGED') return '镜头版本已更新，请刷新后重新核对';
+  if (error.detailCode === 'REVIEW_IDEMPOTENCY_KEY_REUSED') return '这个草稿已用于另一条内容，请重新填写';
   if (error.code === 'NOT_FOUND') return '内容不存在或已被移除';
   if (error.code === 'CONFLICT') return '操作与当前状态冲突，请刷新后重试';
   if (error.code === 'VALIDATION_FAILED') return error.message.length > 0 ? error.message : '请求参数不正确';

@@ -82,6 +82,8 @@ export interface ReviewAnnotation {
   authorUsername: string;
   authorDisplayName: string;
   createdAt: string;
+  /** Client-generated idempotency key of an offline draft; null for web/API calls without one. */
+  clientAnnotationId: string | null;
   stale: boolean;
   currentCandidateVersion: number | null;
   candidateAdopted: boolean;
@@ -101,6 +103,8 @@ export interface ReviewDecision {
   decidedByUsername: string;
   decidedByDisplayName: string;
   createdAt: string;
+  /** Client-generated idempotency key of an offline draft; null for web/API calls without one. */
+  clientDecisionId: string | null;
   stale: boolean;
 }
 
@@ -147,11 +151,15 @@ export interface DecideReviewResult {
   decisions: ReviewDecision[];
   state: ShotReviewSummary;
   notificationIds: string[];
+  /** True when the same clientDecisionId was replayed and no new row/notification was written. */
+  replayed: boolean;
 }
 
 export interface CreateReviewAnnotationResult {
   annotation: ReviewAnnotation;
   notificationIds: string[];
+  /** True when the same clientAnnotationId was replayed and no new row/notification was written. */
+  replayed: boolean;
 }
 
 export interface ReviewCandidateRecord {

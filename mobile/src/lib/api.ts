@@ -96,11 +96,11 @@ export function createApiClient(options: ApiClientOptions) {
       return request<ProShotList>('/v1/projects/' + projectId + '/pro-shots');
     },
 
-    annotate(projectId: string, input: { scope: 'candidate' | 'cut'; shotId?: string; candidateId?: string; sourceFrame?: number; cutRevisionId?: string; sequenceFrame?: number; body: string; blocking?: boolean; expectedAdoptionId?: string | null }): Promise<CreateReviewAnnotationResult> {
+    annotate(projectId: string, input: { scope: 'candidate' | 'cut'; shotId?: string; candidateId?: string; sourceFrame?: number; cutRevisionId?: string; sequenceFrame?: number; body: string; blocking?: boolean; expectedAdoptionId?: string | null; expectedCandidateVersion?: number; expectedLatestCandidateVersion?: number; clientAnnotationId?: string }): Promise<CreateReviewAnnotationResult> {
       return request<CreateReviewAnnotationResult>('/v1/projects/' + projectId + '/review/annotations', { method: 'POST', body: input });
     },
 
-    decide(projectId: string, shotId: string, input: { candidateId: string; decision: 'approved' | 'rejected'; reason?: string; expectedAdoptionId?: string | null }): Promise<DecideReviewResult> {
+    decide(projectId: string, shotId: string, input: { candidateId: string; decision: 'approved' | 'rejected'; reason?: string; expectedAdoptionId?: string | null; expectedCandidateVersion?: number; expectedLatestCandidateVersion?: number; clientDecisionId?: string }): Promise<DecideReviewResult> {
       return request<DecideReviewResult>('/v1/projects/' + projectId + '/shots/' + shotId + '/review-decisions', { method: 'POST', body: input });
     },
 

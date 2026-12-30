@@ -6,6 +6,13 @@ import {
   candidateStatusLabel, candidateStatusTone, pickShotReview, reviewAnnotationAnchor,
   reviewDecisionLabel, reviewShotStatusLabel, reviewShotStatusTone,
 } from '../lib/review';
+import {
+  annotationDraftBody, decisionDraftBody, conflictSummary, makeAnnotationDraft, makeDecisionDraft,
+  type ReviewDraft,
+} from '../lib/offlineDrafts';
+import { applySubmitOutcome, classifySubmitError, isTransientSubmitError } from '../lib/offlineDrafts';
+import { loadReviewSnapshot, saveReviewSnapshot } from '../native/snapshotStore';
+import { draftQueue } from '../state/drafts';
 import type { CandidateReviewSummary, ProjectReviewState } from '../lib/types';
 import { theme, toneColor } from './theme';
 
@@ -32,14 +39,36 @@ export interface ShotReviewScreenProps {
   onBack(): void;
 }
 
+function draftTitle(d: ReviewDraft): string {
+  if (d.kind === 'annotation') {
+    return '批注草稿 · 候选 V' + d.candidateVersion + ' · 源帧 ' + d.sourceFrame + (d.blocking ? ' · 阻断' : '');
+  }
+  return '结论草稿 · 候选 V' + d.candidateVersion + ' · ' + reviewDecisionLabel(d.decision);
+}
+
+function errorShape(cause: unknown): { status?: number; code?: string; detailCode?: string | null; message?: string; details?: unknown } {
+  if (typeof cause !== 'object' || cause === null) return {};
+  const e = cause as { status?: unknown; code?: unknown; detailCode?: unknown; message?: unknown; details?: unknown };
+  const out: { status?: number; code?: string; detailCode?: string | null; message?: string; details?: unknown } = {};
+  if (typeof e.status === 'number') out.status = e.status;
+  if (typeof e.code === 'string') out.code = e.code;
+  if (typeof e.detailCode === 'string' || e.detailCode === null) out.detailCode = e.detailCode;
+  if (typeof e.message === 'string') out.message = e.message;
+  if ('details' in e) out.details = e.details;
+  return out;
+}
+
 /**
- * Single-shot review (P4-03): shows one shot's candidates, lets a reviewer annotate and decide
- * on the exact candidate version they are looking at. A stale-version refusal (409
- * REVIEW_VERSION_CHANGED) tells the reviewer to refresh instead of silently overwriting.
+ * Single-shot review (P4-04): candidates, annotations and decisions pinned to the exact version
+ * the reviewer is looking at. A draft written while offline is kept on the device with its own
+ * idempotency key and the version guards it was written against; when connectivity returns it
+ * syncs automatically. A version conflict is never reopened silently: the draft stays, marked
+ * 冲突, until the reviewer re-confirms it against the fresh state.
  */
 export function ShotReviewScreen(props: ShotReviewScreenProps) {
   const { api, projectId, shotId } = props;
   const [state, setState] = useState<ProjectReviewState | null>(null);
+  const [fromSnapshot, setFromSnapshot] = useState(false);
   const [selectedCandidateId, setSelectedCandidateId] = useState<string | null>(props.initialCandidateId ?? null);
   const [previews, setPreviews] = useState<Record<string, string>>({});
   const [previewErrors, setPreviewErrors] = useState<Record<string, string>>({});
@@ -51,28 +80,56 @@ export function ShotReviewScreen(props: ShotReviewScreenProps) {
   const [busy, setBusy] = useState(false);
   const [annotationText, setAnnotationText] = useState('');
   const [blocking, setBlocking] = useState(false);
+  const [sourceFrame, setSourceFrame] = useState('0');
   const [reason, setReason] = useState('');
+  const [drafts, setDrafts] = useState<ReviewDraft[]>([]);
 
-  const load = useCallback(async () => {
+  const loadDrafts = useCallback(async () => {
+    await draftQueue.ensureLoaded();
+    setDrafts(draftQueue.forShot(projectId, shotId));
+  }, [projectId, shotId]);
+
+  useEffect(() => {
+    let active = true;
+    void loadDrafts();
+    const off = draftQueue.subscribe(() => { if (active) setDrafts(draftQueue.forShot(projectId, shotId)); });
+    return () => { active = false; off(); };
+  }, [loadDrafts, projectId, shotId]);
+
+  const load = useCallback(async (): Promise<ProjectReviewState | null> => {
     setLoadError(null);
     try {
-      setState(await api.reviewState(projectId));
+      const fresh = await api.reviewState(projectId);
+      setState(fresh);
+      setFromSnapshot(false);
+      void saveReviewSnapshot(projectId, fresh);
+      return fresh;
     } catch (cause) {
+      // Offline recovery: fall back to the last snapshot this device saw, marked as stale.
+      const snapshot = await loadReviewSnapshot(projectId);
+      if (snapshot !== null) {
+        setState(snapshot);
+        setFromSnapshot(true);
+        setLoadError(describeApiError(cause));
+        return snapshot;
+      }
       setLoadError(describeApiError(cause));
+      return null;
     }
   }, [api, projectId]);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    void load().finally(() => { if (!cancelled) setLoading(false); });
+    void loadDrafts().then(() => load()).finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [load]);
+  }, [load, loadDrafts]);
 
   const view = useMemo(() => (state === null ? null : pickShotReview(state, shotId)), [state, shotId]);
   const candidates = view?.candidates ?? [];
   const selected = candidates.find((c) => c.candidateId === selectedCandidateId) ?? candidates[0] ?? null;
   const selectedId = selected === null ? null : selected.candidateId;
+  const latestVersion = useMemo(() => candidates.reduce((max, c) => Math.max(max, c.version), 0), [candidates]);
 
   // Load one candidate's preview bytes through the read-only preview route (never the original-file route).
   useEffect(() => {
@@ -91,14 +148,63 @@ export function ShotReviewScreen(props: ShotReviewScreenProps) {
     return () => { cancelled = true; };
   }, [api, projectId, selectedId, previews, previewErrors]);
 
+  const syncNow = useCallback(async (): Promise<void> => {
+    setBusy(true);
+    try {
+      const summary = await draftQueue.sync(api, { projectId });
+      setDrafts(draftQueue.forShot(projectId, shotId));
+      const parts: string[] = [];
+      if (summary.accepted > 0) parts.push('已提交 ' + summary.accepted);
+      if (summary.replayed > 0) parts.push('已重放 ' + summary.replayed);
+      if (summary.conflicts > 0) parts.push('冲突 ' + summary.conflicts);
+      if (summary.failed > 0) parts.push('失败 ' + summary.failed);
+      if (summary.pending > 0) parts.push('待网络恢复 ' + summary.pending);
+      if (parts.length > 0) setActionNotice('草稿同步：' + parts.join('，'));
+      if (summary.accepted > 0 || summary.replayed > 0) await load();
+    } catch {
+      // Sync never throws for per-draft failures; this only guards unexpected programming errors.
+    } finally {
+      setBusy(false);
+    }
+  }, [api, load, projectId, shotId]);
+
   async function refresh(): Promise<void> {
     setRefreshing(true);
     setActionError(null);
     setActionNotice(null);
     setPreviews({});
     setPreviewErrors({});
-    await load();
+    const fresh = await load();
+    if (fresh !== null) await syncNow();
     setRefreshing(false);
+  }
+
+  // Sync pending drafts once when the screen opens with a live connection.
+  useEffect(() => {
+    if (loading || state === null || fromSnapshot) return;
+    if (drafts.some((d) => d.status === 'pending')) void syncNow();
+    // Only on first live load of this shot.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, state === null, fromSnapshot]);
+
+  /** Enqueues a draft after a transient or conflict failure so it is never lost. */
+  async function keepDraft(draft: ReviewDraft, cause: unknown): Promise<boolean> {
+    const shape = errorShape(cause);
+    if (isTransientSubmitError(shape)) {
+      await draftQueue.enqueue(draft);
+      setActionNotice('网络不可用，已保存为离线草稿，连接恢复后会自动同步。');
+      return true;
+    }
+    const outcome = classifySubmitError(shape);
+    if (outcome.kind === 'version-changed' || outcome.kind === 'key-reused') {
+      const saved = applySubmitOutcome(draft, outcome);
+      if (saved !== null) await draftQueue.enqueue(saved);
+      setActionNotice(outcome.kind === 'version-changed'
+        ? '镜头版本已更新，草稿已保留（不会自动提交），请按最新版本重新确认。'
+        : '这个草稿已无法重试，请复制内容后重新填写。');
+      return true;
+    }
+    return false;
   }
 
   async function submitAnnotation(): Promise<void> {
@@ -108,20 +214,28 @@ export function ShotReviewScreen(props: ShotReviewScreenProps) {
       setActionError('批注内容不能为空');
       return;
     }
+    const frame = Number.parseInt(sourceFrame.trim(), 10);
+    if (!Number.isInteger(frame) || frame < 0) {
+      setActionError('源帧必须是非负整数');
+      return;
+    }
     setBusy(true);
     setActionError(null);
     setActionNotice(null);
+    const draft = makeAnnotationDraft({
+      projectId, shotId, candidateId: selected.candidateId,
+      candidateVersion: selected.version, latestCandidateVersion: latestVersion,
+      sourceFrame: frame, body, blocking, expectedAdoptionId: view.shot.adoptionId,
+    });
     try {
-      await api.annotate(projectId, {
-        scope: 'candidate', shotId, candidateId: selected.candidateId,
-        body, blocking, expectedAdoptionId: view.shot.adoptionId,
-      });
+      const result = await api.annotate(projectId, annotationDraftBody(draft));
       setAnnotationText('');
       setBlocking(false);
-      setActionNotice('批注已提交，锚定当前候选版本。');
+      setActionNotice(result.replayed ? '批注已确认（幂等重放，没有重复写入）。' : '批注已提交，锚定当前候选版本。');
       await load();
     } catch (cause) {
-      setActionError(describeApiError(cause) + (shouldOfferRetry(cause) ? '（可重试）' : ''));
+      const kept = await keepDraft(draft, cause);
+      if (!kept) setActionError(describeApiError(cause) + (shouldOfferRetry(cause) ? '（可重试）' : ''));
     } finally {
       setBusy(false);
     }
@@ -136,21 +250,33 @@ export function ShotReviewScreen(props: ShotReviewScreenProps) {
     setBusy(true);
     setActionError(null);
     setActionNotice(null);
+    const draft = makeDecisionDraft({
+      projectId, shotId, candidateId: selected.candidateId,
+      candidateVersion: selected.version, latestCandidateVersion: latestVersion,
+      decision, reason: reason.trim(), expectedAdoptionId: view.shot.adoptionId,
+    });
     try {
-      await api.decide(projectId, shotId, {
-        candidateId: selected.candidateId,
-        decision,
-        ...(reason.trim().length > 0 ? { reason: reason.trim() } : {}),
-        expectedAdoptionId: view.shot.adoptionId,
-      });
+      const result = await api.decide(projectId, shotId, decisionDraftBody(draft));
       setReason('');
-      setActionNotice(decision === 'approved' ? '已记录通过。' : '已记录驳回。');
+      setActionNotice(result.replayed ? '结论已确认（幂等重放，没有重复写入）。' : (decision === 'approved' ? '已记录通过。' : '已记录驳回。'));
       await load();
     } catch (cause) {
-      setActionError(describeApiError(cause));
+      const kept = await keepDraft(draft, cause);
+      if (!kept) setActionError(describeApiError(cause));
     } finally {
       setBusy(false);
     }
+  }
+
+  async function reconfirmDraft(draft: ReviewDraft): Promise<void> {
+    if (view === null) return;
+    await draftQueue.reconfirm(draft.kind, draft.id, { latestCandidateVersion: latestVersion, adoptionId: view.shot.adoptionId });
+    await syncNow();
+  }
+
+  async function retryDraft(draft: ReviewDraft): Promise<void> {
+    await draftQueue.retry(draft.kind, draft.id);
+    await syncNow();
   }
 
   if (loading) {
@@ -174,6 +300,7 @@ export function ShotReviewScreen(props: ShotReviewScreenProps) {
 
   const shotTone = reviewShotStatusTone(view.shot);
   const candidateAnnotations = selected === null ? [] : view.annotations.filter((a) => a.candidateId === selected.candidateId);
+  const pendingCount = drafts.filter((d) => d.status !== 'failed').length;
 
   return (
     <ScrollView
@@ -191,10 +318,48 @@ export function ShotReviewScreen(props: ShotReviewScreenProps) {
         <Text style={[styles.badge, { borderColor: toneColor(shotTone) }]}>{reviewShotStatusLabel(view.shot)}</Text>
         <Text style={styles.muted}>候选 {candidates.length} · 批注 {view.shot.annotationCount}（阻断 {view.shot.blockingAnnotationCount}）</Text>
       </View>
-      {view.shot.needsRecheck ? (
+      {fromSnapshot ? (
+        <Text style={styles.warnBox}>当前显示的是本机缓存的上次审片快照（离线），最新版本以服务器为准；草稿会在联网后按版本校验同步。</Text>
+      ) : view.shot.needsRecheck ? (
         <Text style={styles.warnBox}>版本已更新：这条镜头的最新结论需要重新核对。先刷新再决定。</Text>
       ) : null}
       {loadError === null ? null : <Text style={styles.errorText}>{loadError}</Text>}
+
+      {drafts.length > 0 ? (
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>离线草稿（{pendingCount} 条待处理）</Text>
+          {drafts.map((d) => (
+            <View key={d.kind + ':' + d.id} style={styles.card}>
+              <Text style={styles.cardMeta}>{draftTitle(d)}</Text>
+              <Text style={styles.cardBody}>{d.kind === 'annotation' ? d.body : (d.reason.length > 0 ? d.reason : '（未填写原因）')}</Text>
+              {d.status === 'conflict' ? (
+                <Text style={styles.conflictText}>冲突：{conflictSummary(d.conflict)}。不会自动提交，请按最新版本重新确认。</Text>
+              ) : null}
+              {d.status === 'failed' && d.lastError !== null ? (
+                <Text style={styles.errorText}>{d.lastError}</Text>
+              ) : null}
+              {d.status === 'pending' ? (
+                <Text style={styles.muted}>等待同步（幂等键 {d.id.slice(0, 12)}…）</Text>
+              ) : null}
+              <View style={styles.draftActions}>
+                {d.status === 'conflict' ? (
+                  <Pressable style={[styles.smallBtn, styles.primarySmall, busy ? styles.buttonDisabled : null]} onPress={() => void reconfirmDraft(d)} disabled={busy} accessibilityRole="button" accessibilityLabel="按最新版本重新确认草稿">
+                    <Text style={styles.smallBtnText}>按最新 V{latestVersion} 重新确认</Text>
+                  </Pressable>
+                ) : null}
+                {d.status === 'pending' || d.status === 'failed' ? (
+                  <Pressable style={[styles.smallBtn, busy ? styles.buttonDisabled : null]} onPress={() => void retryDraft(d)} disabled={busy} accessibilityRole="button" accessibilityLabel="立即同步草稿">
+                    <Text style={styles.smallBtnText}>立即同步</Text>
+                  </Pressable>
+                ) : null}
+                <Pressable style={[styles.smallBtn, busy ? styles.buttonDisabled : null]} onPress={() => void draftQueue.discard(d.kind, d.id)} disabled={busy} accessibilityRole="button" accessibilityLabel="删除草稿">
+                  <Text style={styles.smallBtnText}>删除</Text>
+                </Pressable>
+              </View>
+            </View>
+          ))}
+        </View>
+      ) : null}
 
       {selected === null ? (
         <Text style={styles.muted}>这个镜头还没有可审的候选图。</Text>
@@ -229,7 +394,7 @@ export function ShotReviewScreen(props: ShotReviewScreenProps) {
               <ActivityIndicator color={theme.color.accent} />
             )}
           </View>
-          <Text style={styles.muted}>正在查看 候选 V{selected.version} · {candidateStatusLabel(selected)}</Text>
+          <Text style={styles.muted}>正在查看 候选 V{selected.version} · {candidateStatusLabel(selected)} · 最新版本 V{latestVersion}</Text>
 
           {candidateAnnotations.length > 0 ? (
             <View style={styles.section}>
@@ -244,7 +409,7 @@ export function ShotReviewScreen(props: ShotReviewScreenProps) {
           ) : null}
 
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>添加批注（锚定 V{selected.version}）</Text>
+            <Text style={styles.sectionTitle}>添加批注（锚定 V{selected.version} · 最新 V{latestVersion}）</Text>
             <TextInput
               style={[styles.input, styles.multiline]}
               value={annotationText}
@@ -257,6 +422,18 @@ export function ShotReviewScreen(props: ShotReviewScreenProps) {
               editable={!busy}
             />
             <View style={styles.switchRow}>
+              <Text style={styles.muted}>源帧（{view.shot.title} 的帧序号）</Text>
+              <TextInput
+                style={[styles.input, styles.frameInput]}
+                value={sourceFrame}
+                onChangeText={setSourceFrame}
+                keyboardType="number-pad"
+                maxLength={6}
+                accessibilityLabel="批注源帧"
+                editable={!busy}
+              />
+            </View>
+            <View style={styles.switchRow}>
               <Text style={styles.muted}>阻断性批注</Text>
               <Switch value={blocking} onValueChange={setBlocking} accessibilityLabel="设为阻断性批注" />
             </View>
@@ -266,7 +443,7 @@ export function ShotReviewScreen(props: ShotReviewScreenProps) {
           </View>
 
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>审核结论</Text>
+            <Text style={styles.sectionTitle}>审核结论（锚定 V{selected.version}）</Text>
             <TextInput
               style={styles.input}
               value={reason}
@@ -321,6 +498,7 @@ const styles = StyleSheet.create({
   warnBox: { color: '#f0c97a', backgroundColor: '#3a2f1a', borderRadius: theme.radius.sm, padding: theme.space.md, marginTop: theme.space.md, fontSize: theme.font.sm },
   errorText: { color: '#ffb4ad', fontSize: theme.font.sm, marginTop: theme.space.md },
   okText: { color: '#8fe0b4', fontSize: theme.font.sm, marginTop: theme.space.md },
+  conflictText: { color: '#f0c97a', fontSize: theme.font.sm, marginTop: theme.space.xs },
   candidateStrip: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.space.sm, marginTop: theme.space.lg },
   candidateChip: { borderWidth: 1, borderColor: theme.color.border, borderRadius: theme.radius.sm, paddingHorizontal: theme.space.md, paddingVertical: theme.space.sm, minHeight: theme.touch.minHeight, justifyContent: 'center', backgroundColor: theme.color.surface },
   candidateChipActive: { borderColor: theme.color.accent },
@@ -333,8 +511,13 @@ const styles = StyleSheet.create({
   card: { backgroundColor: theme.color.surface, borderRadius: theme.radius.sm, padding: theme.space.md, marginBottom: theme.space.sm },
   cardMeta: { color: theme.color.textMuted, fontSize: theme.font.sm },
   cardBody: { color: theme.color.text, fontSize: theme.font.md, marginTop: theme.space.xs },
+  draftActions: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.space.sm, marginTop: theme.space.sm },
+  smallBtn: { borderWidth: 1, borderColor: theme.color.border, borderRadius: theme.radius.sm, paddingHorizontal: theme.space.md, minHeight: theme.touch.minHeight, justifyContent: 'center', alignItems: 'center' },
+  primarySmall: { borderColor: theme.color.accent },
+  smallBtnText: { color: theme.color.text, fontSize: theme.font.sm, fontWeight: '600' },
   input: { backgroundColor: theme.color.surface, color: theme.color.text, borderRadius: theme.radius.sm, minHeight: theme.touch.minHeight, paddingHorizontal: theme.space.md, paddingVertical: theme.space.sm, fontSize: theme.font.md, borderWidth: 1, borderColor: theme.color.border },
   multiline: { minHeight: 96, textAlignVertical: 'top' },
+  frameInput: { width: 96, textAlign: 'center' },
   switchRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: theme.space.sm },
   button: { backgroundColor: theme.color.accent, borderRadius: theme.radius.sm, minHeight: theme.touch.minHeight, alignItems: 'center', justifyContent: 'center', paddingHorizontal: theme.space.lg, marginTop: theme.space.md, flex: 1 },
   buttonDisabled: { opacity: 0.6 },
