@@ -108,7 +108,7 @@ export function OperationsPanel(): JSX.Element {
               <h3 className="scblockhead">待处理作业样本 <small>{data.queue.sampleStuckJobs.length} 条</small></h3>
               {data.queue.sampleStuckJobs.length === 0 ? <p className="muted">没有排队的待处理样本。</p> : (
                 <ul className="opslines">
-                  {data.queue.sampleStuckJobs.map((j) => <li key={j.id}><code>{j.id.slice(0, 12)}</code> · 项目 {j.projectId.slice(0, 8)} · {j.state}{j.errorCode ? '（' + j.errorCode + '）' : ''} · 已等待 {Math.round(j.ageMs / 1000)} 秒</li>)}
+                  {data.queue.sampleStuckJobs.map((j) => <li key={j.id}><code>{j.id}</code> · 项目 <code>{j.projectId}</code> · {j.state}{j.errorCode ? '（' + j.errorCode + '）' : ''} · 已等待 {Math.round(j.ageMs / 1000)} 秒</li>)}
                 </ul>
               )}
             </section>
@@ -116,8 +116,8 @@ export function OperationsPanel(): JSX.Element {
               <h3 className="scblockhead">转存失败与过期链接样本</h3>
               {data.collection.failedTransferSamples.length === 0 && data.collection.expiredLinkSamples.length === 0 ? <p className="muted">近期没有转存失败或临时链接过期样本。</p> : (
                 <ul className="opslines">
-                  {data.collection.failedTransferSamples.slice(0, 5).map((f) => <li key={'f-' + f.jobId + '-' + f.attemptNo}>转存失败 · 作业 <code>{f.jobId.slice(0, 12)}</code> 第 {f.attemptNo} 次 · {f.errorCode ?? 'UNKNOWN'} · {f.updatedAt}</li>)}
-                  {data.collection.expiredLinkSamples.slice(0, 5).map((e) => <li key={'e-' + e.id}>链接过期 · 作业 <code>{e.id.slice(0, 12)}</code> · 项目 {e.projectId.slice(0, 8)} · {e.completedAt ?? '—'}</li>)}
+                  {data.collection.failedTransferSamples.slice(0, 5).map((f) => <li key={'f-' + f.jobId + '-' + f.attemptNo}>转存失败 · 作业 <code>{f.jobId}</code> 第 {f.attemptNo} 次 · {f.errorCode ?? 'UNKNOWN'} · {f.updatedAt}</li>)}
+                  {data.collection.expiredLinkSamples.slice(0, 5).map((e) => <li key={'e-' + e.id}>链接过期 · 作业 <code>{e.id}</code> · 项目 <code>{e.projectId}</code> · {e.completedAt ?? '—'}</li>)}
                 </ul>
               )}
             </section>

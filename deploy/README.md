@@ -105,7 +105,7 @@ deploy/backup.sh /mnt/backups/a  # 或指定目录（必须不存在）
 `backup.sh` 的流程：
 
 1. 短暂停止 `server` 与 `web`，冻结数据库和媒体写入（`postgres` 保持运行）。
-2. 在服务端容器内运行 `node dist/db/backup-check.js` 生成状态快照 `state.json`：数据库类型与版本、各表（项目、镜头、文件、媒体衍生、账本、扣费、预留、作业与作业尝试）的行数/摘要、账本与扣费汇总、作业分状态统计和远程作业摘要；同时流式计算媒体对象 SHA-256，记录缺失或不一致的对象。`check` 子命令要求媒体全部匹配，否则中止备份。
+2. 在服务端容器内运行 `node dist/db/backup-check.js` 生成状态快照 `state.json`：数据库类型与版本、各表（项目、镜头、文件、媒体衍生、账本、扣费、预留、作业与作业尝试）的行数/摘要、账本与扣费汇总、作业分状态统计和远程作业摘要，以及作品引用（`artifact_lineage`、`batch_node_job`、`shot_binding`）与 Skill 版本绑定（`skill_release`、`skill_grant`、`skill_pin`、`batch_node` 版本、`quote`/`quote_item`/`quote_input`）的快照摘要；同时流式计算媒体对象 SHA-256，记录缺失或不一致的对象。`check` 子命令要求媒体全部匹配，否则中止备份。
 3. `pg_dump --format=custom --no-owner` 导出 `database.dump`；在服务端容器内打包 `/data/media` 为 `media.tar.gz`；复制 `.env` 为 `config.env`。
 4. 写 `manifest.env`：`format=1`、`created_at`、`acme_version` 以及四个文件的 `file.sha256.<文件名>`。
 5. 备份先写入 `<目录>.partial`，全部完成后原子改名（目录权限 700，文件权限 600），并记录 `deploy/.state/latest-backup.env`（`LAST_BACKUP`、`BACKED_UP_AT`）。
@@ -134,7 +134,7 @@ deploy/restore.sh deploy/.state/backups/backup-20260101T000000Z
 1. 校验 `manifest.env` 中四个文件的 SHA-256 与大小；任何不匹配都会在改动实例之前退出。
 2. 把当前 `deploy/.env` 复制到 `deploy/.state/pre-restore-<UTC 时间>.env`（权限 600），再用备份的 `config.env` 覆盖 `deploy/.env`。
 3. 停止 `server` 与 `web`；用 `psql` 删除并重建数据库，`pg_restore --no-owner --exit-on-error` 导入 `database.dump`；清空 `/data/media` 并解包 `media.tar.gz`。
-4. 重新采集状态快照，与备份的 `state.json` 用 `backup-check.js compare` 逐节比较（忽略采集时间与数据库类型）：模式版本、项目、镜头、文件、媒体、账本、扣费、预留、作业与远程作业。不一致时打印差异节名并**保持服务停止**，不做自动启动。
+4. 重新采集状态快照，与备份的 `state.json` 用 `backup-check.js compare` 逐节比较（忽略采集时间与数据库类型）：模式版本、项目、镜头、文件、媒体、账本、扣费、预留、作业与远程作业，以及作品引用 `lineage` 和 Skill 版本绑定 `skills`（共 11 节）。不一致时打印差异节名并**保持服务停止**，不做自动启动。若还原的是 P5-05 之前生成的旧版 9 节备份，比较输出为 `MATCH (unverified: lineage,skills)`，脚本会打印告警明确提示「作品引用与 Skill 版本节未在旧备份中逐行核对」，不会静默声称这两节已验证。
 5. 一致后启动 `server` 与 `web`，等待 `/health/ready`，并写 `deploy/.state/last-restore.env`（`RESTORED_FROM`、`RESTORED_AT`）。
 
 还原会覆盖 `deploy/.env`、数据库和媒体卷，请在执行前确认目标实例。校验失败或中途退出时，可用 `deploy/.state/pre-restore-<时间>.env` 恢复原配置，并在排查后重试。

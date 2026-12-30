@@ -48,7 +48,7 @@ if (mode === 'check') {
   }
   const result = compareBackupStates(record.expected, record.actual);
   if (result.match) {
-    console.log('MATCH');
+    console.log(result.unverifiedSections.length > 0 ? 'MATCH (unverified: ' + result.unverifiedSections.join(',') + ')' : 'MATCH');
     process.exit(0);
   }
   console.log('MISMATCH ' + result.differences.join(','));

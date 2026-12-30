@@ -11,7 +11,7 @@ usage() {
 
 生成一致性备份（默认 deploy/.state/backups/backup-<UTC 时间>/）：
   1. 短暂停止 server/web，冻结数据库与媒体写入；
-  2. 采集状态快照 state.json（项目、镜头、文件校验值、账本、作业与远程作业状态）并校验媒体对象；
+  2. 采集状态快照 state.json（项目、镜头、文件校验值、账本、作业、远程作业状态、作品引用与 Skill 版本绑定）并校验媒体对象；
   3. pg_dump 数据库、打包 /data/media、复制 deploy/.env（权限 600）；
   4. 写入 manifest.env（各文件 SHA-256）；
   5. 重新启动 server/web 并等待 /health/ready。

@@ -13,9 +13,12 @@ import type { MediaStore } from '../media/store.js';
  * matches the backup without diffing entire tables.
  */
 
-export const BACKUP_STATE_VERSION = '2026-12-31.p5-02';
+export const BACKUP_STATE_VERSION = '2026-12-31.p5-05';
+/** P5-02 nine-section snapshot version: still accepted on restore, with new sections reported as unverified. */
+export const LEGACY_BACKUP_STATE_VERSION = '2026-12-31.p5-02';
 
-export const STATE_SECTIONS = ['schema', 'projects', 'shots', 'files', 'media', 'ledger', 'charges', 'reservations', 'jobs'] as const;
+export const LEGACY_STATE_SECTIONS = ['schema', 'projects', 'shots', 'files', 'media', 'ledger', 'charges', 'reservations', 'jobs'] as const;
+export const STATE_SECTIONS = [...LEGACY_STATE_SECTIONS, 'lineage', 'skills'] as const;
 export type StateSection = (typeof STATE_SECTIONS)[number];
 
 export interface BackupMediaMismatch {
@@ -51,6 +54,18 @@ export interface BackupStateReport {
     byState: Array<{ state: string; count: number }>;
     remote: { count: number; digest: string };
     attempts: { count: number; digest: string };
+  };
+  /** P5-05: artifact lineage and per-unit batch job mapping (work references and input versions). */
+  lineage?: { artifacts: { count: number; digest: string }; unitJobs: { count: number; digest: string }; bindings: { count: number; digest: string } };
+  /** P5-05: Skill releases/grants/pins, batch node version bindings and frozen quotes. */
+  skills?: {
+    releases: { count: number; digest: string };
+    grants: { count: number; digest: string };
+    pins: { count: number; digest: string };
+    batchNodes: { count: number; digest: string };
+    quotes: { count: number; digest: string };
+    quoteItems: { count: number; digest: string };
+    quoteInputs: { count: number; digest: string };
   };
   ok: boolean;
 }
@@ -321,6 +336,59 @@ export async function getStateReport(
     )
   ).rows;
 
+  // P5-05: work references (artifact_lineage, batch_node_job) and Skill version bindings must
+  // survive a restore byte-for-byte; P5-02 snapshots did not cover them.
+  const bindingRows = (
+    await db.query<Record<string, unknown>>(
+      'SELECT id, project_id, shot_id, role, asset_revision_id, sort_order FROM shot_binding ORDER BY id',
+    )
+  ).rows;
+  const quoteInputRows = (
+    await db.query<Record<string, unknown>>(
+      'SELECT quote_id, node_key, slot, source, from_key, output_index, license_state, asset_revision_id, content_hash FROM quote_input ORDER BY quote_id, node_key, slot, from_key',
+    )
+  ).rows;
+  const lineageRows = (
+    await db.query<Record<string, unknown>>(
+      'SELECT id, project_id, batch_id, node_key, output_slot, output_index, unit_index, job_id, media_object_id, file_id, checksum, content_type, inputs, created_at FROM artifact_lineage ORDER BY id',
+    )
+  ).rows;
+  const unitJobRows = (
+    await db.query<Record<string, unknown>>(
+      'SELECT batch_id, node_key, unit_index, job_id, state, result_ref, result_checksum, error_code FROM batch_node_job ORDER BY batch_id, node_key, unit_index',
+    )
+  ).rows;
+  const skillReleaseRows = (
+    await db.query<Record<string, unknown>>(
+      'SELECT id, package_id, version, title, kind, scope, origin, status, tools, provides, content_hash, checksum, published_at FROM skill_release ORDER BY id',
+    )
+  ).rows;
+  const skillGrantRows = (
+    await db.query<Record<string, unknown>>(
+      'SELECT id, release_id, project_id, status, note, revoked_at FROM skill_grant ORDER BY id',
+    )
+  ).rows;
+  const skillPinRows = (
+    await db.query<Record<string, unknown>>(
+      'SELECT project_id, package_id, release_id, note FROM skill_pin ORDER BY project_id, package_id',
+    )
+  ).rows;
+  const batchNodeRows = (
+    await db.query<Record<string, unknown>>(
+      'SELECT batch_id, node_key, project_id, ordinal, skill_package_id, skill_release_id, skill_version, shot_id, output_slot, output_index, max_step_amount, state, job_id, result_ref, result_checksum, error_code, blocked_reason FROM batch_node ORDER BY batch_id, node_key',
+    )
+  ).rows;
+  const quoteRows = (
+    await db.query<Record<string, unknown>>(
+      'SELECT id, project_id, status, currency, total_amount, reserve_ceiling, reserved_amount, digest, skill_plan_digest, skill_compile_version, egress_policy, expires_at FROM quote ORDER BY id',
+    )
+  ).rows;
+  const quoteItemRows = (
+    await db.query<Record<string, unknown>>(
+      'SELECT id, quote_id, shot_id, skill_id, operation, route, quantity, unit_amount, amount, node_key, skill_release_id, skill_version, output_slot, output_index FROM quote_item ORDER BY id',
+    )
+  ).rows;
+
   const report: BackupStateReport = {
     version: BACKUP_STATE_VERSION,
     generatedAt: now.toISOString(),
@@ -359,6 +427,20 @@ export async function getStateReport(
       remote: { count: remoteRows.length, digest: digestRows(remoteRows) },
       attempts: { count: attemptRows.length, digest: digestRows(attemptRows) },
     },
+    lineage: {
+      artifacts: { count: lineageRows.length, digest: digestRows(lineageRows) },
+      unitJobs: { count: unitJobRows.length, digest: digestRows(unitJobRows) },
+      bindings: { count: bindingRows.length, digest: digestRows(bindingRows) },
+    },
+    skills: {
+      releases: { count: skillReleaseRows.length, digest: digestRows(skillReleaseRows) },
+      grants: { count: skillGrantRows.length, digest: digestRows(skillGrantRows) },
+      pins: { count: skillPinRows.length, digest: digestRows(skillPinRows) },
+      batchNodes: { count: batchNodeRows.length, digest: digestRows(batchNodeRows) },
+      quotes: { count: quoteRows.length, digest: digestRows(quoteRows) },
+      quoteItems: { count: quoteItemRows.length, digest: digestRows(quoteItemRows) },
+      quoteInputs: { count: quoteInputRows.length, digest: digestRows(quoteInputRows) },
+    },
     ok: missing.length === 0 && mismatched.length === 0,
   };
   return report;
@@ -367,27 +449,42 @@ export async function getStateReport(
 export function compareBackupStates(
   expected: unknown,
   actual: unknown,
-): { match: boolean; differences: StateSection[] } {
+): { match: boolean; differences: StateSection[]; comparedSections: StateSection[]; unverifiedSections: StateSection[]; legacy: boolean } {
   const expectedRecord = typeof expected === 'object' && expected !== null ? (expected as Record<string, unknown>) : null;
   const actualRecord = typeof actual === 'object' && actual !== null ? (actual as Record<string, unknown>) : null;
   if (expectedRecord === null || actualRecord === null) {
-    return { match: false, differences: [...STATE_SECTIONS] };
+    return { match: false, differences: [...STATE_SECTIONS], comparedSections: [], unverifiedSections: [...STATE_SECTIONS], legacy: false };
   }
-  const differences = STATE_SECTIONS.filter(
+  const isLegacy = expectedRecord.version === LEGACY_BACKUP_STATE_VERSION;
+  const isCurrent = expectedRecord.version === BACKUP_STATE_VERSION;
+  if (!isLegacy && !isCurrent) {
+    // Unknown snapshot version: fail closed rather than certifying an unverified restore.
+    return { match: false, differences: [...STATE_SECTIONS], comparedSections: [], unverifiedSections: [...STATE_SECTIONS], legacy: false };
+  }
+  // Legacy 9-section snapshots verify the 9 recorded sections, and explicitly report lineage and
+  // skills as unverifiedSections (never silently treated as verified).
+  const compared: readonly StateSection[] = isLegacy ? LEGACY_STATE_SECTIONS : STATE_SECTIONS;
+  const unverifiedSections: StateSection[] = isLegacy ? ['lineage', 'skills'] : [];
+  const differences = compared.filter(
     (section) => canonicalJson(expectedRecord[section]) !== canonicalJson(actualRecord[section]),
   );
-  return { match: differences.length === 0, differences };
+  return { match: differences.length === 0, differences, comparedSections: [...compared], unverifiedSections, legacy: isLegacy };
 }
 
-export function checkStateDocument(value: unknown): { ok: boolean; problems: string[] } {
+export function checkStateDocument(value: unknown): { ok: boolean; problems: string[]; legacy?: boolean; warnings?: string[] } {
   const problems: string[] = [];
   if (typeof value !== 'object' || value === null) return { ok: false, problems: ['state document must be a JSON object'] };
   const doc = value as Record<string, unknown>;
-  if (doc.version !== BACKUP_STATE_VERSION) problems.push(`unexpected version: ${String(doc.version)}`);
+  const isLegacy = doc.version === LEGACY_BACKUP_STATE_VERSION;
+  if (!isLegacy && doc.version !== BACKUP_STATE_VERSION) problems.push(`unexpected version: ${String(doc.version)}`);
   if (doc.ok !== true) problems.push('ok is not true');
-  for (const section of STATE_SECTIONS) {
+  const requiredSections: readonly string[] = isLegacy ? LEGACY_STATE_SECTIONS : STATE_SECTIONS;
+  for (const section of requiredSections) {
     if (typeof doc[section] !== 'object' || doc[section] === null) problems.push(`missing section: ${section}`);
   }
+  const warnings = isLegacy
+    ? ['legacy P5-02 snapshot: lineage and skills sections are not present and will be reported as unverified on compare']
+    : undefined;
   const media = doc.media as Record<string, unknown> | undefined;
   if (media !== undefined) {
     const missing = media.missing;
@@ -402,5 +499,5 @@ export function checkStateDocument(value: unknown): { ok: boolean; problems: str
   if (schema !== undefined && (typeof schema.count !== 'number' || schema.count < 1)) {
     problems.push('schema migrations missing');
   }
-  return { ok: problems.length === 0, problems };
+  return { ok: problems.length === 0, problems, ...(isLegacy ? { legacy: true, warnings: warnings ?? [] } : {}) };
 }

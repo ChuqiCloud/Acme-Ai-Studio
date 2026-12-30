@@ -158,12 +158,20 @@ async function findRate(db: DbExecutor, channelId: string, operation: string): P
   const channel = await db.query<{ rate_table_version: string | null }>('SELECT rate_table_version FROM provider_channel WHERE id = ?', [channelId]);
   const version = channel.rows[0]?.rate_table_version ?? null;
   if (!version) return null;
+  // Prefer the canonical billing unit for the operation when a rate version mixes units, so an
+  // image row priced in 'image' is never settled against a 'second' row.
+  const preferredUnit = operation.startsWith('image.') ? 'image' : operation.startsWith('video.') ? 'second' : null;
   const rows = await db.query<{ unit: string; unit_amount: number | string; minimum_charge: number | string; currency: string }>(
     'SELECT i.unit, i.unit_amount, i.minimum_charge, v.currency FROM rate_version v JOIN rate_version_item i ON i.rate_version_id = v.id ' +
-      'WHERE v.channel_id = ? AND v.version = ? AND i.operation = ? ORDER BY i.variant ASC LIMIT 1',
+      'WHERE v.channel_id = ? AND v.version = ? AND i.operation = ? ORDER BY i.variant ASC LIMIT 20',
     [channelId, version, operation],
   );
-  const row = rows.rows[0];
+  const all = rows.rows;
+  if (preferredUnit !== null && all.some((r) => r.unit === preferredUnit)) {
+    const chosen = all.find((r) => r.unit === preferredUnit) as (typeof all)[number];
+    return { unit: chosen.unit as JobChargeRecord['unit'], unitAmount: toNumber(chosen.unit_amount), minimumCharge: toNumber(chosen.minimum_charge), currency: chosen.currency, rateVersion: version };
+  }
+  const row = all[0];
   if (!row) return null;
   return {
     unit: row.unit as JobChargeRecord['unit'],
@@ -229,6 +237,27 @@ export async function settleVideoJobBilling(
   }
 
   const rate = await findRate(db, job.channel_id, operation);
+  // Non-second billing units (image / request / token): upstream video seconds are never image counts.
+  // Each job produces at most one billable image (per-unit job) or one request unit; optional
+  // upstream quantity fields (image_count / images / count) take precedence when explicitly reported.
+  if (rate !== null && (rate.unit === 'image' || rate.unit === 'request')) {
+    const reportedCount = usage === null ? null : numericField(usage, rate.unit === 'image' ? ['image_count', 'imageCount', 'images', 'count'] : ['request_count', 'requestCount', 'count']);
+    const explicitQuantity = numericField(payload, rate.unit === 'image' ? ['imageCount', 'candidateCount'] : ['requestCount']);
+    const nominal = reportedCount ?? explicitQuantity ?? 1;
+    if (!accepted) {
+      basis = 'upstream_evidence';
+      units = 0;
+    } else if (job.state === 'succeeded') {
+      basis = reportedCount !== null ? 'upstream_usage' : 'quoted_duration';
+      units = Math.max(1, Math.ceil(nominal));
+    } else if (reportedCount !== null) {
+      basis = 'upstream_evidence';
+      units = Math.ceil(reportedCount);
+    } else {
+      basis = 'pending_review';
+      units = Math.max(1, Math.ceil(nominal));
+    }
+  }
   let unitAmount = 0;
   let minimumCharge = 0;
   let currency = 'CNY';

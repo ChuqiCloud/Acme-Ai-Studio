@@ -747,4 +747,4 @@ button, .modeswitch button, .presetbtn, input, select, textarea { touch-action: 
 .opspanel .opsmsg { margin: 4px 0; font-size: 13px; overflow-wrap: anywhere; }
 .opspanel .opsblock { margin: 0; }
 .opspanel .scblockhead { flex-wrap: wrap; align-items: flex-start; }
-.opspanel code { overflow-wrap: anywhere; }
+.opspanel code { overflow-wrap: anywhere; word-break: break-all; }

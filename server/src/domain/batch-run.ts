@@ -300,7 +300,7 @@ export async function dispatchFrozenQuoteBatch(
         await tx.query('INSERT INTO batch_node_dependency (batch_id, node_key, depends_on) VALUES (?, ?, ?)', [batchId, node.nodeKey, dep]);
       }
     }
-    await syncBatch(tx, input.projectId, batchId, { now, enqueue: true });
+    await syncBatch(tx, input.projectId, batchId, { now, enqueue: true, dialect: db.kind });
     return { ...(await readBatchProgress(tx, input.projectId, batchId)), created: true };
   });
 }
@@ -427,7 +427,7 @@ async function syncBatch(
   tx: DbExecutor,
   projectId: string,
   batchId: string,
-  options: { now: Date; enqueue: boolean },
+  options: { now: Date; enqueue: boolean; dialect?: Database['kind'] | undefined },
 ): Promise<void> {
   const { nodes, deps } = await readNodes(tx, batchId);
   const derived = deriveState(nodes, deps);
@@ -537,6 +537,52 @@ async function syncBatch(
   await tx.query('UPDATE batch SET status = ?, updated_at = ?, completed_at = ? WHERE id = ?', [
     after.status, nowIso, done ? (batch.completed_at === null ? nowIso : iso(batch.completed_at)) : null, batchId,
   ]);
+  if (after.status === 'completed') {
+    // P5-05: a fully succeeded batch retires its hold and books the actual sum of booked job_charge
+    // rows (never pending_review) so completed batches do not keep the project budget locked.
+    // Partial/blocked/cancelled batches keep their hold for human settlement, matching the
+    // documented rule that unreviewed upstream spend is never auto-released.
+    await settleCompletedBatchReservationWithin(tx, { projectId, batchId, reservationId: batch.reservation_id, nowIso, dialect: options.dialect });
+  }
+}
+
+async function settleCompletedBatchReservationWithin(
+  tx: DbExecutor,
+  input: { projectId: string; batchId: string; reservationId: string | null; nowIso: string; dialect?: Database['kind'] | undefined },
+): Promise<void> {
+  if (input.reservationId === null) return;
+  const pending = await tx.query<{ n: number | string }>(
+    "SELECT COUNT(*) AS n FROM job_charge WHERE reservation_id = ? AND basis = 'pending_review'",
+    [input.reservationId],
+  );
+  if (Number(pending.rows[0]?.n ?? 0) > 0) return;
+  // Serialise on the reservation row: PostgreSQL takes FOR UPDATE so concurrent batch completions
+  // cannot both pass the status='held' check and write duplicate ledger entries (SQLite serialises writes).
+  const lockSql = input.dialect === 'postgres'
+    ? "SELECT r.amount, r.quote_id, q.currency AS quote_currency FROM budget_reservation r JOIN quote q ON q.id = r.quote_id WHERE r.id = ? AND r.status = 'held' FOR UPDATE OF r"
+    : "SELECT r.amount, r.quote_id, q.currency AS quote_currency FROM budget_reservation r JOIN quote q ON q.id = r.quote_id WHERE r.id = ? AND r.status = 'held'";
+  const row = (await tx.query<{ amount: number | string; quote_id: string | null; quote_currency: string | null }>(lockSql, [input.reservationId])).rows[0];
+  if (row === undefined) return;
+  const sumRow = (await tx.query<{ total: number | string | null }>(
+    'SELECT COALESCE(SUM(amount), 0) AS total FROM job_charge WHERE reservation_id = ?',
+    [input.reservationId],
+  )).rows[0];
+  const actual = Math.max(0, Math.round(Number(sumRow?.total ?? 0)));
+  const hold = Math.round(Number(row.amount));
+  const currency = typeof row.quote_currency === 'string' && row.quote_currency.length === 3 ? row.quote_currency : 'CNY';
+  await tx.query("UPDATE budget_reservation SET status = 'settled', settled_amount = ?, updated_at = ? WHERE id = ? AND status = 'held'", [
+    actual, input.nowIso, input.reservationId,
+  ]);
+  if (hold > 0) {
+    await tx.query('INSERT INTO ledger_entry (id, project_id, reservation_id, quote_id, entry_type, amount, currency, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [
+      randomUUID(), input.projectId, input.reservationId, row.quote_id, 'release', -hold, currency, 'batch completed: retire hold ' + String(hold),
+    ]);
+  }
+  if (actual > 0) {
+    await tx.query('INSERT INTO ledger_entry (id, project_id, reservation_id, quote_id, entry_type, amount, currency, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [
+      randomUUID(), input.projectId, input.reservationId, row.quote_id, 'settle', actual, currency, 'batch completed: actual job_charge total ' + String(actual),
+    ]);
+  }
 }
 
 /** Reads one batch as a progress view. Read-only and safe to poll (the Web layer reconnects to it). */
@@ -778,7 +824,7 @@ export async function blockBatchNodeForJob(
       "UPDATE batch_node SET state = 'blocked', blocked_reason = ?, error_code = ?, finished_at = ?, updated_at = ? WHERE batch_id = ? AND node_key = ?",
       [input.code, input.code, nowIso, nowIso, batchId, nodeKey],
     );
-    await syncBatch(tx, node.project_id, node.batch_id, { now, enqueue: false });
+    await syncBatch(tx, node.project_id, node.batch_id, { now, enqueue: false, dialect: db.kind });
     return readBatchProgress(tx, node.project_id, node.batch_id);
   });
 }
@@ -834,7 +880,7 @@ export async function cancelBatch(
       cancelledNodes.push(node.node_key);
     }
     // Everything that depended on a cancelled node is now blocked, transitively.
-    await syncBatch(tx, input.projectId, input.batchId, { now, enqueue: false });
+    await syncBatch(tx, input.projectId, input.batchId, { now, enqueue: false, dialect: db.kind });
     const progress = await readBatchProgress(tx, input.projectId, input.batchId);
     const forced: BatchProgress = progress.counts.succeeded === 0 && progress.counts.failed === 0 && progress.counts.blocked === 0
       ? { ...progress, status: 'cancelled' }
@@ -881,7 +927,7 @@ async function settleBatchNodeWithin(
     input.state === 'failed' ? (input.errorCode ?? 'NODE_FAILED') : null,
     nowIso, nowIso, input.batchId, input.nodeKey,
   ]);
-  await syncBatch(tx, input.projectId, input.batchId, { now, enqueue: true });
+  await syncBatch(tx, input.projectId, input.batchId, { now, enqueue: true, dialect: input.dialect });
   return readBatchProgress(tx, input.projectId, input.batchId);
 }
 

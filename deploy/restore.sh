@@ -13,7 +13,7 @@ usage() {
   1. 校验 manifest.env 中每个文件的 SHA-256；
   2. 保存当前 deploy/.env 后恢复备份中的 config.env；
   3. 停止 server/web，重建数据库并 pg_restore，清空并解包媒体目录；
-  4. 重新采集状态快照并与备份 state.json 逐项比较（项目、镜头、文件校验值、账本、作业与远程作业状态）；
+  4. 重新采集状态快照并与备份 state.json 逐项比较（项目、镜头、文件校验值、账本、作业、远程作业状态，以及作品引用 lineage 与 Skill 版本绑定；旧版 9 节备份会明确提示后两节未核对）；
   5. 校验通过后启动 server/web 并等待 /health/ready。
 
 任一步失败都会中止并保留现场；校验不一致时不会启动服务。
@@ -105,7 +105,10 @@ if ! compare_result="$(compose run --rm -T --no-deps server node dist/db/backup-
   die "还原后状态校验不一致：$compare_result（数据库与媒体已恢复，但服务保持停止；请核对备份与实例）"
 fi
 rm -f "$COMPARE_INPUT"
-log "还原校验通过：镜头、文件校验值、账本与远程作业状态与备份一致。"
+case "$compare_result" in
+  *unverified:*) warn "旧版 9 节备份快照：${compare_result}（作品引用与 Skill 版本节未包含在旧备份中，未做逐行摘要核对）" ;;
+esac
+log "还原校验通过：镜头、文件校验值、账本与远程作业状态与备份一致（${compare_result}）。"
 
 log "启动服务..."
 compose up -d server web || die "服务启动失败"

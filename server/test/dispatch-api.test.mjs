@@ -121,7 +121,8 @@ test('P2-12 API: a confirmed chain verifies versions, licences, output ordinals 
     for (const node of verdict.dispatchable) {
       assert.equal(typeof node.outputIndex, 'number');
       assert.ok(node.outputIndex >= 0);
-      assert.ok(node.maxStepAmount > 0, 'a priced node always has a positive step ceiling: ' + node.nodeKey);
+      if (node.operation === 'derive.local' || node.operation === 'analyze.local') assert.ok(node.maxStepAmount >= 0, 'offline local steps may be priced at 0');
+      else assert.ok(node.maxStepAmount > 0, 'a vendor node always has a positive step ceiling: ' + node.nodeKey);
       assert.equal(typeof node.contentHash, 'string');
       assert.equal(node.contentHash.length, 64);
       assert.ok(Array.isArray(node.inputs));
@@ -305,6 +306,39 @@ test('P2-12 API: paused route and tightened egress block with a fixed code, and 
     const ledgerAfter = await db.query('SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS total FROM ledger_entry WHERE project_id = ?', [projectId]);
     assert.deepEqual(after, before, 'repeated verification changes no budget figure');
     assert.deepEqual(ledgerAfter.rows[0], ledgerBefore.rows[0], 'repeated verification appends no ledger row');
+  } finally {
+    await cleanup();
+  }
+});
+
+test('P2-12 / P5-05: zero-priced offline local steps dispatch while zero-ceiling vendor nodes and negative ceilings stay blocked', async () => {
+  const ctx = await setup();
+  const { app, db, cleanup, projectId, ownerAuth } = ctx;
+  try {
+    await seedShots(ctx.db, ctx.projectId);
+    await priceRoute(ctx.inject, 'image.reference', [{ operation: 'image.reference', unit: 'image', unitAmount: 7 }]);
+    await priceRoute(ctx.inject, 'derive.local', [{ operation: 'derive.local', unit: 'request', unitAmount: 0 }], { modelId: 'local-derive-zero', region: 'cn' });
+    await priceRoute(ctx.inject, 'video.firstFrame', [{ operation: 'video.firstFrame', unit: 'second', unitAmount: 2 }]);
+    const { quote, confirmation } = await confirmChain(app, ownerAuth.token, projectId);
+    const localNodes = quote.nodes.filter((n) => n.skillPackageId === 'builtin.breakdown' || n.skillPackageId === 'builtin.style');
+    assert.ok(localNodes.length >= 2 && localNodes.every((n) => n.maxStepAmount === 0), 'breakdown and style are priced at 0');
+    const clean = (await dispatch(app, ownerAuth.token, projectId, quote.id, confirmation.reservationId)).json();
+    assert.equal(clean.blocked.length, 0, 'zero-priced offline local steps are dispatchable: ' + JSON.stringify(clean.blocked));
+    assert.equal(clean.dispatchable.length, confirmation.nodes.length);
+    // Tamper simulation on a separate confirmed quote (bypass append-only only inside this rolled-back-free sandbox check via direct domain call).
+    const { buildBatchNodes } = await import('../dist/domain/batch-confirm.js');
+    const { verifyFrozenQuoteDispatch } = await import('../dist/domain/dispatch.js');
+    const { readFrozenQuoteRecord } = await import('../dist/domain/frozen-quote.js');
+    const frozen = await readFrozenQuoteRecord(db, quote.id);
+    const fakeNodes = frozen.nodes.map((n) => n.skillPackageId === 'builtin.board' ? { ...n, maxStepAmount: 0 } : n.skillPackageId === 'builtin.breakdown' ? { ...n, maxStepAmount: -1 } : n);
+    const fakeItems = frozen.items.map((i) => {
+      const target = fakeNodes.find((n) => n.nodeKey === i.nodeKey);
+      return target !== undefined && target.maxStepAmount !== i.amount ? { ...i, amount: target.maxStepAmount } : i;
+    });
+    const tampered = await verifyFrozenQuoteDispatch(db, { ...frozen, nodes: fakeNodes, items: fakeItems }, { projectId, quoteId: quote.id });
+    assert.ok(tampered.blocked.some((b) => b.nodeKey.startsWith('board:') && b.code === 'STEP_LIMIT_EXCEEDED'), 'a vendor node with 0 ceiling is blocked');
+    assert.ok(tampered.blocked.some((b) => b.nodeKey.startsWith('breakdown:') && b.code === 'STEP_LIMIT_EXCEEDED'), 'a negative ceiling is blocked even on local steps');
+    assert.equal(buildBatchNodes({ ...frozen, nodes: fakeNodes }).length, frozen.nodes.length);
   } finally {
     await cleanup();
   }

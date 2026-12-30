@@ -92,6 +92,7 @@ export interface OperationsOverview {
     byCurrency?: Record<string, number>;
     totalCharges: number;
     bookedCharges?: number;
+    bookedByCurrency?: Record<string, number>;
     totalBilledAmount: number;
     currency: string;
     pendingReview: { count: number; estimatedUnits: number; estimatedRiskAmount: number; maxRisk: number };
@@ -421,9 +422,16 @@ export async function getOperationsOverview(db: Database, options: OperationsOpt
   }
   const sortedCurr = [...byCurrencyMap.entries()].sort((a, b) => b[1] - a[1]);
   const currency = sortedCurr[0]?.[0] ?? 'CNY';
-  // Booked (non-pending_review) charge rows across currencies; pending_review carries amount=0.
+  // Booked (non-pending_review) charge rows for the primary currency, plus per-currency counts;
+  // pending_review rows carry amount=0 and are never counted as booked spend.
   let bookedCharges = 0;
-  for (const [b, count] of countByBasis) if (b !== 'pending_review') bookedCharges += count;
+  const bookedByCurrencyMap = new Map<string, number>();
+  for (const [key, entry] of byCurrBasisMap) {
+    const [curr, basis] = key.split('|');
+    if (basis === 'pending_review' || curr === undefined) continue;
+    bookedByCurrencyMap.set(curr, (bookedByCurrencyMap.get(curr) ?? 0) + entry.count);
+    if (curr === currency) bookedCharges += entry.count;
+  }
   const totalBilledAmount = byCurrencyMap.get(currency) ?? 0;
   // byBasis reports counts across currencies, and amounts strictly for the primary `currency`
   // (never summing mixed currencies into one number). byCurrency holds totals per currency.
@@ -599,6 +607,7 @@ export async function getOperationsOverview(db: Database, options: OperationsOpt
       byCurrency: Object.fromEntries(byCurrencyMap),
       totalCharges,
       bookedCharges,
+      bookedByCurrency: Object.fromEntries(bookedByCurrencyMap),
       totalBilledAmount,
       currency,
       pendingReview: {

@@ -10,6 +10,8 @@ import { createSqliteDatabase } from '../dist/db/sqlite.js';
 import { createLocalMediaStore } from '../dist/media/store.js';
 import {
   BACKUP_STATE_VERSION,
+  LEGACY_BACKUP_STATE_VERSION,
+  LEGACY_STATE_SECTIONS,
   STATE_SECTIONS,
   canonicalJson,
   checkStateDocument,
@@ -162,11 +164,20 @@ test('backup state report covers schema, projects, shots, files, ledger, charges
     assert.equal(report.jobs.attempts.count, 1);
     assert.equal(report.ok, true);
     assert.deepEqual(checkStateDocument(report), { ok: true, problems: [] });
+    assert.equal(STATE_SECTIONS.length, 11);
+    assert.equal(report.lineage.artifacts.count, 0);
+    assert.ok(report.skills.releases.count >= 6, 'six built-in skill releases seeded');
+    assert.deepEqual(compareBackupStates(report, report), { match: true, differences: [], comparedSections: [...STATE_SECTIONS], unverifiedSections: [], legacy: false });
+    // Tampering with lineage or skill pins/releases is caught by section comparison.
+    const tamperedLineage = { ...report, lineage: { ...report.lineage, artifacts: { count: 99, digest: 'x' } } };
+    assert.deepEqual(compareBackupStates(report, tamperedLineage).differences, ['lineage']);
+    const tamperedSkills = { ...report, skills: { ...report.skills, pins: { count: 1, digest: 'y' } } };
+    assert.deepEqual(compareBackupStates(report, tamperedSkills).differences, ['skills']);
 
     // Generated time is excluded from comparison; every data section stays identical.
     const second = await getStateReport(db, mediaStore, { now: new Date('2026-12-31T01:00:00.000Z') });
     assert.notEqual(second.generatedAt, report.generatedAt);
-    assert.deepEqual(compareBackupStates(report, second), { match: true, differences: [] });
+    assert.deepEqual(compareBackupStates(report, second).differences, []);
     for (const section of STATE_SECTIONS) {
       assert.equal(canonicalJson(second[section]), canonicalJson(report[section]), section);
     }
@@ -177,7 +188,7 @@ test('backup state report covers schema, projects, shots, files, ledger, charges
     assert.notEqual(changed.shots.digest, report.shots.digest);
     assert.equal(changed.projects.digest, report.projects.digest);
     assert.equal(changed.ledger.digest, report.ledger.digest);
-    assert.deepEqual(compareBackupStates(report, changed), { match: false, differences: ['shots'] });
+    assert.deepEqual(compareBackupStates(report, changed).differences, ['shots']);
     await db.query("UPDATE shot SET title = '第一镜' WHERE id = 'shot-1'");
     const restored = await getStateReport(db, mediaStore, { now: new Date('2026-12-31T01:00:00.000Z') });
     assert.equal(restored.shots.digest, report.shots.digest);
@@ -225,9 +236,24 @@ test('state document checks and comparison reject tampered or malformed reports'
     delete missingSection.jobs;
     assert.ok(checkStateDocument(missingSection).problems.some((problem) => problem.includes('jobs')));
     assert.equal(checkStateDocument(null).ok, false);
-    assert.deepEqual(compareBackupStates(report, null), { match: false, differences: [...STATE_SECTIONS] });
+    assert.deepEqual(compareBackupStates(report, null), { match: false, differences: [...STATE_SECTIONS], comparedSections: [], unverifiedSections: [...STATE_SECTIONS], legacy: false });
     const changedJobs = { ...report, jobs: { ...report.jobs, remote: { count: 0, digest: 'x' } } };
-    assert.deepEqual(compareBackupStates(report, changedJobs), { match: false, differences: ['jobs'] });
+    assert.deepEqual(compareBackupStates(report, changedJobs), { match: false, differences: ['jobs'], comparedSections: [...STATE_SECTIONS], unverifiedSections: [], legacy: false });
+
+    // Legacy P5-02 9-section snapshots remain restorable and never silently certify lineage/skills.
+    const legacy = { ...report, version: LEGACY_BACKUP_STATE_VERSION };
+    delete legacy.lineage;
+    delete legacy.skills;
+    const chk = checkStateDocument(legacy);
+    assert.equal(chk.ok, true);
+    assert.equal(chk.legacy, true);
+    const cmp = compareBackupStates(legacy, report);
+    assert.equal(cmp.match, true);
+    assert.equal(cmp.legacy, true);
+    assert.deepEqual(cmp.comparedSections, [...LEGACY_STATE_SECTIONS]);
+    assert.deepEqual(cmp.unverifiedSections, ['lineage', 'skills']);
+    // Unknown versions fail closed.
+    assert.equal(compareBackupStates({ ...legacy, version: '1999-unknown' }, report).match, false);
   });
 });
 
@@ -261,6 +287,13 @@ test('backup-check CLI reports, checks and compares state over a SQLite database
     const matchRun = run(['compare'], JSON.stringify({ expected: report, actual: { ...report, generatedAt: '2030-01-01T00:00:00.000Z' } }));
     assert.equal(matchRun.status, 0, matchRun.stderr);
     assert.equal(matchRun.stdout.trim(), 'MATCH');
+    const legacyDoc = { ...report, version: LEGACY_BACKUP_STATE_VERSION };
+    delete legacyDoc.lineage;
+    delete legacyDoc.skills;
+    const legacyMatch = run(['compare'], JSON.stringify({ expected: legacyDoc, actual: report }));
+    assert.equal(legacyMatch.status, 0);
+    assert.equal(legacyMatch.stdout.trim(), 'MATCH (unverified: lineage,skills)');
+    assert.equal(run(['check'], JSON.stringify(legacyDoc)).status, 0);
 
     const mismatchRun = run(['compare'], JSON.stringify({
       expected: report,
