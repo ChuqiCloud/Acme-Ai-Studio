@@ -11,3 +11,5 @@ server/dist/
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
+deploy/.state/
+!deploy/.env.example

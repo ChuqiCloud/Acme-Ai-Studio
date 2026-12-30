@@ -1,0 +1,123 @@
+# 部署与升级（Docker Compose）
+
+`deploy/` 提供一套自管实例的最小生产部署：PostgreSQL 16、Fastify API 服务端（含作业循环）、Caddy 2（TLS 终止 + 反向代理 + 静态 Web）。镜像从仓库根目录构建，数据保存在命名卷中。
+
+## 前提
+
+- Linux 主机，Docker Engine 24+ 与 Docker Compose v2（`docker compose version` 可用）。
+- 对外端口（默认 80/443）可被访问；用真实域名和 ACME 证书时需要 80/443 对公网开放，且域名已解析到主机。
+- 仓库根目录包含 `server/`、`web/` 源码，用于构建镜像。
+
+## 快速安装
+
+在仓库根目录执行：
+
+```bash
+deploy/install.sh --site studio.example.com --tls admin@example.com
+```
+
+`install.sh` 依次完成：
+
+1. 生成 `deploy/.env`（权限 600）：随机 PostgreSQL 密码（24 字节）、随机主密钥 `ACME_SECRET_KEY`（32 字节，64 位十六进制）、站点地址与 TLS 配置。若未传 `--admin-password`，生成随机管理员密码并写入 `deploy/.state/initial-admin.txt`（权限 600），同时在终端显示一次。
+2. 构建 `acme-studio-server:<ACME_VERSION>` 与 `acme-studio-web:<ACME_VERSION>` 镜像（版本默认取根 `package.json` 的 `version`）。
+3. 启动 `postgres` 并等待 `pg_isready`，然后执行 `node dist/db/cli.js` 迁移数据库。
+4. 启动 `server` 与 `web`，通过服务端容器内的 `node` 探测 `/health/ready`（要求 `database: ok`）。
+5. 调用 `POST /v1/auth/bootstrap` 创建首个管理员（`--admin-user`，默认 `admin`）。实例已有用户时跳过。
+
+安装完成后访问 `https://<站点地址>`（非 443 端口时带端口）。默认 TLS 为 Caddy 内部 CA，浏览器会提示证书不受信任，适合内网或首次验证；生产环境请改为真实域名 + ACME 邮箱，或挂载自有证书。
+
+### 选项
+
+| 选项 | 说明 | 默认 |
+|---|---|---|
+| `--version <x.y.z>` | 镜像标签与 `.env` 中的 `ACME_VERSION` | 根 `package.json` 的 `version` |
+| `--admin-user <name>` | 首个管理员用户名，3–32 位小写字母/数字/`._-` | `admin` |
+| `--admin-password <pw>` | 管理员密码，8–200 字符；不写入 `.env` | 随机生成并保存到 `deploy/.state/initial-admin.txt` |
+| `--site <address>` | Caddy 站点地址 | `localhost` |
+| `--tls <directive>` | TLS 模式（见下） | `internal` |
+| `--http-port <port>` | HTTP 宿主端口 | `80` |
+| `--https-port <port>` | HTTPS 宿主端口 | `443` |
+
+`deploy/.env` 已存在时 `install.sh` 会拒绝执行：升级用 `upgrade.sh`，重新安装请先备份并移走该文件。
+
+### 不用脚本的手动安装
+
+```bash
+cd deploy
+cp .env.example .env
+chmod 600 .env
+# 编辑 .env：至少替换 POSTGRES_PASSWORD、ACME_SECRET_KEY、ACME_SITE_ADDRESS、ACME_TLS_DIRECTIVE
+docker compose build server web
+docker compose up -d
+docker compose exec server node -e "fetch('http://127.0.0.1:8787/health/ready').then(r=>r.json()).then(j=>process.exit(j.database==='ok'?0:1))"
+```
+
+启动后首次打开 Web 页面会进入「初始化管理员」流程（`POST /v1/auth/bootstrap`）；实例已有用户后该接口永久返回 409 `ALREADY_INITIALIZED`。
+
+## TLS 模式
+
+Caddyfile 使用 `{$ACME_SITE_ADDRESS:localhost}` 与 `tls {$ACME_TLS_DIRECTIVE:internal}`，三种常用配置：
+
+| `ACME_TLS_DIRECTIVE` | 说明 |
+|---|---|
+| `internal` | Caddy 私有 CA 自动签发，适合内网、IP 或 `localhost`；客户端需信任 Caddy 根证书（`docker compose cp web:/data/caddy/pki/authorities/local/root.crt ./root.crt`）或忽略告警。 |
+| `admin@example.com` | 公开 ACME 自动签发/续期（Let's Encrypt 等）；需要真实域名解析到主机且 80/443 可访问。 |
+| `/etc/caddy/certs/fullchain.pem /etc/caddy/certs/privkey.pem` | 挂载自有证书。把证书放到 `web` 服务的只读挂载（例如在 `docker-compose.yml` 的 `web.volumes` 增加 `./certs:/etc/caddy/certs:ro`）后设置该值。 |
+
+修改 `.env` 中的 `ACME_SITE_ADDRESS` / `ACME_TLS_DIRECTIVE` 后执行 `docker compose up -d web` 即可生效（Caddy 配置通过环境变量注入，无需重建镜像）。
+
+## 升级与回滚
+
+```bash
+deploy/upgrade.sh 0.3.0
+```
+
+`upgrade.sh` 的步骤：
+
+1. 备份 `deploy/.env` 到 `deploy/.state/backups/pre-upgrade-<UTC 时间>-<旧版本>.env`。
+2. 用 `pg_dump --format=custom --no-owner` 备份数据库到同目录的 `.dump` 文件；备份失败或文件为空则中止，实例不改动（退出码 1）。
+3. 把 `.env` 的 `ACME_VERSION` 改为新版本并构建镜像；构建失败恢复旧版本号并退出 1。
+4. 运行迁移 `node dist/db/cli.js`、`docker compose up -d server web`、探测 `/health/ready`。
+5. 任一步骤失败自动回滚：恢复旧版本号、停止 `server`/`web`、用 `psql` 重建数据库并 `pg_restore` 升级前快照、启动旧版本并等待就绪，然后退出 **2**（已回滚）。
+6. 成功后在 `deploy/.state/state.env` 记录 `PREVIOUS_VERSION`、`CURRENT_VERSION`、`LAST_BACKUP`、`ENV_BACKUP`、`UPGRADED_AT`。
+
+最近一次成功升级可随时手动回退：
+
+```bash
+deploy/rollback.sh
+```
+
+它读取 `state.env`，停止 `server`/`web`、切回旧版本号、恢复升级前数据库快照、启动并等待就绪，成功后删除 `state.env`（备份文件保留）。没有升级记录或备份缺失时拒绝执行。
+
+退出码约定：`0` 成功；`1` 前置步骤失败（实例未改动或只恢复了版本号）；`2` 升级失败但已自动回滚到上一版本。
+
+## 数据与配置
+
+| 位置 | 内容 |
+|---|---|
+| `deploy/.env` | 部署配置（权限 600，已在 `.gitignore` 与 `.dockerignore` 中排除）。 |
+| `deploy/.state/` | 升级状态 `state.env`、升级前备份 `backups/`、首次安装的 `initial-admin.txt`（均已忽略）。 |
+| 卷 `pgdata` | PostgreSQL 数据目录。 |
+| 卷 `media` | 媒体文件（容器内 `/data/media`），由 `node` 用户写入。 |
+| 卷 `caddy_data`、`caddy_config` | Caddy 证书与配置状态。 |
+
+容器内服务端以非 root 用户 `node` 运行，`HOST=0.0.0.0` 仅绑定在 Compose 内部网络；`postgres` 不发布宿主端口，`web` 是唯一对外入口。`ACME_SECRET_KEY` 为必填（Compose 用 `${ACME_SECRET_KEY:?...}` 强制），未设置时不会启动，也不会回退到容器内密钥文件。
+
+环境变量含义见 `deploy/.env.example` 与 `server/src/config.ts`：`DATABASE_URL` 由 Compose 拼接，`MEDIA_STORAGE_DIR=/data/media`；`VENDOR_BASE_URL` 为空时后台作业循环默认关闭，配置供应商地址后需同时设置 `WORKER_ENABLED=1` 才会领取作业。
+
+## 健康检查与排查
+
+- `GET /health/live`：进程存活、版本号与客户端更新策略。
+- `GET /health/ready`：数据库 `ping`，返回 `database: ok` 才算就绪；Compose 健康检查与 `wait_ready` 都用它。
+- 查看日志：`docker compose -f deploy/docker-compose.yml logs -f server`（或 `web`、`postgres`）。
+- 修改 `.env` 后：`docker compose -f deploy/docker-compose.yml up -d` 重建受影响的服务；修改 `deploy/Caddyfile` 后需重建 `web` 镜像（`docker compose build web && docker compose up -d web`）。
+- 端口占用：在 `.env` 调整 `ACME_HTTP_PORT`/`ACME_HTTPS_PORT` 后 `docker compose up -d web`。
+- 首次管理员密码丢失：在实例尚无其他用户时可移走 `deploy/.env` 并清空卷重装；已有用户时请通过管理员在 Web 端创建新管理员或重置。
+
+## 本地开发（不用 Docker）
+
+本机开发继续使用 SQLite，不需要 PostgreSQL：在 `server/` 运行 `npm ci && npm run build && npm start`，默认使用 `server/.studio/acme.sqlite` 与 `.studio/media`（可用 `SQLITE_PATH`、`MEDIA_STORAGE_DIR` 覆盖）。Compose 部署固定使用 PostgreSQL 16。
+
+## 验证范围
+
+`tests/deploy.test.mjs` 检查 Compose 服务/卷/健康检查/端口隔离、Caddy 代理与 SPA 回退、两个 Dockerfile 的构建与非 root 运行、`.env.example` 无真实密钥、忽略规则与脚本 LF/shebang；在具备 bash 的环境（CI 的 Ubuntu 任务）里，用 PATH 前置的假 `docker` 脚本验证 `install.sh`、`upgrade.sh`（成功、迁移失败回滚、健康检查失败回滚）、`rollback.sh` 与参数校验。CI 的 `deploy-config` 任务额外运行 `docker compose config -q` 校验 Compose 文件。真实的 `docker compose build/up`（拉取基础镜像、构建镜像、启动容器、Caddy 签发证书）未在本地或 CI 执行，需要在目标主机上首次安装时验证。

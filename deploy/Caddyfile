@@ -1,0 +1,31 @@
+# Acme AI Studio reverse proxy and static web server.
+# ACME_SITE_ADDRESS: public hostname (default localhost).
+# ACME_TLS_DIRECTIVE: "internal" for the Caddy private CA, an ACME e-mail address,
+# or "cert.pem key.pem" paths for a mounted certificate pair.
+{$ACME_SITE_ADDRESS:localhost} {
+	tls {$ACME_TLS_DIRECTIVE:internal}
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+
+	handle /v1/* {
+		reverse_proxy server:8787
+	}
+	handle /health/* {
+		reverse_proxy server:8787
+	}
+	handle /openapi.json {
+		reverse_proxy server:8787
+	}
+
+	handle {
+		root * /srv/web
+		try_files {path} /index.html
+		file_server
+	}
+}

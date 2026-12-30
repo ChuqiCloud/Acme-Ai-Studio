@@ -1,0 +1,23 @@
+# Build context for deploy/Dockerfile and deploy/Dockerfile.web is the repository root.
+.git
+.github
+**/node_modules
+**/dist
+.studio
+**/.studio
+**/*.sqlite
+**/*.sqlite-wal
+**/*.sqlite-shm
+.env
+**/.env
+**/.env.*
+deploy/.state
+deploy/.env
+docs
+prototype
+mobile
+desktop
+tests
+tools
+web/.shots
+*.html

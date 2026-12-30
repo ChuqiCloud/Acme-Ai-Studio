@@ -61,6 +61,17 @@
 
 技术验证与原型分开运行。用 Node.js 22.19 或更高版本执行 `npm ci`，再运行 `npm run spike` 查看 Pi 模拟计划，`npm test` 复查授权与重复确认。运行 `npm run test:ui` 和 `npm run test:reader` 前将环境变量 `CHROME_PATH` 指向 Chrome 可执行文件，或用 Playwright 安装配套 Chromium。打开 HTML 演示无需上述步骤。
 
+## 部署到服务器
+
+生产部署使用 `deploy/` 下的 Docker Compose（PostgreSQL 16 + API 服务端 + Caddy TLS/Web）：
+
+```bash
+deploy/install.sh --site studio.example.com --tls admin@example.com   # 首次安装并初始化管理员
+deploy/upgrade.sh 0.3.0                                               # 备份数据库后升级，失败自动回滚
+deploy/rollback.sh                                                    # 手动回退到上一版本
+```
+
+脚本会生成权限 600 的 `deploy/.env` 与随机密钥，详见 [部署与升级说明](deploy/README.md)。本地开发不需要 Docker，服务端默认使用 SQLite。
 ## 首版开发顺序
 
 | 顺序 | 先做什么 | 何时算通过 |

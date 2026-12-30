@@ -1,0 +1,87 @@
+name: acme-studio
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in deploy/.env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in deploy/.env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks:
+      - internal
+
+  server:
+    image: acme-studio-server:${ACME_VERSION:-latest}
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      HOST: 0.0.0.0
+      PORT: "8787"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      MEDIA_STORAGE_DIR: /data/media
+      ACME_SECRET_KEY: ${ACME_SECRET_KEY:?set ACME_SECRET_KEY in deploy/.env}
+      VENDOR_BASE_URL: ${VENDOR_BASE_URL:-}
+      WORKER_ENABLED: ${WORKER_ENABLED:-0}
+      VENDOR_TIMEOUT_MS: ${VENDOR_TIMEOUT_MS:-5000}
+      ACME_MIN_DESKTOP_VERSION: ${ACME_MIN_DESKTOP_VERSION:-}
+      ACME_LATEST_DESKTOP_VERSION: ${ACME_LATEST_DESKTOP_VERSION:-}
+      ACME_DOWNLOAD_DESKTOP_URL: ${ACME_DOWNLOAD_DESKTOP_URL:-}
+      ACME_MIN_MOBILE_VERSION: ${ACME_MIN_MOBILE_VERSION:-}
+      ACME_LATEST_MOBILE_VERSION: ${ACME_LATEST_MOBILE_VERSION:-}
+      ACME_DOWNLOAD_MOBILE_URL: ${ACME_DOWNLOAD_MOBILE_URL:-}
+    volumes:
+      - media:/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/health/ready').then(r=>r.json()).then(j=>process.exit(j.database==='ok'?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    depends_on:
+      postgres:
+        condition: service_healthy
+    expose:
+      - "8787"
+    networks:
+      - internal
+
+  web:
+    image: acme-studio-web:${ACME_VERSION:-latest}
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.web
+    restart: unless-stopped
+    environment:
+      ACME_SITE_ADDRESS: ${ACME_SITE_ADDRESS:-localhost}
+      ACME_TLS_DIRECTIVE: ${ACME_TLS_DIRECTIVE:-internal}
+    ports:
+      - "${ACME_HTTP_PORT:-80}:80"
+      - "${ACME_HTTPS_PORT:-443}:443"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      server:
+        condition: service_healthy
+    networks:
+      - internal
+
+volumes:
+  pgdata:
+  media:
+  caddy_data:
+  caddy_config:
+
+networks:
+  internal:
