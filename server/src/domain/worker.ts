@@ -246,7 +246,12 @@ export class JobWorker {
       "SELECT j.id, j.kind, j.project_id, j.payload, j.result_ref, j.result_checksum FROM job j " +
         "LEFT JOIN artifact_lineage l ON l.job_id = j.id " +
         "WHERE j.state = 'succeeded' AND j.result_ref LIKE 'private://%' AND l.id IS NULL " +
-        "AND (j.kind = 'skill.node' OR j.kind = 'video.generate' OR j.kind LIKE 'video.%') ORDER BY j.created_at ASC LIMIT 200",
+        "AND (j.kind = 'skill.node' OR j.kind = 'video.generate' OR j.kind LIKE 'video.%') " +
+        // Exclude direct videos already registered as media_object BEFORE applying LIMIT 200, otherwise
+        // old registered non-batch videos (which never get artifact_lineage) starve newer unregistered jobs.
+        "AND NOT EXISTS (SELECT 1 FROM project_file pf JOIN media_object mo ON mo.file_id = pf.id " +
+        "WHERE pf.project_id = j.project_id AND pf.storage_key = SUBSTR(j.result_ref, 11)) " +
+        "ORDER BY j.created_at ASC LIMIT 200",
     );
     for (const row of rows.rows) {
       let payload: Record<string, unknown> = {};

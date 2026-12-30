@@ -792,7 +792,8 @@ test('tokenfree grok gateway compatibility: HTTP 400 with status=failed terminat
   try {
     const pid = (await inject({ method: 'POST', url: '/v1/projects', payload: { name: 'TokenFree兼容', template: 'brand_film' } })).json().id;
     const ch = await seedChannel(inject, { protocol: 'xai_video', baseUrl: 'https://creative.tokenfree.dev' });
-    const mp4Bytes = new Uint8Array(Buffer.from('00000018667479706d703432000000006d703432', 'hex').toString() + 'fake-mp4-body-for-adapter-test');
+    const mp4Bytes = new Uint8Array(Buffer.concat([Buffer.from('00000018667479706d703432000000006d703432', 'hex'), Buffer.from('fake-mp4-body-for-adapter-test')]));
+    assert.ok(mp4Bytes.byteLength > 30);
     let pollMode = 'bad_duration';
     const fakeFetch = async (url, init) => {
       const method = init?.method ?? 'GET';
@@ -872,7 +873,8 @@ test('non-batch skill.node video registers media_object on success and during cr
   try {
     const pid = (await inject({ method: 'POST', url: '/v1/projects', payload: { name: '非批次视频注册', template: 'brand_film' } })).json().id;
     const ch = await seedChannel(inject, { protocol: 'xai_video', baseUrl: 'https://api.x.ai' });
-    const mp4Bytes = new Uint8Array(Buffer.from('00000018667479706d703432000000006d703432', 'hex').toString() + 'skill-node-video-bytes-1234567890');
+    const mp4Bytes = new Uint8Array(Buffer.concat([Buffer.from('00000018667479706d703432000000006d703432', 'hex'), Buffer.from('skill-node-video-bytes-1234567890')]));
+    assert.ok(mp4Bytes.byteLength > 40);
     const videoFetch = async (url, init) => {
       if ((init?.method ?? 'GET') === 'POST') return new Response(JSON.stringify({ request_id: 'req-skill-' + Math.random().toString(36).slice(2, 10) }), { status: 200, headers: { 'content-type': 'application/json' } });
       if (String(url).startsWith('https://vid.example.test/')) return new Response(mp4Bytes, { status: 200, headers: { 'content-type': 'video/mp4' } });
@@ -924,6 +926,44 @@ test('non-batch skill.node video registers media_object on success and during cr
     await worker.recover();
     const mos3 = await db.query("SELECT mo.id FROM media_object mo JOIN project_file pf ON pf.id = mo.file_id WHERE mo.project_id = ? AND pf.storage_key = ?", [pid, crashKey]);
     assert.equal(mos3.rows.length, 1, 'recover() repairs missing media_object for non-batch skill.node video');
+  } finally {
+    await cleanup();
+  }
+});
+
+test('crash recovery LIMIT 200 is not starved by already-registered non-batch direct videos without lineage', async () => {
+  const ctx = await setupAuthedApp();
+  const { db, inject, mediaStore, cleanup } = ctx;
+  try {
+    const pid = (await inject({ method: 'POST', url: '/v1/projects', payload: { name: '恢复不饿死', template: 'brand_film' } })).json().id;
+    const oldIso = '2026-01-01T00:00:00.000Z';
+    const newIso = '2026-01-02T00:00:00.000Z';
+    const mp4Bytes = new Uint8Array(Buffer.concat([Buffer.from('00000018667479706d703432000000006d703432', 'hex'), Buffer.from('starvation-check-video-bytes')]));
+    const sum = sha256(mp4Bytes);
+    // Seed 200 OLDER succeeded direct video jobs that are already registered in media_object (no artifact_lineage).
+    for (let i = 0; i < 200; i += 1) {
+      const jid = 'starve-old-job-' + String(i).padStart(4, '0');
+      const key = 'jobs/' + jid + '/' + sum + '.bin';
+      const enqOld = await enqueueJob(db, { projectId: pid, kind: 'skill.node', idempotencyKey: 'starve-' + i, payload: { operation: 'video.firstFrame' } });
+      await db.query("UPDATE job SET state = 'succeeded', remote_id = ?, result_ref = ?, result_checksum = ?, created_at = ?, updated_at = ?, completed_at = ? WHERE id = ?", ['req-old-' + i, 'private://' + key, sum, oldIso, oldIso, oldIso, enqOld.job.id]);
+      await db.query('INSERT INTO project_file (id, project_id, name, media_kind, content_type, storage_key, byte_size, checksum, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        ['pf-' + jid, pid, 'take-' + i + '.mp4', 'original', 'video/mp4', key, mp4Bytes.byteLength, sum, oldIso]);
+      await db.query('INSERT INTO media_object (id, project_id, file_id, media_kind, kind, content_type, byte_size, checksum, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        ['mo-' + jid, pid, 'pf-' + jid, 'original', 'video', 'video/mp4', mp4Bytes.byteLength, sum, oldIso]);
+    }
+    // One NEWER unregistered job: even with >200 older rows missing lineage, recover() must reach it.
+    const enqNew = await enqueueJob(db, { projectId: pid, kind: 'skill.node', idempotencyKey: 'starve-new-1', payload: { operation: 'video.firstFrame' } });
+    const newKey = 'jobs/' + enqNew.job.id + '/' + sum + '.bin';
+    await mediaStore.put(newKey, mp4Bytes);
+    await db.query("UPDATE job SET state = 'succeeded', remote_id = ?, result_ref = ?, result_checksum = ?, created_at = ?, updated_at = ?, completed_at = ? WHERE id = ?",
+      ['req-starve-new', 'private://' + newKey, sum, newIso, newIso, newIso, enqNew.job.id]);
+
+    const { JobWorker } = await import('../dist/domain/worker.js');
+    const noopAdapter = { submit: async () => ({ kind: 'rejected', code: 'X', message: 'x' }), poll: async () => ({ kind: 'running' }), collect: async () => ({ kind: 'expired' }) };
+    const worker = new JobWorker({ database: db, workerId: 'starve-w', adapter: noopAdapter, mediaStore });
+    await worker.recover();
+    const found = await db.query('SELECT mo.id FROM media_object mo JOIN project_file pf ON pf.id = mo.file_id WHERE mo.project_id = ? AND pf.storage_key = ?', [pid, newKey]);
+    assert.equal(found.rows.length, 1, 'newer unregistered direct video repaired despite 200 older registered lineage-less jobs');
   } finally {
     await cleanup();
   }
