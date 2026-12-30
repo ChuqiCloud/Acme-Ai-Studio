@@ -699,7 +699,7 @@ test('preview timeline: video media_object enters cut via cut_clip_media and ren
   }
 });
 
-test('advisor regressions: repeated freezeJobPricing on SQLite is a no-op (not blocked by trigger), 30fps source audio aligns with head/tail trim on 25fps timeline', async () => {
+test('advisor timebase: 30fps source on 25fps timeline uses consistent selection and plays full 4s length with audio', async () => {
   const ctx = await setupAuthedApp();
   const { db, inject, token, mediaStore, cleanup } = ctx;
   try {
@@ -710,16 +710,13 @@ test('advisor regressions: repeated freezeJobPricing on SQLite is a no-op (not b
     const fz = await db.query('SELECT unit_amount FROM job_pricing_freeze WHERE job_id = ?', ['freeze-repeat-1']);
     assert.equal(Number(fz.rows[0].unit_amount), 10, 'first frozen price preserved');
 
-    const hasFfmpeg = spawnSync('ffmpeg', ['-version'], { encoding: 'utf8' }).status === 0;
-    if (!hasFfmpeg) return;
+    if (spawnSync('ffmpeg', ['-version'], { encoding: 'utf8' }).status !== 0) return;
     const fs = await import('node:fs');
     const { tmpdir } = await import('node:os');
     const { join } = await import('node:path');
     const pid = (await inject({ method: 'POST', url: '/v1/projects', headers: { authorization: 'Bearer ' + token }, payload: { name: '音画同步', template: 'brand_film' } })).json().id;
-    const shot = (await inject({ method: 'POST', url: '/v1/projects/' + pid + '/shots', headers: { authorization: 'Bearer ' + token }, payload: { title: '声画测试', shotNo: 1, durationFrames: 50 } })).json();
+    const shot = (await inject({ method: 'POST', url: '/v1/projects/' + pid + '/shots', headers: { authorization: 'Bearer ' + token }, payload: { title: '声画测试', shotNo: 1, durationFrames: 100 } })).json();
 
-    // 30fps, 4s (120 source frames). Audio: 0-2s is 330Hz, 2-4s is 880Hz.
-    // On a 25fps timeline trim source frames [30, 60) = 1.0s..2.0s in source time (pure 330Hz); target 40 frames = 25 frames of sound + 15 hold frames.
     const tmp = join(tmpdir(), 'preview-fps30-' + process.pid + '-' + Date.now() + '.mp4');
     const ff = spawnSync('ffmpeg', [
       '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=30:duration=4',
@@ -737,47 +734,122 @@ test('advisor regressions: repeated freezeJobPricing on SQLite is a no-op (not b
     await db.query('INSERT INTO media_object (id, project_id, file_id, media_kind, kind, content_type, byte_size, checksum, duration_ms, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       ['mo-fps30', pid, 'pf-fps30', 'original', 'video', 'video/mp4', bytes.byteLength, sum, 4000, new Date().toISOString()]);
 
-    const cutRes = await inject({
-      method: 'POST', url: '/v1/projects/' + pid + '/cut/revisions', headers: { authorization: 'Bearer ' + token },
-      payload: { fpsNum: 25, fpsDen: 1, clips: [{ key: 'v', shotId: shot.id, mediaObjectId: 'mo-fps30', inFrame: 30, outFrame: 60, durationFrames: 40, shortageAction: 'hold' }] },
-    });
-    assert.equal(cutRes.statusCode, 201, cutRes.body);
-    assert.equal(cutRes.json().clips[0].durationFrames, 40);
-    assert.equal(cutRes.json().clips[0].holdFrames, 10);
-
     const { createRender } = await import('../dist/domain/render.js');
     const user = await db.query('SELECT id FROM app_user LIMIT 1');
     const actor = { userId: user.rows[0].id, username: 'admin', instanceRole: 'admin' };
-    const render = await createRender({
-      db, actor, projectId: pid,
-      input: { format: 'mp4', width: 320, height: 180, burnSubtitles: false },
-      mediaStore,
-    });
-    assert.equal(render.status, 'succeeded', render.errorMessage);
-    assert.equal(render.report.status, 'passed', JSON.stringify(render.report.details));
-
-    const outKey = 'renders/' + pid + '/' + render.id + '/output.mp4';
-    const outBytes = await mediaStore.get(outKey);
-    const outFile = join(tmpdir(), 'preview-out-audio-' + process.pid + '-' + Date.now() + '.mp4');
-    fs.writeFileSync(outFile, outBytes);
-    try {
-      const rmsAt = (t) => {
+    const outRmsAt = async (renderId, t) => {
+      const outBytes = await mediaStore.get('renders/' + pid + '/' + renderId + '/output.mp4');
+      const outFile = join(tmpdir(), 'preview-out-audio-' + process.pid + '-' + Date.now() + '-' + Math.random() + '.mp4');
+      fs.writeFileSync(outFile, outBytes);
+      try {
         const res = spawnSync('ffmpeg', ['-v', 'error', '-ss', String(t), '-t', '0.15', '-i', outFile, '-vn', '-f', 'f32le', '-ac', '1', '-ar', '16000', '-'], { maxBuffer: 16 * 1024 * 1024 });
         assert.equal(res.status, 0, String(res.stderr));
         const b = res.stdout;
         let acc = 0; const n = b.length / 4;
         for (let i = 0; i < n; i++) { const v = b.readFloatLE(i * 4); acc += v * v; }
         return n > 0 ? Math.sqrt(acc / n) : 0;
-      };
-      const early = rmsAt(0.35);
-      const afterOutPoint = rmsAt(1.35);
-      console.log('    [audio-window] rms early(0.35s)=' + early.toFixed(4) + ' afterOutPoint(1.35s)=' + afterOutPoint.toFixed(4));
-      assert.ok(early > 0.15, '0.35s carries source 330Hz audio (rms=' + early + ')');
-      assert.ok(afterOutPoint < 0.02, 'after 1.2s (source outFrame 60 = 2.0s) audio is silent during hold (rms=' + afterOutPoint + ')');
-    } finally {
-      fs.rmSync(outFile, { force: true });
-    }
+      } finally { fs.rmSync(outFile, { force: true }); }
+    };
+
+    // Case A: [20, 45) timeline-equivalent = source 0.8s..1.8s (pure 330Hz), target 40 frames (1.6s) => 25f sound + 15f hold silence.
+    const cut1 = await inject({
+      method: 'POST', url: '/v1/projects/' + pid + '/cut/revisions', headers: { authorization: 'Bearer ' + token },
+      payload: { fpsNum: 25, fpsDen: 1, clips: [{ key: 'v', shotId: shot.id, mediaObjectId: 'mo-fps30', inFrame: 20, outFrame: 45, durationFrames: 40, shortageAction: 'hold' }] },
+    });
+    assert.equal(cut1.statusCode, 201, cut1.body);
+    assert.equal(cut1.json().clips[0].holdFrames, 15);
+    const r1 = await createRender({ db, actor, projectId: pid, input: { format: 'mp4', width: 320, height: 180, burnSubtitles: false }, mediaStore });
+    assert.equal(r1.status, 'succeeded', r1.errorMessage);
+    assert.equal(r1.report.status, 'passed');
+    const early = await outRmsAt(r1.id, 0.35);
+    const holdRms = await outRmsAt(r1.id, 1.3);
+    assert.ok(early > 0.15, 'early audio present: ' + early);
+    assert.ok(holdRms < 0.02, 'no 880Hz audio bleeds past source out-point into hold tail: ' + holdRms);
+
+    // Case B: full-length default placement of a 4s 30fps video on 25fps timeline -> 0..100 frames = full 4.0s, both halves audible.
+    const cut2 = await inject({
+      method: 'POST', url: '/v1/projects/' + pid + '/cut/revisions', headers: { authorization: 'Bearer ' + token },
+      payload: { parentRevisionId: cut1.json().id, fpsNum: 25, fpsDen: 1, clips: [{ key: 'full', shotId: shot.id, mediaObjectId: 'mo-fps30', inFrame: 0, outFrame: 100, durationFrames: 100 }] },
+    });
+    assert.equal(cut2.statusCode, 201, cut2.body);
+    assert.equal(cut2.json().clips[0].holdFrames, 0);
+    assert.equal(cut2.json().clips[0].shortageFrames, 0);
+    const r2 = await createRender({ db, actor, projectId: pid, input: { format: 'mp4', revisionId: cut2.json().id, width: 320, height: 180, burnSubtitles: false }, mediaStore });
+    assert.equal(r2.status, 'succeeded', r2.errorMessage);
+    assert.equal(r2.report.status, 'passed');
+    assert.equal(r2.report.probedFrames, 100);
+    assert.equal(r2.report.probedDurationMs, 4000);
+    assert.ok(await outRmsAt(r2.id, 0.5) > 0.15, 'first half (330Hz) audible');
+    assert.ok(await outRmsAt(r2.id, 3.2) > 0.15, 'final tail of 4s 30fps clip (3.2s, 880Hz) is present');
   } finally {
     await cleanup();
+  }
+});
+
+// PostgreSQL-only concurrency regression (executed in CI with DATABASE_URL).
+const pgUrl = process.env.DATABASE_URL && !/^sqlite:/i.test(process.env.DATABASE_URL) ? process.env.DATABASE_URL : undefined;
+test('postgres: concurrent freezeJobPricing and direct job cost settlement never race or double-book', { skip: !pgUrl }, async () => {
+  const { randomUUID } = await import('node:crypto');
+  const schema = 'acme_prev_' + randomUUID().replace(/-/g, '').slice(0, 12);
+  const pg = await import('pg');
+  const admin = new pg.default.Pool({ connectionString: pgUrl });
+  await admin.query('CREATE SCHEMA ' + schema);
+  const { createPostgresDatabase } = await import('../dist/db/postgres.js');
+  const db = createPostgresDatabase(pgUrl, { options: '-c search_path=' + schema });
+  try {
+    await db.migrate();
+    const { bootstrap } = await import('./helpers.mjs');
+    const { buildApp } = await import('../dist/app.js');
+    const { createLocalMediaStore } = await import('../dist/media/store.js');
+    const { createSecretBox } = await import('../dist/secrets.js');
+    const { mkdtemp, rm } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const dir = await mkdtemp(join(tmpdir(), 'acme-pg-prev-'));
+    const app = buildApp({ logger: false, database: db, mediaStore: createLocalMediaStore(join(dir, 'media')), secretBox: createSecretBox(Buffer.alloc(32, 7)) });
+    try {
+      await bootstrap(app);
+      const urow = (await db.query('SELECT id FROM app_user LIMIT 1')).rows[0].id;
+      await db.query("INSERT INTO project (id, name, template, budget_limit, created_by, created_at, updated_at) VALUES ('proj-pg', 'pgproj', 'brand_film', 0, ?, now(), now())", [urow]);
+      await db.query("INSERT INTO provider_channel (id, name, protocol, base_url, region, zone, concurrency_limit, rate_limit_per_minute) VALUES ('ch-pg', 'ch-pg', 'internal_http', 'internal://pg', 'cn', 'internal', 1, 10)");
+
+      const { freezeJobPricing } = await import('../dist/domain/pricing.js');
+      await Promise.all(Array.from({ length: 12 }, (_, i) => db.transaction(async (tx) => {
+        await freezeJobPricing(tx, {
+          jobId: 'pg-race-job', projectId: 'proj-pg', channelId: 'ch-pg', operation: 'image.generate',
+          spec: { rateVersion: i === 0 ? 'v-first' : 'v-other', unit: 'image', unitAmount: i === 0 ? 18 : 999, minimumCharge: 0, currency: 'CNY' },
+          nowIso: new Date().toISOString(),
+        });
+      })));
+      const fr = await db.query('SELECT COUNT(*)::int AS n FROM job_pricing_freeze WHERE job_id = ?', ['pg-race-job']);
+      assert.equal(Number(fr.rows[0].n), 1, 'exactly one freeze row after 12 concurrent transactions');
+
+      // Enqueue a real job (which auto-freezes pricing inside enqueue transaction) and settle concurrently.
+      const { enqueueJob } = await import('../dist/domain/jobs.js');
+      const { settleVideoJobBilling, bookDirectJobCost } = await import('../dist/domain/video-generation.js');
+      const enq = await enqueueJob(db, { projectId: 'proj-pg', kind: 'image.generate', payload: { operation: 'image.generate' }, channelId: 'ch-pg', createdBy: urow, maxAttempts: 1 });
+      const jid = enq.job.id;
+      await db.query("UPDATE job SET state = 'succeeded', finished_at = now() WHERE id = ?", [jid]);
+      const results = await Promise.all(Array.from({ length: 8 }, () => settleVideoJobBilling(db, { jobId: jid }).then(() => 'ok').catch((e) => String(e.message || e))));
+      assert.ok(results.every((r) => r === 'ok'), 'concurrent settleVideoJobBilling all succeed: ' + JSON.stringify(results));
+      await Promise.all(Array.from({ length: 8 }, () => bookDirectJobCost(db, jid)));
+      await settleVideoJobBilling(db, { jobId: jid });
+      await bookDirectJobCost(db, jid);
+      const chg = await db.query('SELECT COUNT(*)::int AS n, COALESCE(SUM(amount),0)::int AS total FROM job_charge WHERE job_id = ?', [jid]);
+      assert.equal(Number(chg.rows[0].n), 1, 'exactly one job_charge');
+      const totalChg = Number(chg.rows[0].total);
+      const led = await db.query("SELECT COUNT(*)::int AS n, COALESCE(SUM(amount),0)::int AS total FROM ledger_entry WHERE entry_type = 'settle'");
+      assert.equal(Number(led.rows[0].n), totalChg > 0 ? 1 : 0, 'exactly one ledger settle entry');
+      assert.equal(Number(led.rows[0].total), totalChg, 'ledger sum equals charge sum');
+      const bk = await db.query('SELECT COUNT(*)::int AS n FROM job_cost_booking WHERE job_id = ?', [jid]);
+      assert.equal(Number(bk.rows[0].n), 1, 'exactly one job_cost_booking');
+      await rm(dir, { recursive: true, force: true });
+    } finally {
+      await app.close();
+    }
+  } finally {
+    await db.close();
+    await admin.query('DROP SCHEMA IF EXISTS ' + schema + ' CASCADE');
+    await admin.end();
   }
 });

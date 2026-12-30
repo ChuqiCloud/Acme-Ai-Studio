@@ -190,6 +190,10 @@ function fpsExpr(num: number, den: number): string {
   return num + '/' + den;
 }
 
+function secExpr(frames: number, fpsNum: number, fpsDen: number): string {
+  return ((frames * fpsDen) / fpsNum).toFixed(6);
+}
+
 /**
  * Builds the ffmpeg argument list for an MP4 render.
  *
@@ -247,10 +251,11 @@ export function buildFfmpegArgs(plan: RenderPlan, inputFiles: string[], outputFi
     const clip = plan.clips[i]!;
     const isVideo = clip.sourceKind === 'video';
     const durSamples = Math.max(1, Math.round((clip.durationFrames * sampleRate * plan.fpsDen) / plan.fpsNum));
-    // Trim source motion to [inFrame, outFrame) (start_frame=0 for still images), convert to target fps,
-    // clone the last frame via tpad to cover any shortfall/hold, then trim to exact durationFrames.
+    // For video clips, sourceInFrame/sourceOutFrame are in timeline-frame-equivalent units (same convention
+    // as draftFromMedia/draftFromRevision), so both motion and audio select exact source seconds
+    // [inSec, outSec) = [inFrame * fpsDen / fpsNum, outFrame * fpsDen / fpsNum), independent of source fps.
     const trimExpr = isVideo
-      ? 'trim=start_frame=' + String(clip.sourceInFrame) + ':end_frame=' + String(clip.sourceOutFrame) + ','
+      ? 'trim=start=' + secExpr(clip.sourceInFrame, plan.fpsNum, plan.fpsDen) + ':end=' + secExpr(clip.sourceOutFrame, plan.fpsNum, plan.fpsDen) + ','
       : '';
     const vf = '[' + String(i) + ':v]scale=' + String(width) + ':' + String(height) + ':force_original_aspect_ratio=decrease,' +
       'pad=' + String(width) + ':' + String(height) + ':(ow-iw)/2:(oh-ih)/2:color=0x101014,setsar=1,' +
@@ -260,13 +265,10 @@ export function buildFfmpegArgs(plan: RenderPlan, inputFiles: string[], outputFi
     segments.push(vf);
 
     const aSrc = isVideo && clip.sourceHasAudio !== false ? '[' + String(i) + ':a]' : '[' + String(anullIndex) + ':a]';
-    // Source frames are in the source video's fps timebase, not the timeline fps; hold frames keep
-    // silence (audio stops at sourceOutFrame) instead of playing past the selected out-point.
-    const srcFpsNum = clip.sourceFpsNum && clip.sourceFpsNum > 0 ? clip.sourceFpsNum : plan.fpsNum;
-    const srcFpsDen = clip.sourceFpsDen && clip.sourceFpsDen > 0 ? clip.sourceFpsDen : plan.fpsDen;
-    const skipSamples = isVideo ? Math.round((clip.sourceInFrame * sampleRate * srcFpsDen) / srcFpsNum) : 0;
+    // Audio uses the exact same source seconds window (so hold frames stay silent and source fps never drifts).
+    const skipSamples = isVideo ? Math.round((clip.sourceInFrame * sampleRate * plan.fpsDen) / plan.fpsNum) : 0;
     const endSamples = isVideo
-      ? Math.max(skipSamples + 1, Math.round((clip.sourceOutFrame * sampleRate * srcFpsDen) / srcFpsNum))
+      ? Math.max(skipSamples + 1, Math.round((clip.sourceOutFrame * sampleRate * plan.fpsDen) / plan.fpsNum))
       : durSamples;
     segments.push(aSrc + 'aresample=' + String(sampleRate) + ',aformat=sample_fmts=fltp:channel_layouts=stereo,' +
       'atrim=start_sample=' + String(skipSamples) + ':end_sample=' + String(endSamples) + ',asetpts=PTS-STARTPTS,' +

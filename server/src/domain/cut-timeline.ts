@@ -342,10 +342,11 @@ export async function createCutRevision(
       if (boundMedia !== null && raw.candidateId !== undefined && raw.candidateId !== null) {
         throw new DomainError('VALIDATION_FAILED', 'clip ' + i + ' must name either candidateId or mediaObjectId, not both', { code: 'CUT_INVALID', index: i });
       }
-      // For video bound via mediaObjectId, duration is probed at render time (media_object.duration_ms
-      // may be null for collected vendor MP4s); allow explicit trim ranges up to the requested target.
+      // For video bound via mediaObjectId, inFrame/outFrame are measured in timeline-frame-equivalent units
+      // (source seconds = frame * fpsDen / fpsNum); media_object.duration_ms may be null for collected vendor
+      // MP4s, so also allow explicit outFrame beyond the nominal duration (probed by ffprobe at render time).
       const sourceCapacity = boundMedia !== null && boundMedia.kind === 'video'
-        ? Math.max(boundMedia.durationFrames ?? 0, raw.outFrame !== undefined ? intField(raw.outFrame, 'clips[' + i + '].outFrame', 1) : 0, shot.durationFrames)
+        ? Math.max(boundMedia.durationFrames ?? 0, raw.outFrame !== undefined ? intField(raw.outFrame, 'clips[' + i + '].outFrame', 1) : 0, raw.durationFrames !== undefined ? Number(raw.durationFrames) : 0, shot.durationFrames)
         : boundMedia !== null && boundMedia.kind === 'image' && raw.candidateId === undefined
           ? Math.max(shot.durationFrames, raw.durationFrames !== undefined ? Number(raw.durationFrames) : 0, raw.outFrame !== undefined ? Number(raw.outFrame) : 0)
           : shot.durationFrames;

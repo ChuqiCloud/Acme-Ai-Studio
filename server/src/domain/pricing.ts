@@ -177,22 +177,35 @@ export async function readJobPricingFreeze(db: DbExecutor, jobId: string): Promi
   return rows.rows[0] ?? null;
 }
 
-/** Freezes pricing for one job (append-only). */
+function isPostgresExecutor(tx: DbExecutor): boolean {
+  return (tx as DbExecutor & { kind?: string }).kind === 'postgres';
+}
+
+/** Freezes pricing for one job (append-only). Idempotent under concurrent callers on both drivers. */
 export async function freezeJobPricing(
   tx: DbExecutor,
   row: { jobId: string; projectId: string; channelId: string; modelId?: string | null; operation: string; spec: RateSpec; nowIso: string },
 ): Promise<void> {
-  // SQLite BEFORE INSERT no-replace triggers fire before ON CONFLICT handling, so pre-check then plain INSERT.
-  // Callers run inside a transaction (enqueue is serialized per job id).
+  const params = [
+    row.jobId, row.projectId, row.channelId, row.modelId ?? '', row.operation, row.spec.rateVersion, row.spec.unit,
+    row.spec.unitAmount, row.spec.minimumCharge, row.spec.currency, row.nowIso,
+  ];
+  if (isPostgresExecutor(tx)) {
+    // PostgreSQL append-only guards reject UPDATE/DELETE/TRUNCATE only, so native conflict handling is safe and race-free.
+    await tx.query(
+      'INSERT INTO job_pricing_freeze (job_id, project_id, channel_id, model_id, operation, rate_version, unit, unit_amount, minimum_charge, currency, created_at) ' +
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (job_id) DO NOTHING',
+      params,
+    );
+    return;
+  }
+  // SQLite BEFORE INSERT no-replace triggers fire before ON CONFLICT handling: pre-check then plain INSERT.
   const existing = await tx.query<{ job_id: string }>('SELECT job_id FROM job_pricing_freeze WHERE job_id = ?', [row.jobId]);
   if (existing.rows.length > 0) return;
   await tx.query(
     'INSERT INTO job_pricing_freeze (job_id, project_id, channel_id, model_id, operation, rate_version, unit, unit_amount, minimum_charge, currency, created_at) ' +
       'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    [
-      row.jobId, row.projectId, row.channelId, row.modelId ?? '', row.operation, row.spec.rateVersion, row.spec.unit,
-      row.spec.unitAmount, row.spec.minimumCharge, row.spec.currency, row.nowIso,
-    ],
+    params,
   );
 }
 
