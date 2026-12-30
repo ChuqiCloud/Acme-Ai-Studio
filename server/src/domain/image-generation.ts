@@ -538,10 +538,14 @@ export async function createImageGeneration(
       );
       const enqueued = await enqueueJobWithin(tx, {
         projectId,
+        // P5-05 real-model integration fix: bind the job to the frozen channel so credential
+        // selection, egress policy, rate limits, timeout and per-image billing all apply.
+        channelId: frozenRoute.channelId,
         kind: 'image.candidate',
         idempotencyKey: 'image:' + generationId + ':' + index,
         payload: {
           version: IMAGE_GENERATION_VERSION,
+          kind: 'image',
           generationId,
           candidateIndex: index,
           operation,

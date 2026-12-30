@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { JobWorker, type AdapterJobContext, type CollectOutcome, type PollOutcome, type SubmitOutcome, type VendorAdapter } from './domain/worker.js';
 import { createHttpVendorAdapter } from './mock-vendor/adapter.js';
 import { createVideoAdapter } from './adapters/video.js';
+import { createOpenAIImageAdapter } from './adapters/image.js';
 import type { SecretBox } from './secrets.js';
 
 /**
@@ -103,7 +104,7 @@ export function createWorkerLoop(options: WorkerLoopOptions): WorkerLoop {
     timeoutMs: options.config.vendorTimeoutMs,
     store: mediaStoreSink(options.mediaStore),
   });
-  const baseAdapter = options.secretBox === undefined
+  const videoAdapter = options.secretBox === undefined
     ? httpAdapter
     : createVideoAdapter({
         database: options.database,
@@ -112,6 +113,67 @@ export function createWorkerLoop(options: WorkerLoopOptions): WorkerLoop {
         store: mediaStoreSink(options.mediaStore),
         fallback: httpAdapter,
       });
+  // Real OpenAI-compatible image channels (protocol openai_compatible) use the Bearer-authenticated
+  // synchronous image adapter; video channels (xai_video / ark_video) use their video adapters;
+  // mock_vendor channels keep the deterministic mock protocol for tests and local drills.
+  const openaiImageAdapter = options.secretBox === undefined
+    ? null
+    : createOpenAIImageAdapter({
+        database: options.database,
+        secretBox: options.secretBox,
+        mediaStore: options.mediaStore,
+        timeoutMs: Math.max(options.config.vendorTimeoutMs, 150_000),
+        store: mediaStoreSink(options.mediaStore),
+      });
+  const protocolCache = new Map<string, string | null>();
+  const channelProtocolOf = async (channelId: string | null | undefined): Promise<string | null> => {
+    if (!channelId) return null;
+    if (protocolCache.has(channelId)) return protocolCache.get(channelId) ?? null;
+    const rows = await options.database.query<{ protocol: string }>('SELECT protocol FROM provider_channel WHERE id = ?', [channelId]);
+    const p = rows.rows[0]?.protocol ?? null;
+    protocolCache.set(channelId, p);
+    return p;
+  };
+  const isOpenAIImageJob = (job: { payload: Record<string, unknown>; kind?: string } | undefined): boolean => {
+    if (!job) return false;
+    if (job.kind === 'image.candidate') return true;
+    const op = typeof job.payload.operation === 'string' ? job.payload.operation : '';
+    return op.startsWith('image.') || job.payload.kind === 'image';
+  };
+  const routeByChannelProtocol = async (
+    job: { channelId?: string | null | undefined; payload: Record<string, unknown>; kind?: string } | undefined,
+    fallbackChannelId?: string | null | undefined,
+  ): Promise<'openai_image' | 'base'> => {
+    if (openaiImageAdapter === null || !isOpenAIImageJob(job)) return 'base';
+    const proto = await channelProtocolOf(job?.channelId ?? fallbackChannelId);
+    return proto === 'openai_compatible' || proto === 'deepseek' ? 'openai_image' : 'base';
+  };
+  const channelRoutedAdapter: VendorAdapter = {
+    async submit(job) {
+      return (await routeByChannelProtocol(job)) === 'openai_image'
+        ? openaiImageAdapter!.submit(job)
+        : videoAdapter.submit(job);
+    },
+    async poll(remoteId, context) {
+      return (await routeByChannelProtocol(context, context?.channelId)) === 'openai_image'
+        ? openaiImageAdapter!.poll(remoteId, context)
+        : videoAdapter.poll(remoteId, context);
+    },
+    async collect(input, context) {
+      return (await routeByChannelProtocol(context, context?.channelId)) === 'openai_image'
+        ? openaiImageAdapter!.collect(input, context)
+        : videoAdapter.collect(input, context);
+    },
+    async cancel(remoteId, context) {
+      if ((await routeByChannelProtocol(context, context?.channelId)) === 'openai_image') {
+        return { kind: 'not_cancellable' as const, message: 'synchronous image generation cannot be cancelled upstream' };
+      }
+      if (videoAdapter.cancel) return videoAdapter.cancel(remoteId, context);
+      return { kind: 'not_cancellable' as const, message: 'this adapter cannot cancel' };
+    },
+  };
+  void routeByChannelProtocol;
+  const baseAdapter = channelRoutedAdapter;
   const adapter = options.adapter ?? withLocalSkillAdapter(baseAdapter, createLocalSkillAdapter(options.mediaStore));
   const worker = new JobWorker({
     database: options.database,
