@@ -67,6 +67,14 @@ export function describeApiError(error: unknown): string {
   if (error.code === 'FORBIDDEN') return error.detailCode === 'CSRF_INVALID' ? '会话校验失败，请重新登录' : '没有权限执行该操作';
   if (error.detailCode === 'REVIEW_VERSION_CHANGED') return '镜头版本已更新，请刷新后重新核对';
   if (error.detailCode === 'REVIEW_IDEMPOTENCY_KEY_REUSED') return '这个草稿已用于另一条内容，请重新填写';
+  if (error.code === 'REQUOTE_REQUIRED') return '报价条款已变化，需要重新报价后再确认';
+  if (error.code === 'BUDGET_EXCEEDED') return '项目预算不足，无法确认这份报价';
+  if (error.detailCode === 'IDEMPOTENCY_KEY_REUSED') return '这次确认的幂等键已用于另一份报价，请刷新后重试';
+  if (error.detailCode === 'ACTOR_MISMATCH') return '这份报价由其他账号冻结，只能由该账号确认';
+  if (error.detailCode === 'QUOTE_ALREADY_CONFIRMED') return '这份报价已经确认过了';
+  if (error.detailCode === 'QUOTE_NOT_OPEN') return '这份报价已失效或已被替换';
+  if (error.detailCode === 'QUOTE_EMPTY') return '这份报价没有可执行的工作';
+  if (error.detailCode === 'QUOTE_ZERO_COST') return '零金额报价无需预留预算';
   if (error.code === 'NOT_FOUND') return '内容不存在或已被移除';
   if (error.code === 'CONFLICT') return '操作与当前状态冲突，请刷新后重试';
   if (error.code === 'VALIDATION_FAILED') return error.message.length > 0 ? error.message : '请求参数不正确';

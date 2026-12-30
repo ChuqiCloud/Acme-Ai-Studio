@@ -8,6 +8,7 @@ import { loadPrivacyMode, savePrivacyMode } from './src/lib/privacy';
 import { APP_VERSION, evaluateUpdatePolicy, parseHealthLive, type UpdateAssessment } from './src/lib/appUpdate';
 import type { Project } from './src/lib/types';
 import { secureKeyValueStore } from './src/native/keyValue';
+import { clearPendingApprovals } from './src/native/approvalStore';
 import { clearReviewSnapshots } from './src/native/snapshotStore';
 import { configureNotifications, consumeInitialNotificationId, ensureNotificationPermission, onNotificationTap, presentNotification, setNotificationPrivacy } from './src/native/notifications';
 import { attachDraftQueueForUser, detachDraftQueue, draftQueue } from './src/state/drafts';
@@ -15,6 +16,7 @@ import { SessionContext } from './src/state/session';
 import { NotificationsScreen } from './src/ui/NotificationsScreen';
 import { PairingScreen } from './src/ui/PairingScreen';
 import { ProjectListScreen, ShotListScreen } from './src/ui/ProjectScreens';
+import { ProjectSyncScreen } from './src/ui/ProjectSyncScreen';
 import { ShotReviewScreen } from './src/ui/ShotReviewScreen';
 import { UploadScreen } from './src/ui/UploadScreen';
 import { theme } from './src/ui/theme';
@@ -24,6 +26,7 @@ type Screen =
   | { name: 'shots'; project: Project }
   | { name: 'shot'; projectId: string; shotId: string; candidateId: string | null }
   | { name: 'upload'; project: Project }
+  | { name: 'sync'; project: Project }
   | { name: 'notifications'; project: Project | null };
 
 function deviceName(): string {
@@ -64,6 +67,7 @@ export default function App() {
         await store.clear();
         detachDraftQueue();
         await clearReviewSnapshots();
+        await clearPendingApprovals();
         sessionRef.current = null;
         setSession(null);
         setApi(null);
@@ -93,6 +97,7 @@ export default function App() {
     await store.clear();
     detachDraftQueue();
     await clearReviewSnapshots();
+    await clearPendingApprovals();
     sessionRef.current = null;
     setSession(null);
     setApi(null);
@@ -105,6 +110,7 @@ export default function App() {
     await store.clear();
     detachDraftQueue();
     await clearReviewSnapshots();
+    await clearPendingApprovals();
     sessionRef.current = null;
     setSession(null);
     setApi(null);
@@ -376,6 +382,17 @@ export default function App() {
                   onOpenShot={(shotId) => push({ name: 'shot', projectId: current.project.id, shotId, candidateId: null })}
                   onOpenUpload={() => push({ name: 'upload', project: current.project })}
                   onOpenNotifications={() => push({ name: 'notifications', project: current.project })}
+                  onOpenSync={() => push({ name: 'sync', project: current.project })}
+                />
+              ) : null}
+              {current.name === 'sync' ? (
+                <ProjectSyncScreen
+                  api={api}
+                  project={current.project}
+                  userId={session.user.id}
+                  instanceUrl={session.instanceUrl}
+                  onBack={back}
+                  onOpenShot={(shotId) => push({ name: 'shot', projectId: current.project.id, shotId, candidateId: null })}
                 />
               ) : null}
               {current.name === 'shot' ? (

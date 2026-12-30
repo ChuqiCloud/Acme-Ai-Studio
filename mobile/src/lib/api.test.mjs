@@ -105,3 +105,42 @@ test('P4-05 api client: healthLive is anonymous and a 401 on it never expires th
   await assert.rejects(() => client.healthLive(), (error) => error instanceof errors.ApiError && error.status === 401);
   assert.equal(expired, 0, 'an anonymous 401 never expires the session');
 });
+
+test('P4-06 api client: sync overview, inline setting preview, quote confirm header and batch dispatch', async () => {
+  const fake = fakeFetch((url, init) => {
+    if (url.endsWith('/v1/projects/p1/sync-overview')) return { status: 200, body: JSON.stringify({ version: '2026-12-31.p4-06', generatedAt: 'x', project: { id: 'p1', role: 'owner' }, combination: { skills: [], pins: [], presets: [], builtinPresets: [] }, approvalScope: null, settingCards: [], egress: { egressPolicy: 'internal_only', policyVersion: 2, updatedAt: 'x', routes: [] }, repairShots: [], counts: { skills: 0, settingCards: 0, routes: 0, repairShots: 0 } }) };
+    if (url.endsWith('/setting-artifacts/a1/preview')) return { status: 200, body: 'PNGDATA', headers: { 'content-type': 'image/png', 'x-preview-kind': 'original' } };
+    if (url.endsWith('/skill-quotes/q1/confirm')) return { status: 201, body: JSON.stringify({ reservationId: 'r1', quoteId: 'q1', idempotencyKey: init.headers['Idempotency-Key'], status: 'confirmed', amount: 1200, currency: 'CNY', replayed: false, nodeCount: 2, shotIds: ['s1'], outboxIds: ['o1'], budget: {} }) };
+    if (url.endsWith('/skill-quotes/q1/batch')) return { status: 201, body: JSON.stringify({ batchId: 'b1', projectId: 'p1', quoteId: 'q1', reservationId: 'r1', status: 'pending', total: 2, produced: 0, failed: 0, cancelled: 0, blocked: 0, pending: 2 }) };
+    return { status: 200, body: '{}' };
+  });
+  const client = apiModule.createApiClient({ baseUrl: 'https://studio.example', token: () => 'tok', fetchImpl: fake.fetchImpl });
+  const overview = await client.syncOverview('p1');
+  assert.equal(overview.version, '2026-12-31.p4-06');
+  assert.equal(fake.calls[fake.calls.length - 1].init.headers.authorization, 'Bearer tok');
+  const preview = await client.settingArtifactPreview('p1', 'a1');
+  assert.equal(preview.contentType, 'image/png');
+  assert.equal(preview.previewKind, 'original');
+  assert.equal(preview.bytes.length, 7);
+  const confirmed = await client.confirmSkillQuote('p1', 'q1', 'mobile-q1-digest');
+  assert.equal(confirmed.reservationId, 'r1');
+  const confirmCall = fake.calls[fake.calls.length - 1];
+  assert.equal(confirmCall.init.method, 'POST');
+  assert.equal(confirmCall.init.headers['Idempotency-Key'], 'mobile-q1-digest');
+  assert.equal(confirmCall.init.headers.authorization, 'Bearer tok');
+  const batch = await client.dispatchQuoteBatch('p1', 'q1');
+  assert.equal(batch.batchId, 'b1');
+  assert.equal(fake.calls[fake.calls.length - 1].init.method, 'POST');
+  assert.ok(fake.calls[fake.calls.length - 1].url.endsWith('/v1/projects/p1/skill-quotes/q1/batch'));
+});
+
+test('P4-06 api client: quote confirm refusals get dedicated phone copy', () => {
+  const requote = new errors.ApiError(409, 'REQUOTE_REQUIRED', 'stale', 'r1', { code: 'QUOTE_STALE' });
+  assert.equal(errors.describeApiError(requote), '报价条款已变化，需要重新报价后再确认');
+  const budget = new errors.ApiError(402, 'BUDGET_EXCEEDED', 'over', 'r2', { code: 'BUDGET_EXCEEDED' });
+  assert.equal(errors.describeApiError(budget), '项目预算不足，无法确认这份报价');
+  const mismatch = new errors.ApiError(409, 'CONFLICT', 'x', 'r3', { code: 'ACTOR_MISMATCH' });
+  assert.equal(errors.describeApiError(mismatch), '这份报价由其他账号冻结，只能由该账号确认');
+  const confirmed = new errors.ApiError(409, 'CONFLICT', 'x', 'r4', { code: 'QUOTE_ALREADY_CONFIRMED' });
+  assert.equal(errors.describeApiError(confirmed), '这份报价已经确认过了');
+});

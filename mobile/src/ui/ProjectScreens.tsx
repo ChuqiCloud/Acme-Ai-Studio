@@ -57,6 +57,7 @@ export interface ShotListScreenProps {
   onOpenShot(shotId: string): void;
   onOpenUpload(): void;
   onOpenNotifications(): void;
+  onOpenSync(): void;
   onBack(): void;
 }
 
@@ -107,6 +108,9 @@ export function ShotListScreen(props: ShotListScreenProps) {
             <Text style={styles.actionText}>上传素材</Text>
           </Pressable>
         ) : null}
+        <Pressable style={styles.action} onPress={props.onOpenSync} accessibilityRole="button" accessibilityLabel="组合与设定，与电脑端同步">
+          <Text style={styles.actionText}>组合与设定</Text>
+        </Pressable>
       </View>
       {error === null ? null : <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
       {shots.length === 0 ? <Text style={styles.muted}>这个项目还没有镜头。</Text> : null}

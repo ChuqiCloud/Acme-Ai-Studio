@@ -2586,9 +2586,112 @@ export function buildOpenApi(version: string) {
           },
         },
       },
+      '/v1/projects/{projectId}/sync-overview': {
+        get: {
+          operationId: 'getProjectSyncOverview',
+          summary: 'Cross-client sync overview (P4-06): one read-only aggregate for the PC workspace and the phone. Returns the project summary and caller role, the effective skill combination with presets and pins, the caller\'s latest frozen quote with its live freshness report and approval scope (null without budget_view), every setting card with its produced artifacts and inline preview target, the allowed egress routes, and the shots still waiting on review or repair.',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'Cross-client sync overview', content: json('SyncOverview') },
+            '403': { description: 'FORBIDDEN: read permission is required', content: json('ErrorEnvelope') },
+            '404': { description: 'Project not found', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/setting-artifacts/{artifactId}/preview': {
+        get: {
+          operationId: 'getSettingArtifactPreview',
+          summary: 'Inline image preview (P4-06) of a produced setting artifact (characterSheet or sceneRefs) for any project member with read permission. Prefers an immutable thumbnail derivative, otherwise streams the artifact image with private, no-store caching. Preview only; never grants original-file download.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'artifactId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          responses: {
+            '200': { description: 'Image bytes', content: { 'image/*': { schema: { type: 'string', format: 'binary' } } } },
+            '404': { description: 'SETTING_ARTIFACT_NOT_FOUND or SETTING_ARTIFACT_PREVIEW_UNAVAILABLE', content: json('ErrorEnvelope') },
+          },
+        },
+      },
     },
     components: {
       schemas: {
+        SyncOverview: {
+          type: 'object', additionalProperties: false,
+          required: ['version', 'generatedAt', 'project', 'combination', 'approvalScope', 'settingCards', 'egress', 'repairShots', 'counts'],
+          properties: {
+            version: { type: 'string' }, generatedAt: { type: 'string', format: 'date-time' },
+            project: {
+              type: 'object', additionalProperties: false,
+              required: ['id', 'name', 'template', 'aspect', 'status', 'budgetLimit', 'egressPolicy', 'policyVersion', 'role'],
+              properties: {
+                id: { type: 'string' }, name: { type: 'string' }, template: { type: 'string' }, aspect: { type: 'string' },
+                status: { type: 'string' }, budgetLimit: { type: 'integer' }, egressPolicy: { type: 'string' },
+                policyVersion: { type: 'integer' }, role: { enum: ['owner', 'editor', 'reviewer'] },
+              },
+            },
+            combination: {
+              type: 'object', additionalProperties: false,
+              required: ['skills', 'pins', 'presets', 'builtinPresets'],
+              properties: {
+                skills: {
+                  type: 'array',
+                  items: {
+                    type: 'object', additionalProperties: false,
+                    required: ['packageId', 'title', 'description', 'kind', 'scope', 'origin', 'releaseId', 'version', 'status', 'pinned', 'permissions', 'versions'],
+                    properties: {
+                      packageId: { type: 'string' }, title: { type: 'string' }, description: { type: 'string' },
+                      kind: { type: 'string' }, scope: { type: 'string' }, origin: { type: 'string' },
+                      releaseId: { type: 'string' }, version: { type: 'string' }, status: { type: 'string' },
+                      pinned: { type: 'boolean' }, permissions: { type: 'array', items: { type: 'string' } },
+                      versions: { type: 'array', items: { type: 'object' } },
+                    },
+                  },
+                },
+                pins: { type: 'array', items: { type: 'object' } },
+                presets: { type: 'array', items: { type: 'object' } },
+                builtinPresets: { type: 'array', items: { type: 'object' } },
+              },
+            },
+            approvalScope: {
+              type: ['object', 'null'],
+              description: 'Caller\'s latest frozen quote with live freshness; null for roles without budget_view.',
+              properties: {
+                quoteId: { type: 'string' }, status: { type: 'string' }, currency: { type: 'string' },
+                totalAmount: { type: 'integer' }, reserveCeiling: { type: 'integer' }, digest: { type: 'string' },
+                skillPlanDigest: { type: ['string', 'null'] }, scopeMode: { enum: ['project', 'shots'] },
+                scopeShotIds: { type: 'array', items: { type: 'string' } },
+                shotIds: { type: 'array', items: { type: 'string' } },
+                shots: { type: 'array', items: { type: 'object' } },
+                nodeCount: { type: 'integer' }, selection: { type: 'array', items: { type: 'object' } },
+                expiresAt: { type: 'string' }, quotedAt: { type: ['string', 'null'] },
+                actorUserId: { type: ['string', 'null'] }, supersededByQuoteId: { type: ['string', 'null'] },
+                fresh: { type: 'boolean' }, checkedAt: { type: 'string' },
+                differences: { type: 'array', items: { type: 'object' } },
+                canConfirm: { type: 'boolean' }, canRequote: { type: 'boolean' },
+                blockingReasons: { type: 'array', items: { type: 'string' } },
+                batchId: { type: ['string', 'null'] }, budget: { type: 'object' },
+              },
+            },
+            settingCards: { type: 'array', items: { type: 'object' } },
+            egress: {
+              type: 'object', additionalProperties: false,
+              required: ['egressPolicy', 'policyVersion', 'updatedAt', 'routes'],
+              properties: {
+                egressPolicy: { type: 'string' }, policyVersion: { type: 'integer' }, updatedAt: { type: 'string' },
+                routes: { type: 'array', items: { type: 'object' } },
+              },
+            },
+            repairShots: { type: 'array', items: { type: 'object' } },
+            counts: {
+              type: 'object', additionalProperties: false,
+              required: ['skills', 'settingCards', 'routes', 'repairShots'],
+              properties: {
+                skills: { type: 'integer' }, settingCards: { type: 'integer' },
+                routes: { type: 'integer' }, repairShots: { type: 'integer' },
+              },
+            },
+          },
+        },
         Channel: {
           type: 'object',
           additionalProperties: false,
@@ -4093,10 +4196,11 @@ export function buildOpenApi(version: string) {
               type: 'array',
               items: {
                 type: 'object', additionalProperties: false,
-                required: ['artifactId', 'outputSlot', 'unitIndex', 'checksum', 'adoptedRevisionId'],
+                required: ['artifactId', 'outputSlot', 'unitIndex', 'checksum', 'adoptedRevisionId', 'fileId', 'contentType', 'mediaObjectId'],
                 properties: {
                   artifactId: { type: 'string' }, outputSlot: { type: 'string' }, unitIndex: { type: 'integer' },
                   checksum: { type: 'string' }, adoptedRevisionId: { type: ['string', 'null'] },
+                  fileId: { type: ['string', 'null'] }, contentType: { type: 'string' }, mediaObjectId: { type: ['string', 'null'] },
                 },
               },
             },

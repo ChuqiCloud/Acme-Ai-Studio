@@ -18,3 +18,4 @@ export { registerVendorContractRoutes } from './vendor-contracts.js';
 export { registerSkillRoutes } from './skills.js';
 export { registerConversationRoutes } from './conversations.js';
 export { registerContinuityRoutes } from './continuity.js';
+export { registerSyncOverviewRoutes } from './sync-overview.js';

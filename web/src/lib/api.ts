@@ -6,7 +6,7 @@ import type {
   CreateCutRevisionRequest, CreateRenderRequest, CutRevision, CutState, DraftAttempt, DraftValidationResult, MediaManifest, Plan, PlanningEnvelope, Project, ProjectEventPage, Render, RenderList, RunContractRequest, RunContractResult, ScriptRevision, Shot, ShotRevision, SkillListResponse, SkillPreset, ShotOverrideInput, Turn,
   ArtifactVersionList, AssetLockList, AssetLockRecord, ContinuitySettingCard, ImpactPreview, RepairPlan, RepairPlanList,
   UploadCompleteResult, UploadPartResult, UploadSession,
-  PairingCreateResult, PairingDetailResult, PairingListResult,
+  PairingCreateResult, PairingDetailResult, PairingListResult, SyncOverview,
 } from './types';
 import type { HealthLive } from './appVersion';
 
@@ -593,6 +593,24 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
 
   async settingCard(projectId: string, assetId: string): Promise<ContinuitySettingCard> {
     return request<ContinuitySettingCard>('/v1/projects/' + projectId + '/assets/' + assetId + '/setting-card');
+  },
+
+  /** P4-06: the cross-client sync overview shared with the phone app. */
+  async syncOverview(projectId: string): Promise<SyncOverview> {
+    return request<SyncOverview>('/v1/projects/' + projectId + '/sync-overview');
+  },
+
+  /** P4-06: inline preview of a produced character sheet / scene reference (never the original file). */
+  async settingArtifactPreview(projectId: string, artifactId: string): Promise<Blob> {
+    const tokenUsed = token;
+    const response = await fetch(resolveApiUrl('/v1/projects/' + projectId + '/setting-artifacts/' + artifactId + '/preview'), {
+      headers: tokenUsed === null ? {} : { authorization: 'Bearer ' + tokenUsed },
+    });
+    if (!response.ok) {
+      notifyUnauthorized(response.status, tokenUsed);
+      throw new ApiError(response.status, 'PREVIEW_FETCH_FAILED', '无法读取设定预览（' + response.status + '）', '', null);
+    }
+    return response.blob();
   },
 
   async assetImpact(projectId: string, assetId: string, revisionId?: string): Promise<ImpactPreview> {

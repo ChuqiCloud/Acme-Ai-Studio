@@ -5,6 +5,7 @@ import { useStudio } from '../state/store';
 import { money, shortTime } from '../lib/format';
 import { PROJECT_TEMPLATES, templateLabel, templateMeta } from '../lib/templates';
 import { ActivityFeed } from './ActivityFeed';
+import { SyncOverviewPanel } from './SyncOverviewPanel';
 import type { Project } from '../lib/types';
 
 /**
@@ -167,6 +168,8 @@ export function ProjectHome(): JSX.Element {
           )}
         </section>
       </div>
+
+      {focused === undefined ? null : <SyncOverviewPanel projectId={focused.id} />}
     </div>
   );
 }

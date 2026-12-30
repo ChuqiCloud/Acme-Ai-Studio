@@ -252,7 +252,11 @@ export interface ContinuitySettingCard {
   revisions: Array<{ revisionId: string; revisionNo: number; label: string; description: string; isLocked: boolean; isFinalized: boolean }>;
   shots: ContinuityShot[];
   /** Artifacts produced from this asset's revisions (characterSheet/sceneRefs candidates). */
-  producedArtifacts: Array<{ artifactId: string; outputSlot: string; unitIndex: number; checksum: string; adoptedRevisionId: string | null }>;
+  producedArtifacts: Array<{
+    artifactId: string; outputSlot: string; unitIndex: number; checksum: string; adoptedRevisionId: string | null;
+    /** P4-06: immutable file behind the artifact, so another client can show the same sheet inline. */
+    fileId: string | null; contentType: string; mediaObjectId: string | null;
+  }>;
 }
 
 /**
@@ -285,8 +289,12 @@ export async function getSettingCard(db: DbExecutor, actor: Actor, projectId: st
   // revisions. The reuse key (character:<identity>|costume:<look> / scene:<revision>) is the
   // frozen record of which look or scene a shared setup node was produced for.
   const revisionIds = new Set(revisions.rows.map((r) => r.id));
-  const lineage = await db.query<{ id: string; output_slot: string; unit_index: number | string; checksum: string; reuse_key: string | null }>(
-    'SELECT l.id AS id, l.output_slot AS output_slot, l.unit_index AS unit_index, l.checksum AS checksum, q.reuse_key AS reuse_key ' +
+  const lineage = await db.query<{
+    id: string; output_slot: string; unit_index: number | string; checksum: string; reuse_key: string | null;
+    file_id: string | null; content_type: string; media_object_id: string | null;
+  }>(
+    'SELECT l.id AS id, l.output_slot AS output_slot, l.unit_index AS unit_index, l.checksum AS checksum, q.reuse_key AS reuse_key, ' +
+      'l.file_id AS file_id, l.content_type AS content_type, l.media_object_id AS media_object_id ' +
       'FROM artifact_lineage l JOIN batch b ON b.id = l.batch_id ' +
       'JOIN quote_node q ON q.quote_id = b.quote_id AND q.node_key = l.node_key ' +
       "WHERE l.project_id = ? AND l.output_slot IN ('characterSheet', 'sceneRefs') ORDER BY l.created_at ASC",
@@ -312,6 +320,9 @@ export async function getSettingCard(db: DbExecutor, actor: Actor, projectId: st
       unitIndex: toNumber(row.unit_index),
       checksum: row.checksum,
       adoptedRevisionId: adoptedByArtifact.get(row.id) ?? null,
+      fileId: row.file_id ?? null,
+      contentType: row.content_type,
+      mediaObjectId: row.media_object_id ?? null,
     }));
   return {
     assetId,

@@ -255,3 +255,223 @@ export interface UploadCompleteResult {
 export interface ApiErrorEnvelope {
   error: { code: string; message: string; requestId?: string; details?: unknown };
 }
+
+/** P4-06 cross-client sync overview: one project's combination, approval scope, settings and repair shots. */
+export interface SyncBudgetSummary {
+  projectId: string;
+  budgetLimit: number;
+  committed: number;
+  held: number;
+  spent: number;
+  disputed: number;
+  available: number;
+}
+
+export interface SyncProjectSummary {
+  id: string;
+  name: string;
+  template: string;
+  aspect: string;
+  status: string;
+  budgetLimit: number;
+  egressPolicy: string;
+  policyVersion: number;
+  role: Project['role'];
+}
+
+export interface SyncCombinationSkill {
+  packageId: string;
+  title: string;
+  description: string;
+  kind: string;
+  scope: string;
+  origin: string;
+  releaseId: string;
+  version: string;
+  status: string;
+  pinned: boolean;
+  permissions: string[];
+  versions: Array<{ id: string; version: string; status: string; pinned: boolean; granted: boolean; disabledReason: string | null }>;
+}
+
+export interface SyncCombination {
+  skills: SyncCombinationSkill[];
+  pins: Array<{ projectId: string; packageId: string; releaseId: string; note: string; createdAt: string }>;
+  presets: Array<{ id: string; name: string; basePreset: string | null; version: number; packageIds: string[]; stopPoint: string | null; createdAt: string }>;
+  builtinPresets: Array<{ name: string; title: string; packageIds: string[] }>;
+}
+
+export interface SyncFreshnessDifference {
+  code: string;
+  field: string;
+  expected: string | number | null;
+  actual: string | number | null;
+  message: string;
+  nodeKey?: string;
+  slot?: string;
+}
+
+export interface SyncApprovalScope {
+  quoteId: string;
+  status: string;
+  currency: string;
+  totalAmount: number;
+  reserveCeiling: number;
+  digest: string;
+  skillPlanDigest: string | null;
+  scopeMode: 'project' | 'shots';
+  scopeShotIds: string[];
+  shotIds: string[];
+  shots: Array<{ shotId: string; shotNo: number; title: string }>;
+  nodeCount: number;
+  selection: Array<{ packageId: string; releaseId: string; version: string; contentHash: string; title: string; kind: string; scope: string; pinned: boolean }>;
+  expiresAt: string;
+  quotedAt: string | null;
+  actorUserId: string | null;
+  supersededByQuoteId: string | null;
+  fresh: boolean;
+  checkedAt: string;
+  differences: SyncFreshnessDifference[];
+  canConfirm: boolean;
+  canRequote: boolean;
+  blockingReasons: string[];
+  batchId: string | null;
+  budget: SyncBudgetSummary;
+}
+
+export interface SyncSettingPreview {
+  artifactId: string;
+  fileId: string;
+  contentType: string;
+  outputSlot: string;
+  unitIndex: number;
+  checksum: string;
+}
+
+export interface SyncSettingArtifact {
+  artifactId: string;
+  outputSlot: string;
+  unitIndex: number;
+  checksum: string;
+  adoptedRevisionId: string | null;
+  fileId: string | null;
+  contentType: string;
+  mediaObjectId: string | null;
+}
+
+export interface SyncSettingCardShot {
+  shotId: string;
+  shotNo: number;
+  title: string;
+  role: string;
+  assetRevisionId: string;
+  revisionNo: number;
+  isEmptyShot: boolean;
+  boardArtifactIds: string[];
+  videoArtifactIds: string[];
+  inCut: boolean;
+}
+
+export interface SyncSettingCard {
+  assetId: string;
+  name: string;
+  kind: string;
+  lockedRevisionId: string | null;
+  lockedRevisionNo: number | null;
+  finalizedRevisionId: string | null;
+  revisions: Array<{ revisionId: string; revisionNo: number; label: string; description: string; isLocked: boolean; isFinalized: boolean }>;
+  shots: SyncSettingCardShot[];
+  producedArtifacts: SyncSettingArtifact[];
+  preview: SyncSettingPreview | null;
+}
+
+export interface SyncEgressRoute {
+  id: string;
+  routeId: string;
+  channelId: string;
+  channelName: string;
+  protocol: string;
+  channelStatus: string;
+  region: string;
+  zone: string;
+  classifiedAt: string;
+}
+
+export interface SyncEgress {
+  egressPolicy: string;
+  policyVersion: number;
+  updatedAt: string;
+  routes: SyncEgressRoute[];
+}
+
+export interface SyncRepairPlanSummary {
+  planId: string;
+  sourceKind: 'asset_revision' | 'artifact';
+  sourceId: string;
+  reason: string;
+  totalAmount: number;
+  currency: string;
+  repairQuoteId: string | null;
+  quoteStatus: string | null;
+  batchId: string | null;
+  redoNodeKeys: string[];
+  createdAt: string;
+}
+
+export type SyncRepairReason = 'rejected' | 'needs_recheck' | 'blocking_annotation' | 'repair_plan';
+
+export interface SyncRepairShot {
+  shotId: string;
+  shotNo: number;
+  title: string;
+  reasons: SyncRepairReason[];
+  latestDecision: 'approved' | 'rejected' | null;
+  latestDecisionAt: string | null;
+  adoptedCandidateId: string | null;
+  adoptedCandidateVersion: number | null;
+  blockingAnnotationCount: number;
+  needsRecheck: boolean;
+  repairPlans: SyncRepairPlanSummary[];
+}
+
+export interface SyncOverview {
+  version: string;
+  generatedAt: string;
+  project: SyncProjectSummary;
+  combination: SyncCombination;
+  approvalScope: SyncApprovalScope | null;
+  settingCards: SyncSettingCard[];
+  egress: SyncEgress;
+  repairShots: SyncRepairShot[];
+  counts: { skills: number; settingCards: number; routes: number; repairShots: number };
+}
+
+/** Result of POST /v1/projects/:projectId/skill-quotes/:quoteId/confirm. */
+export interface SkillQuoteConfirmResult {
+  reservationId: string;
+  quoteId: string;
+  idempotencyKey: string;
+  status: string;
+  amount: number;
+  currency: string;
+  replayed: boolean;
+  nodeCount: number;
+  shotIds: string[];
+  outboxIds: string[];
+  budget: SyncBudgetSummary;
+}
+
+/** Result of POST /v1/projects/:projectId/skill-quotes/:quoteId/batch (the created flag is stripped). */
+export interface SkillQuoteBatchResult {
+  batchId: string;
+  projectId: string;
+  quoteId: string;
+  reservationId: string | null;
+  status: string;
+  total: number;
+  produced: number;
+  failed: number;
+  cancelled: number;
+  blocked: number;
+  pending: number;
+}

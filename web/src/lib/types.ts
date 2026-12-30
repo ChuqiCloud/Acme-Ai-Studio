@@ -1430,6 +1430,10 @@ export interface ContinuitySettingCard {
     unitIndex: number;
     checksum: string;
     adoptedRevisionId: string | null;
+    /** P4-06: immutable file behind the artifact, so another client can show the same sheet inline. */
+    fileId: string | null;
+    contentType: string;
+    mediaObjectId: string | null;
   }>;
 }
 
@@ -1588,4 +1592,152 @@ export interface PairingListResult {
 
 export interface PairingDetailResult {
   pairing: PairingSummary;
+}
+
+/** P4-06 cross-client sync overview: one project's combination, approval scope, settings and repair shots. */
+export interface SyncBudgetSummary {
+  projectId: string;
+  budgetLimit: number;
+  committed: number;
+  held: number;
+  spent: number;
+  disputed: number;
+  available: number;
+}
+
+export interface SyncProjectSummary {
+  id: string;
+  name: string;
+  template: string;
+  aspect: string;
+  status: string;
+  budgetLimit: number;
+  egressPolicy: string;
+  policyVersion: number;
+  role: 'owner' | 'editor' | 'reviewer';
+}
+
+export interface SyncCombinationSkill {
+  packageId: string;
+  title: string;
+  description: string;
+  kind: string;
+  scope: string;
+  origin: string;
+  releaseId: string;
+  version: string;
+  status: string;
+  pinned: boolean;
+  permissions: string[];
+  versions: Array<{ id: string; version: string; status: string; pinned: boolean; granted: boolean; disabledReason: string | null }>;
+}
+
+export interface SyncCombination {
+  skills: SyncCombinationSkill[];
+  pins: Array<{ projectId: string; packageId: string; releaseId: string; note: string; createdAt: string }>;
+  presets: Array<{ id: string; name: string; basePreset: string | null; version: number; packageIds: string[]; stopPoint: string | null; createdAt: string }>;
+  builtinPresets: Array<{ name: string; title: string; packageIds: string[] }>;
+}
+
+export interface SyncApprovalScope {
+  quoteId: string;
+  status: string;
+  currency: string;
+  totalAmount: number;
+  reserveCeiling: number;
+  digest: string;
+  skillPlanDigest: string | null;
+  scopeMode: 'project' | 'shots';
+  scopeShotIds: string[];
+  shotIds: string[];
+  shots: Array<{ shotId: string; shotNo: number; title: string }>;
+  nodeCount: number;
+  selection: Array<{ packageId: string; releaseId: string; version: string; contentHash: string; title: string; kind: string; scope: string; pinned: boolean }>;
+  expiresAt: string;
+  quotedAt: string | null;
+  actorUserId: string | null;
+  supersededByQuoteId: string | null;
+  fresh: boolean;
+  checkedAt: string;
+  differences: FreshnessDifference[];
+  canConfirm: boolean;
+  canRequote: boolean;
+  blockingReasons: string[];
+  batchId: string | null;
+  budget: SyncBudgetSummary;
+}
+
+export interface SyncSettingPreview {
+  artifactId: string;
+  fileId: string;
+  contentType: string;
+  outputSlot: string;
+  unitIndex: number;
+  checksum: string;
+}
+
+export interface SyncSettingCard extends ContinuitySettingCard {
+  /** Best image artifact to show inline (adopted first, characterSheet before sceneRefs). */
+  preview: SyncSettingPreview | null;
+}
+
+export interface SyncEgressRoute {
+  id: string;
+  routeId: string;
+  channelId: string;
+  channelName: string;
+  protocol: string;
+  channelStatus: string;
+  region: string;
+  zone: string;
+  classifiedAt: string;
+}
+
+export interface SyncEgress {
+  egressPolicy: string;
+  policyVersion: number;
+  updatedAt: string;
+  routes: SyncEgressRoute[];
+}
+
+export interface SyncRepairPlanSummary {
+  planId: string;
+  sourceKind: 'asset_revision' | 'artifact';
+  sourceId: string;
+  reason: string;
+  totalAmount: number;
+  currency: string;
+  repairQuoteId: string | null;
+  quoteStatus: string | null;
+  batchId: string | null;
+  redoNodeKeys: string[];
+  createdAt: string;
+}
+
+export type SyncRepairReason = 'rejected' | 'needs_recheck' | 'blocking_annotation' | 'repair_plan';
+
+export interface SyncRepairShot {
+  shotId: string;
+  shotNo: number;
+  title: string;
+  reasons: SyncRepairReason[];
+  latestDecision: 'approved' | 'rejected' | null;
+  latestDecisionAt: string | null;
+  adoptedCandidateId: string | null;
+  adoptedCandidateVersion: number | null;
+  blockingAnnotationCount: number;
+  needsRecheck: boolean;
+  repairPlans: SyncRepairPlanSummary[];
+}
+
+export interface SyncOverview {
+  version: string;
+  generatedAt: string;
+  project: SyncProjectSummary;
+  combination: SyncCombination;
+  approvalScope: SyncApprovalScope | null;
+  settingCards: SyncSettingCard[];
+  egress: SyncEgress;
+  repairShots: SyncRepairShot[];
+  counts: { skills: number; settingCards: number; routes: number; repairShots: number };
 }

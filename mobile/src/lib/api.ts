@@ -2,7 +2,8 @@ import { ApiError, apiErrorFromResponse } from './errors';
 import type { HealthLive } from './appUpdate';
 import type {
   CreateReviewAnnotationResult, DecideReviewResult, MeEnvelope, NotificationList, PairingClaimResult,
-  Project, ProShotList, ProjectReviewState, UploadCompleteResult, UploadPartResult, UploadSession,
+  Project, ProShotList, ProjectReviewState, SkillQuoteBatchResult, SkillQuoteConfirmResult, SyncOverview,
+  UploadCompleteResult, UploadPartResult, UploadSession,
 } from './types';
 
 /**
@@ -46,8 +47,8 @@ export function createApiClient(options: ApiClientOptions) {
   const base = trimBase(options.baseUrl);
   const fetchImpl: FetchLike = options.fetchImpl ?? ((url, init) => fetch(url, init));
 
-  async function request<T>(path: string, init: { method?: string; body?: unknown; anonymous?: boolean } = {}): Promise<T> {
-    const headers: Record<string, string> = { accept: 'application/json' };
+  async function request<T>(path: string, init: { method?: string; body?: unknown; anonymous?: boolean; headers?: Record<string, string> } = {}): Promise<T> {
+    const headers: Record<string, string> = { accept: 'application/json', ...(init.headers ?? {}) };
     if (init.body !== undefined) headers['content-type'] = 'application/json';
     if (init.anonymous !== true) {
       const token = options.token();
@@ -143,6 +144,47 @@ export function createApiClient(options: ApiClientOptions) {
         contentType: response.headers.get('content-type') ?? 'image/png',
         previewKind: response.headers.get('x-preview-kind'),
       };
+    },
+
+    /** P4-06: the cross-client sync overview shared with the PC workspace. */
+    syncOverview(projectId: string): Promise<SyncOverview> {
+      return request<SyncOverview>('/v1/projects/' + encodeURIComponent(projectId) + '/sync-overview');
+    },
+
+    /** P4-06: inline preview of a produced character sheet / scene reference (never the original file). */
+    async settingArtifactPreview(projectId: string, artifactId: string): Promise<{ bytes: Uint8Array; contentType: string; previewKind: string | null }> {
+      const headers: Record<string, string> = { accept: 'image/*' };
+      const token = options.token();
+      if (token !== null) headers.authorization = 'Bearer ' + token;
+      const response = await fetchImpl(base + '/v1/projects/' + encodeURIComponent(projectId) + '/setting-artifacts/' + encodeURIComponent(artifactId) + '/preview', { method: 'GET', headers });
+      if (!response.ok) {
+        const text = await response.text();
+        const error = apiErrorFromResponse(response.status, text);
+        if (response.status === 401 && options.onUnauthorized !== undefined) options.onUnauthorized();
+        throw error;
+      }
+      const buffer = await response.arrayBuffer();
+      return {
+        bytes: new Uint8Array(buffer),
+        contentType: response.headers.get('content-type') ?? 'image/png',
+        previewKind: response.headers.get('x-preview-kind'),
+      };
+    },
+
+    /** Confirms one frozen skill quote into a budget reservation; the key replays the same confirmation. */
+    confirmSkillQuote(projectId: string, quoteId: string, idempotencyKey: string): Promise<SkillQuoteConfirmResult> {
+      return request<SkillQuoteConfirmResult>(
+        '/v1/projects/' + encodeURIComponent(projectId) + '/skill-quotes/' + encodeURIComponent(quoteId) + '/confirm',
+        { method: 'POST', body: {}, headers: { 'Idempotency-Key': idempotencyKey } },
+      );
+    },
+
+    /** Turns a confirmed quote into a batch; the server is idempotent per quote. */
+    dispatchQuoteBatch(projectId: string, quoteId: string): Promise<SkillQuoteBatchResult> {
+      return request<SkillQuoteBatchResult>(
+        '/v1/projects/' + encodeURIComponent(projectId) + '/skill-quotes/' + encodeURIComponent(quoteId) + '/batch',
+        { method: 'POST', body: {} },
+      );
     },
 
     uploads(projectId: string): Promise<{ uploads: UploadSession[] }> {
