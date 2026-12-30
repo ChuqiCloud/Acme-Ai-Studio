@@ -197,6 +197,13 @@ export async function preparePayloadForChannelAdapter(
         code: 'VOICE_REFERENCE_UNSUPPORTED', model: payload.model,
       });
     }
+    // Verified live against TokenFree H3: H3 rejects data:audio bytes with 'Invalid H3 project asset ID'
+    // (it expects a pre-created H3 voice-library asset id). Refuse locally with actionable guidance.
+    if (modelId.startsWith('h3-') && voiceRefs.some((v) => v.upstreamVoiceAssetId === undefined || v.upstreamVoiceAssetId === null)) {
+      throw new DomainError('VALIDATION_FAILED', 'H3 models accept only pre-created H3 voice asset IDs (not local audio samples); enter an H3 voice asset ID on the character or use Seedance 2.x for sample-based reference voice', {
+        code: 'H3_VOICE_ASSET_ID_REQUIRED', model: payload.model,
+      });
+    }
     const audioUrls: string[] = [];
     for (const vr of voiceRefs) {
       if (typeof vr.upstreamVoiceAssetId === 'string' && vr.upstreamVoiceAssetId.length > 0) {

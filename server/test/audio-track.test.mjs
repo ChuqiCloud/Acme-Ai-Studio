@@ -216,6 +216,30 @@ test('smart audio track extraction + character voice binding + shot-bound refere
       (e) => e?.details?.code === 'ASSET_LICENSE_REVOKED',
     );
 
+    // 6b) H3 model with local audio sample fails locally with H3_VOICE_ASSET_ID_REQUIRED (no vendor call)
+    await inject({ method: 'POST', url: '/v1/projects/' + projectId + '/assets/' + characterId + '/revisions/' + newRev.id + '/license', payload: { scope: 'external_allowed', status: 'active', reason: '恢复可外发' } });
+    const h3Enq = await enqueueJob(db, {
+      projectId, channelId: sdCh.id, kind: 'skill.node', idempotencyKey: 'h3-local-audio-reject',
+      payload: { operation: 'video.generate', model: 'h3-native-fast-768p', prompt: 'x', shotId: shot.id },
+    });
+    await assert.rejects(
+      preparePayloadForChannelAdapter(db, mediaStore, { id: h3Enq.job.id, channelId: sdCh.id, payload: h3Enq.job.payload }, 'xai_video'),
+      (e) => e?.details?.code === 'H3_VOICE_ASSET_ID_REQUIRED',
+    );
+
+    // 6c) Binding an upstream voice asset ID lets H3 pass the id directly as reference_audio
+    const bindUp = await inject({ method: 'POST', url: '/v1/projects/' + projectId + '/assets/' + characterId + '/voice', payload: { voiceMediaObjectId: null, upstreamVoiceAssetId: 'h3-voice-asset-abc123' } });
+    assert.equal(bindUp.statusCode, 201, bindUp.body);
+    const upRevId = bindUp.json().revisionId;
+    await db.query('UPDATE shot_binding SET asset_revision_id = ? WHERE id = ?', [upRevId, 'sb-voice-1']);
+    const h3Enq2 = await enqueueJob(db, {
+      projectId, channelId: sdCh.id, kind: 'skill.node', idempotencyKey: 'h3-upstream-id-ok',
+      payload: { operation: 'video.generate', model: 'h3-native-fast-768p', prompt: 'x', shotId: shot.id },
+    });
+    const prepH3 = await preparePayloadForChannelAdapter(db, mediaStore, { id: h3Enq2.job.id, channelId: sdCh.id, payload: h3Enq2.job.payload }, 'xai_video');
+    assert.deepEqual(prepH3.referenceAudioUrls, ['h3-voice-asset-abc123']);
+
+    await db.query('UPDATE shot_binding SET asset_revision_id = ? WHERE id = ?', [newRev.id, 'sb-voice-1']);
     // 7) internal_only licence blocks external channel transfer, allows internal channel
     await inject({ method: 'POST', url: '/v1/projects/' + projectId + '/assets/' + characterId + '/revisions/' + newRev.id + '/license', payload: { scope: 'internal_only', status: 'active', reason: '仅限内部音色' } });
     await assert.rejects(
