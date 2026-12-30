@@ -780,7 +780,7 @@ test('advisor timebase: 30fps source on 25fps timeline uses consistent selection
     assert.equal(r2.report.probedFrames, 100);
     assert.equal(r2.report.probedDurationMs, 4000);
     assert.ok(await outRmsAt(r2.id, 0.5) > 0.15, 'first half (330Hz) audible');
-    assert.ok(await outRmsAt(r2.id, 3.2) > 0.15, 'final tail of 4s 30fps clip (3.2s, 880Hz) is present');
+    assert.ok(await outRmsAt(r2.id, 3.7) > 0.15, 'final tail of 4s 30fps clip (3.7s, past old 3.33s truncation point, 880Hz) is present');
   } finally {
     await cleanup();
   }

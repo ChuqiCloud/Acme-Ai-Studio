@@ -313,11 +313,10 @@ export async function settleVideoJobBilling(
   // Write job_charge and (for non-batch jobs) job_cost_booking + ledger_entry in ONE transaction so
   // concurrent settlement/recovery can never double-book or half-commit. Direct jobs serialize on a
   // transaction-scoped advisory lock on PostgreSQL and the writer lock on SQLite.
-  const storedId = await db.transaction(async (tx) => {
+  await db.transaction(async (tx) => {
     if (job.reservation_id === null) await acquireJobBillingLock(tx, job.id);
     const existingInTx = await tx.query<ChargeRow>('SELECT * FROM job_charge WHERE job_id = ?', [job.id]);
-    let usedId = existingInTx.rows[0]?.id ?? null;
-    if (usedId === null) {
+    if (existingInTx.rows.length === 0) {
       if (tx.kind === 'postgres') {
         await tx.query(
           'INSERT INTO job_charge (id, project_id, job_id, reservation_id, channel_id, model_id, operation, unit, units, unit_amount, minimum_charge, amount, currency, basis, evidence, created_at) ' +
@@ -337,14 +336,13 @@ export async function settleVideoJobBilling(
           ],
         );
       }
-      usedId = chargeId;
     }
     if (job.reservation_id === null) {
       await bookDirectJobCostInTx(tx, job.id, nowIso);
     }
-    return usedId;
   });
-  const stored = await db.query<ChargeRow>('SELECT * FROM job_charge WHERE id = ?', [storedId]);
+  // Always read by job_id so a concurrent ON CONFLICT DO NOTHING loser returns the winning row, never null.
+  const stored = await db.query<ChargeRow>('SELECT * FROM job_charge WHERE job_id = ?', [job.id]);
   return stored.rows[0] ? mapCharge(stored.rows[0]) : null;
 }
 
