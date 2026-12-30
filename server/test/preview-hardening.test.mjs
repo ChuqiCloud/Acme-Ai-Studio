@@ -808,15 +808,17 @@ test('postgres: concurrent freezeJobPricing and direct job cost settlement never
     const dir = await mkdtemp(join(tmpdir(), 'acme-pg-prev-'));
     const app = buildApp({ logger: false, database: db, mediaStore: createLocalMediaStore(join(dir, 'media')), secretBox: createSecretBox(Buffer.alloc(32, 7)) });
     try {
-      await bootstrap(app);
+      const session = await bootstrap(app);
+      const pRes = await app.inject({ method: 'POST', url: '/v1/projects', headers: { authorization: 'Bearer ' + session.token }, payload: { name: 'pgproj', template: 'brand_film', budgetLimit: 0 } });
+      assert.equal(pRes.statusCode, 201, pRes.body);
+      const projId = pRes.json().id;
       const urow = (await db.query('SELECT id FROM app_user LIMIT 1')).rows[0].id;
-      await db.query("INSERT INTO project (id, name, template, budget_limit, created_by, created_at, updated_at) VALUES ('proj-pg', 'pgproj', 'brand_film', 0, ?, now(), now())", [urow]);
       await db.query("INSERT INTO provider_channel (id, name, protocol, base_url, region, zone, concurrency_limit, rate_limit_per_minute) VALUES ('ch-pg', 'ch-pg', 'internal_http', 'internal://pg', 'cn', 'internal', 1, 10)");
 
       const { freezeJobPricing } = await import('../dist/domain/pricing.js');
       await Promise.all(Array.from({ length: 12 }, (_, i) => db.transaction(async (tx) => {
         await freezeJobPricing(tx, {
-          jobId: 'pg-race-job', projectId: 'proj-pg', channelId: 'ch-pg', operation: 'image.generate',
+          jobId: 'pg-race-job', projectId: projId, channelId: 'ch-pg', operation: 'image.generate',
           spec: { rateVersion: i === 0 ? 'v-first' : 'v-other', unit: 'image', unitAmount: i === 0 ? 18 : 999, minimumCharge: 0, currency: 'CNY' },
           nowIso: new Date().toISOString(),
         });
@@ -827,7 +829,7 @@ test('postgres: concurrent freezeJobPricing and direct job cost settlement never
       // Enqueue a real job (which auto-freezes pricing inside enqueue transaction) and settle concurrently.
       const { enqueueJob } = await import('../dist/domain/jobs.js');
       const { settleVideoJobBilling, bookDirectJobCost } = await import('../dist/domain/video-generation.js');
-      const enq = await enqueueJob(db, { projectId: 'proj-pg', kind: 'image.generate', payload: { operation: 'image.generate' }, channelId: 'ch-pg', createdBy: urow, maxAttempts: 1 });
+      const enq = await enqueueJob(db, { projectId: projId, kind: 'image.generate', payload: { operation: 'image.generate' }, channelId: 'ch-pg', createdBy: urow, maxAttempts: 1 });
       const jid = enq.job.id;
       await db.query("UPDATE job SET state = 'succeeded', finished_at = now() WHERE id = ?", [jid]);
       const results = await Promise.all(Array.from({ length: 8 }, () => settleVideoJobBilling(db, { jobId: jid }).then(() => 'ok').catch((e) => String(e.message || e))));
