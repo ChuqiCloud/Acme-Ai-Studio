@@ -80,6 +80,25 @@ export interface VendorAdapter {
   cancel?(remoteId: string, context: AdapterJobContext): Promise<CancelOutcome>;
 }
 
+function parsePayloadRecord(value: unknown): Record<string, unknown> {
+  if (typeof value === 'string') {
+    try { const parsed = JSON.parse(value) as unknown; return parsed !== null && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {}; } catch { return {}; }
+  }
+  return value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+}
+
+function isBatchSkillPayload(payload: Record<string, unknown>): boolean {
+  return typeof payload.batchId === 'string' && typeof payload.nodeKey === 'string'
+    && typeof payload.quoteId === 'string' && typeof payload.outputSlot === 'string';
+}
+
+/** Direct (non-batch) video jobs, including skill.node jobs carrying operation 'video.*'. */
+function isVideoJobPayload(kind: string, payload: Record<string, unknown>): boolean {
+  if (kind.startsWith('image.')) return false;
+  if (kind.startsWith('video.')) return true;
+  return typeof payload.operation === 'string' && payload.operation.startsWith('video.');
+}
+
 export interface WorkerOptions {
   database: Database;
   workerId: string;
@@ -233,10 +252,9 @@ export class JobWorker {
       let payload: Record<string, unknown> = {};
       if (typeof row.payload === 'string') { try { payload = JSON.parse(row.payload) as Record<string, unknown>; } catch { payload = {}; } }
       else if (row.payload !== null && typeof row.payload === 'object') payload = row.payload as Record<string, unknown>;
-      if (row.kind === 'skill.node') {
-        if (typeof payload.batchId !== 'string' || typeof payload.nodeKey !== 'string' || typeof payload.quoteId !== 'string' || typeof payload.outputSlot !== 'string') continue;
+      if (row.kind === 'skill.node' && isBatchSkillPayload(payload)) {
         await this.registerArtifact(row.id, now);
-      } else if (row.result_ref !== null && row.result_checksum !== null) {
+      } else if (row.result_ref !== null && row.result_checksum !== null && isVideoJobPayload(row.kind, payload)) {
         await registerDirectVideoArtifact(this.db, {
           projectId: row.project_id, jobId: row.id, resultRef: row.result_ref, resultChecksum: row.result_checksum,
           ...(this.mediaStore === undefined ? {} : { mediaStore: this.mediaStore }), nowIso: now.toISOString(),
@@ -394,11 +412,13 @@ export class JobWorker {
   }
 
   private async registerDirectVideo(jobId: string, now: Date): Promise<void> {
-    const rows = await this.db.query<{ project_id: string; kind: string; state: string; result_ref: string | null; result_checksum: string | null }>(
-      'SELECT project_id, kind, state, result_ref, result_checksum FROM job WHERE id = ?', [jobId],
+    const rows = await this.db.query<{ project_id: string; kind: string; state: string; payload: unknown; result_ref: string | null; result_checksum: string | null }>(
+      'SELECT project_id, kind, state, payload, result_ref, result_checksum FROM job WHERE id = ?', [jobId],
     );
     const job = rows.rows[0];
-    if (!job || job.state !== 'succeeded' || !job.kind.startsWith('video.')) return;
+    if (!job || job.state !== 'succeeded') return;
+    if (!isVideoJobPayload(job.kind, parsePayloadRecord(job.payload))) return;
+    if (job.kind === 'skill.node' && isBatchSkillPayload(parsePayloadRecord(job.payload))) return;
     if (typeof job.result_ref !== 'string' || typeof job.result_checksum !== 'string') return;
     await registerDirectVideoArtifact(this.db, {
       projectId: job.project_id, jobId, resultRef: job.result_ref, resultChecksum: job.result_checksum,

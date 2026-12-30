@@ -145,26 +145,8 @@ export function createGrokVideoAdapter(options: VideoAdapterOptions): VendorAdap
     }
     if (response.status === 410) return { kind: 'expired' };
     if (response.status === 404) return { kind: 'failed', code: 'REMOTE_NOT_FOUND', message: 'vendor no longer knows this request id' };
-    if (!response.ok) return { kind: 'running' };
     const body = await readJson(response);
     const status = typeof body.status === 'string' ? body.status : '';
-    if (status === 'pending' || status === 'queued' || status === 'running' || status === 'processing') return { kind: 'running' };
-    if (status === 'done' || status === 'succeeded' || status === 'completed') {
-      const video = body.video;
-      const result = body.result;
-      const url = video && typeof video === 'object' && typeof (video as { url?: unknown }).url === 'string'
-        ? (video as { url: string }).url
-        : result && typeof result === 'object' && typeof (result as { media_url?: unknown }).media_url === 'string'
-          ? (result as { media_url: string }).media_url
-          : '';
-      if (url.length === 0) return { kind: 'failed', code: 'RESULT_MISSING', message: 'vendor reported done without a video URL' };
-      const checksum = result && typeof result === 'object' && typeof (result as { checksum?: unknown }).checksum === 'string'
-        ? (result as { checksum: string }).checksum
-        : null;
-      results.set(keyOf(channelId, remoteId), { url, checksum });
-      const usage = usageFrom(body);
-      return { kind: 'done', downloadUrl: url, ...(usage === undefined ? {} : { usage }) };
-    }
     if (status === 'failed') {
       const err = nestedError(body);
       const usage = usageFrom(body);
@@ -175,6 +157,35 @@ export function createGrokVideoAdapter(options: VideoAdapterOptions): VendorAdap
       return { kind: 'cancelled', ...(cancelledUsage === undefined ? {} : { usage: cancelledUsage }) };
     }
     if (status === 'expired') return { kind: 'expired' };
+    if (!response.ok) {
+      // Only client-error statuses (4xx, other than 408/429) with a non-transient body are fatal; 5xx keeps polling.
+      if (response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429) {
+        const err = nestedError(body);
+        return { kind: 'failed', code: err.code, message: err.message };
+      }
+      return { kind: 'running' };
+    }
+    if (status === 'pending' || status === 'queued' || status === 'running' || status === 'processing' || status === '') return { kind: 'running' };
+    if (status === 'done' || status === 'succeeded' || status === 'completed') {
+      const video = body.video;
+      const result = body.result;
+      const url = video && typeof video === 'object' && typeof (video as { url?: unknown }).url === 'string'
+        ? (video as { url: string }).url
+        : typeof body.video_url === 'string'
+          ? body.video_url
+          : typeof body.url === 'string'
+            ? body.url
+            : result && typeof result === 'object' && typeof (result as { media_url?: unknown }).media_url === 'string'
+              ? (result as { media_url: string }).media_url
+              : '';
+      if (url.length === 0) return { kind: 'failed', code: 'RESULT_MISSING', message: 'vendor reported done without a video URL' };
+      const checksum = result && typeof result === 'object' && typeof (result as { checksum?: unknown }).checksum === 'string'
+        ? (result as { checksum: string }).checksum
+        : null;
+      results.set(keyOf(channelId, remoteId), { url, checksum });
+      const usage = usageFrom(body);
+      return { kind: 'done', downloadUrl: url, ...(usage === undefined ? {} : { usage }) };
+    }
     return { kind: 'running' };
   };
 

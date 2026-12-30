@@ -786,6 +786,149 @@ test('advisor timebase: 30fps source on 25fps timeline uses consistent selection
   }
 });
 
+test('tokenfree grok gateway compatibility: HTTP 400 with status=failed terminates job, 503 keeps polling, top-level video_url resolves', async () => {
+  const ctx = await setupAuthedApp();
+  const { db, inject, secretBox, mediaStore, cleanup } = ctx;
+  try {
+    const pid = (await inject({ method: 'POST', url: '/v1/projects', payload: { name: 'TokenFree兼容', template: 'brand_film' } })).json().id;
+    const ch = await seedChannel(inject, { protocol: 'xai_video', baseUrl: 'https://creative.tokenfree.dev' });
+    const mp4Bytes = new Uint8Array(Buffer.from('00000018667479706d703432000000006d703432', 'hex').toString() + 'fake-mp4-body-for-adapter-test');
+    let pollMode = 'bad_duration';
+    const fakeFetch = async (url, init) => {
+      const method = init?.method ?? 'GET';
+      const u = String(url);
+      if (method === 'POST' && u.endsWith('/v1/videos/generations')) {
+        return new Response(JSON.stringify({ request_id: 'mtask_mock_' + pollMode, status: 'pending' }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (u.endsWith('/v1/videos/mtask_mock_bad_duration')) {
+        // Real TokenFree gateway behaviour observed on 2026-12-29: HTTP 400 carrying status:"failed"
+        return new Response(JSON.stringify({ status: 'failed', error: { message: 'Duration must be between 1 and 15 seconds', type: 'api_error' } }), { status: 400, headers: { 'content-type': 'application/json' } });
+      }
+      if (u.endsWith('/v1/videos/mtask_mock_transient503')) {
+        return new Response(JSON.stringify({ status: 'pending' }), { status: 503, headers: { 'content-type': 'application/json' } });
+      }
+      if (u.endsWith('/v1/videos/mtask_mock_topurl')) {
+        return new Response(JSON.stringify({ status: 'done', progress: 100, video_url: 'https://d.tokenfree.dev/downloads/mock.mp4' }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (u === 'https://d.tokenfree.dev/downloads/mock.mp4') {
+        return new Response(mp4Bytes, { status: 200, headers: { 'content-type': 'video/mp4' } });
+      }
+      throw new Error('unexpected url ' + u);
+    };
+    const adapter = createGrokVideoAdapter({
+      database: db, secretBox, fetchImpl: fakeFetch, pollBackoffMs: undefined,
+      store: async ({ jobId, checksum, bytes }) => {
+        const key = 'jobs/' + jobId + '/' + checksum + '.bin';
+        await mediaStore.put(key, bytes);
+        return { ref: 'private://' + key };
+      },
+    });
+    const worker = new JobWorker({ database: db, workerId: 'tf-compat-w', adapter, mediaStore, pollDelayMs: 0, pollBackoffMs: 1, leaseMs: 60_000 });
+
+    // 1) HTTP 400 + status:"failed" must fail fast, never spin in accepted.
+    const jBad = await enqueueJob(db, {
+      projectId: pid, channelId: ch.id, kind: 'skill.node', idempotencyKey: 'tf-bad-dur',
+      payload: { operation: 'video.firstFrame', model: 'grok-imagine-video-1.5', prompt: 'x', durationSeconds: -1 },
+    });
+    await tickUntilJobState(worker, db, jBad.job.id, ['accepted']);
+    // Make due immediately in case scheduled next_run_at is in the future
+    await db.query("UPDATE job SET next_run_at = ? WHERE id = ?", [new Date(Date.now() - 1000).toISOString(), jBad.job.id]);
+    const afterBad = await tickUntilJobState(worker, db, jBad.job.id, ['failed'], 10);
+    assert.equal(afterBad.state, 'failed', 'HTTP 400 status=failed must mark job failed, got ' + afterBad.state);
+    assert.equal(afterBad.errorCode, 'VENDOR_ERROR');
+    assert.match(String(afterBad.errorMessage), /Duration must be between 1 and 15/);
+
+    // 2) 503 without failed status keeps polling (not failed).
+    pollMode = 'transient503';
+    const j503 = await enqueueJob(db, {
+      projectId: pid, channelId: ch.id, kind: 'skill.node', idempotencyKey: 'tf-503',
+      payload: { operation: 'video.firstFrame', model: 'grok-imagine-video-1.5', prompt: 'x' },
+    });
+    await tickUntilJobState(worker, db, j503.job.id, ['accepted']);
+    await db.query("UPDATE job SET next_run_at = ? WHERE id = ?", [new Date(Date.now() - 1000).toISOString(), j503.job.id]);
+    await worker.tick();
+    assert.equal((await getJobRecord(db, j503.job.id)).state, 'accepted', '503 must stay accepted/running');
+    await db.query("UPDATE job SET state = 'cancelled', completed_at = ?, updated_at = ? WHERE id = ?", [new Date().toISOString(), new Date().toISOString(), j503.job.id]);
+
+    // 3) Top-level video_url only -> poll done + collect + auto media_object for non-batch skill.node.
+    pollMode = 'topurl';
+    const jOk = await enqueueJob(db, {
+      projectId: pid, channelId: ch.id, kind: 'skill.node', idempotencyKey: 'tf-topurl',
+      payload: { operation: 'video.firstFrame', model: 'grok-imagine-video-1.5', prompt: '灯塔晨雾', durationSeconds: 5 },
+    });
+    await tickUntilJobState(worker, db, jOk.job.id, ['succeeded', 'failed'], 15);
+    const okRec = await getJobRecord(db, jOk.job.id);
+    assert.equal(okRec.state, 'succeeded', 'job should succeed via top-level video_url, got ' + okRec.state + ' ' + String(okRec.errorMessage));
+    const stored = await mediaStore.get(String(okRec.resultRef).slice('private://'.length));
+    assert.ok(stored !== null && stored.byteLength === mp4Bytes.byteLength, 'collected bytes persisted to mediaStore');
+  } finally {
+    await cleanup();
+  }
+});
+
+test('non-batch skill.node video registers media_object on success and during crash recovery, idempotently', async () => {
+  const ctx = await setupAuthedApp();
+  const { db, inject, secretBox, mediaStore, cleanup } = ctx;
+  try {
+    const pid = (await inject({ method: 'POST', url: '/v1/projects', payload: { name: '非批次视频注册', template: 'brand_film' } })).json().id;
+    const ch = await seedChannel(inject, { protocol: 'xai_video', baseUrl: 'https://api.x.ai' });
+    const mp4Bytes = new Uint8Array(Buffer.from('00000018667479706d703432000000006d703432', 'hex').toString() + 'skill-node-video-bytes-1234567890');
+    const videoFetch = async (url, init) => {
+      if ((init?.method ?? 'GET') === 'POST') return new Response(JSON.stringify({ request_id: 'req-skill-' + Math.random().toString(36).slice(2, 10) }), { status: 200, headers: { 'content-type': 'application/json' } });
+      if (String(url).startsWith('https://vid.example.test/')) return new Response(mp4Bytes, { status: 200, headers: { 'content-type': 'video/mp4' } });
+      return new Response(JSON.stringify({ status: 'done', video: { duration: 5, url: 'https://vid.example.test/out.mp4' } }), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+    const adapter = createGrokVideoAdapter({
+      database: db, secretBox, fetchImpl: videoFetch,
+      store: async ({ jobId, checksum, bytes }) => {
+        const key = 'jobs/' + jobId + '/' + checksum + '.bin';
+        await mediaStore.put(key, bytes);
+        return { ref: 'private://' + key };
+      },
+    });
+    const worker = new JobWorker({ database: db, workerId: 'skill-direct-w', adapter, mediaStore, pollDelayMs: 0, pollBackoffMs: 1, leaseMs: 60_000 });
+
+    const enq = await enqueueJob(db, {
+      projectId: pid, channelId: ch.id, kind: 'skill.node', idempotencyKey: 'skill-direct-1',
+      payload: { operation: 'video.firstFrame', model: 'grok-imagine-video-1.5', prompt: '推进', durationSeconds: 5 },
+    });
+    for (let i = 0; i < 15; i += 1) {
+      await worker.tick();
+      const cur = await getJobRecord(db, enq.job.id);
+      if (cur.state === 'succeeded') break;
+      await db.query('UPDATE job SET next_run_at = ? WHERE id = ?', [new Date(Date.now() - 1000).toISOString(), enq.job.id]);
+    }
+    assert.equal((await getJobRecord(db, enq.job.id)).state, 'succeeded');
+    const mos1 = await db.query("SELECT mo.id, mo.checksum, pf.storage_key FROM media_object mo JOIN project_file pf ON pf.id = mo.file_id WHERE mo.project_id = ? AND mo.kind = 'video'", [pid]);
+    assert.equal(mos1.rows.length, 1, 'non-batch skill.node video auto-registered exactly one media_object');
+    assert.match(String(mos1.rows[0].storage_key), new RegExp('^jobs/' + enq.job.id + '/'));
+
+    // Repeat recover + tick: must never duplicate project_file / media_object
+    await worker.recover();
+    await worker.recover();
+    await worker.tick();
+    const mos2 = await db.query("SELECT COUNT(*) AS n FROM media_object WHERE project_id = ? AND kind = 'video'", [pid]);
+    assert.equal(Number(mos2.rows[0].n), 1, 'recover is idempotent for non-batch skill.node video');
+
+    // Simulate crash after job terminal write but before media_object registration: recover() repairs it.
+    const enq2 = await enqueueJob(db, {
+      projectId: pid, channelId: ch.id, kind: 'skill.node', idempotencyKey: 'skill-direct-crash',
+      payload: { operation: 'video.generate', model: 'grok-imagine-video-1.5', prompt: '横移', durationSeconds: 5 },
+    });
+    const nowIso = new Date().toISOString();
+    const crashSum = sha256(mp4Bytes);
+    const crashKey = 'jobs/' + enq2.job.id + '/' + crashSum + '.bin';
+    await mediaStore.put(crashKey, mp4Bytes);
+    await db.query("UPDATE job SET state = 'succeeded', remote_id = ?, result_ref = ?, result_checksum = ?, completed_at = ?, updated_at = ? WHERE id = ?",
+      ['req-crash-skill', 'private://' + crashKey, crashSum, nowIso, nowIso, enq2.job.id]);
+    await worker.recover();
+    const mos3 = await db.query("SELECT mo.id FROM media_object mo JOIN project_file pf ON pf.id = mo.file_id WHERE mo.project_id = ? AND pf.storage_key = ?", [pid, crashKey]);
+    assert.equal(mos3.rows.length, 1, 'recover() repairs missing media_object for non-batch skill.node video');
+  } finally {
+    await cleanup();
+  }
+});
+
 // PostgreSQL-only concurrency regression (executed in CI with DATABASE_URL).
 const pgUrl = process.env.DATABASE_URL && !/^sqlite:/i.test(process.env.DATABASE_URL) ? process.env.DATABASE_URL : undefined;
 test('postgres: concurrent freezeJobPricing and direct job cost settlement never race or double-book', { skip: !pgUrl }, async () => {
