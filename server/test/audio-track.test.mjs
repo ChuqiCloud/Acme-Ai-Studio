@@ -112,7 +112,9 @@ test('smart audio track extraction + character voice binding + shot-bound refere
 
     // Build a 10s video: [0..2s silence][2..7s speech-band tones with pauses][7..10s silence]
     const { writeFileSync, readFileSync, unlinkSync } = await import('node:fs');
-    const tmpPath = 'D:/tmp/audio-extract-test-' + Date.now() + '.mp4';
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const tmpPath = join(tmpdir(), 'audio-extract-test-' + Date.now() + '.mp4');
     const ff = spawnSync('ffmpeg', [
       '-v', 'error', '-y',
       '-f', 'lavfi', '-i', 'color=c=blue:s=320x180:r=25:d=10',
