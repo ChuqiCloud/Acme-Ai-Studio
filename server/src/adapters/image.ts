@@ -13,9 +13,11 @@ import type { CollectOutcome, PollOutcome, SubmitOutcome, VendorAdapter } from '
  * understands asynchronous `request_id` handles. Real OpenAI-compatible image endpoints answer
  * synchronously with `{ data: [{ url } | { b64_json }] }` and require `Bearer <channel key>`.
  *
- * This adapter calls `POST {baseUrl}/images/generations` with the channel's decrypted credential,
- * never logs or persists the secret, materialises internal reference images (`media_object.id` or
- * `private://<key>`) into data URLs, and bridges the synchronous response into the worker's
+ * Text-to-image calls `POST {baseUrl}/images/generations` (JSON); reference-guided edits call
+ * `POST {baseUrl}/images/edits` (multipart/form-data with `image` file parts resolved from
+ * `media_object.id` or `private://<key>`), because OpenAI-compatible gateways ignore JSON `image`
+ * on `/images/generations`. It uses the channel's decrypted Bearer credential, never logs or
+ * persists the secret, and bridges the synchronous response into the worker's
  * accepted -> poll(done) -> collect state machine without ever auto-retrying an ambiguous request.
  */
 
@@ -29,6 +31,8 @@ export interface OpenAIImageAdapterOptions {
   maxMediaBytes?: number;
   store?: (input: { jobId: string; remoteId: string; bytes: Uint8Array; checksum: string }) => Promise<{ ref: string }>;
 }
+
+interface ResolvedRef { bytes: Uint8Array; mimeType: string; filename: string; }
 
 interface SyncImageResult {
   url: string | null;
@@ -92,17 +96,26 @@ export function createOpenAIImageAdapter(options: OpenAIImageAdapterOptions): Ve
   const store = options.store ?? defaultStore(options.mediaStore);
   const results = new Map<string, SyncImageResult>();
 
-  /** Resolves one frozen reference (http URL, private:// key, or media_object id) for the vendor. */
-  async function resolveReference(ref: string, projectId: string | null): Promise<string | null> {
-    if (/^https?:\/\//i.test(ref)) return ref;
+  /** Resolves one frozen reference (private:// key, media_object id, or http URL) to image bytes. */
+  async function resolveReference(ref: string, projectId: string | null, index: number): Promise<ResolvedRef | null> {
+    if (/^https?:\/\//i.test(ref)) {
+      try {
+        const r = await doFetch(ref, { method: 'GET', signal: AbortSignal.timeout(30_000) });
+        if (!r.ok) return null;
+        const bytes = new Uint8Array(await r.arrayBuffer());
+        if (bytes.byteLength === 0 || bytes.byteLength > 20 * 1024 * 1024) return null;
+        return { bytes, mimeType: mimeFromContentType(r.headers.get('content-type')), filename: 'ref-' + String(index) + '.png' };
+      } catch {
+        return null;
+      }
+    }
     if (options.mediaStore === undefined) return null;
     if (ref.startsWith('private://')) {
       const key = ref.slice('private://'.length);
       const bytes = await options.mediaStore.get(key).catch(() => null);
       if (bytes === null || bytes.byteLength === 0 || bytes.byteLength > 20 * 1024 * 1024) return null;
-      return 'data:' + mimeFromBytes(bytes) + ';base64,' + Buffer.from(bytes).toString('base64');
+      return { bytes, mimeType: mimeFromBytes(bytes), filename: 'ref-' + String(index) + '.' + (mimeFromBytes(bytes) === 'image/jpeg' ? 'jpg' : 'png') };
     }
-    // media_object id -> project_file.storage_key (scoped to the job's project)
     const rows = await options.database.query<{ storage_key: string | null; content_type: string | null }>(
       'SELECT pf.storage_key AS storage_key, pf.content_type AS content_type ' +
         'FROM media_object mo JOIN project_file pf ON pf.id = mo.file_id ' +
@@ -113,7 +126,8 @@ export function createOpenAIImageAdapter(options: OpenAIImageAdapterOptions): Ve
     if (typeof key !== 'string' || key.length === 0) return null;
     const bytes = await options.mediaStore.get(key).catch(() => null);
     if (bytes === null || bytes.byteLength === 0 || bytes.byteLength > 20 * 1024 * 1024) return null;
-    return 'data:' + mimeFromContentType(rows.rows[0]?.content_type) + ';base64,' + Buffer.from(bytes).toString('base64');
+    const mimeType = mimeFromContentType(rows.rows[0]?.content_type);
+    return { bytes, mimeType, filename: 'ref-' + String(index) + '.' + (mimeType === 'image/jpeg' ? 'jpg' : 'png') };
   }
 
   return {
@@ -140,34 +154,46 @@ export function createOpenAIImageAdapter(options: OpenAIImageAdapterOptions): Ve
       const negative = typeof payload.negativePrompt === 'string' ? payload.negativePrompt.trim() : '';
       if (negative.length > 0) prompt = prompt + '\nAvoid: ' + negative;
 
-      const body: Record<string, unknown> = {
-        model: String(payload.model ?? 'gpt-image-1'),
-        prompt,
-        n: 1,
-      };
+      const modelId = String(payload.model ?? 'gpt-image-1');
       const params = payload.params !== null && typeof payload.params === 'object' ? payload.params as Record<string, unknown> : {};
-      if (typeof params.size === 'string' && params.size.length > 0) body.size = params.size;
+      const size = typeof params.size === 'string' && params.size.length > 0 ? params.size : null;
 
-      // Materialise reference images into data URLs (never leak private:// handles to an external vendor).
+      // Image-to-image / reference-guided edits use multipart /images/edits:
+      // sending JSON 'image' to /images/generations is ignored by OpenAI-compatible gateways
+      // (verified in P0-04 real integration: prompt-only regeneration ignored the reference).
       const rawRefs = Array.isArray(payload.references) ? payload.references.filter((r): r is string => typeof r === 'string') : [];
+      let requestUrl = baseUrl + '/images/generations';
+      const headers: Record<string, string> = { authorization: 'Bearer ' + credential.secret };
+      let requestBody: BodyInit;
+
       if (rawRefs.length > 0) {
-        const resolvedRefs: string[] = [];
-        for (const ref of rawRefs.slice(0, 8)) {
-          const resolved = await resolveReference(ref, projectId);
-          if (resolved === null) {
+        requestUrl = baseUrl + '/images/edits';
+        const form = new FormData();
+        form.append('model', modelId);
+        form.append('prompt', prompt);
+        form.append('n', '1');
+        if (size !== null) form.append('size', size);
+        for (let i = 0; i < Math.min(8, rawRefs.length); i += 1) {
+          const refBytes = await resolveReference(rawRefs[i] as string, projectId, i);
+          if (refBytes === null) {
             return { kind: 'rejected', code: 'REFERENCE_UNRESOLVABLE', message: 'a frozen reference image could not be read from private storage' };
           }
-          resolvedRefs.push(resolved);
+          form.append('image', new Blob([new Uint8Array(refBytes.bytes)], { type: refBytes.mimeType }), refBytes.filename);
         }
-        body.image = resolvedRefs;
+        requestBody = form;
+      } else {
+        const jsonBody: Record<string, unknown> = { model: modelId, prompt, n: 1 };
+        if (size !== null) jsonBody.size = size;
+        headers['content-type'] = 'application/json';
+        requestBody = JSON.stringify(jsonBody);
       }
 
       let response: Response;
       try {
-        response = await doFetch(baseUrl + '/images/generations', {
+        response = await doFetch(requestUrl, {
           method: 'POST',
-          headers: { 'content-type': 'application/json', authorization: 'Bearer ' + credential.secret },
-          body: JSON.stringify(body),
+          headers,
+          body: requestBody,
           signal: AbortSignal.timeout(timeoutMs),
           redirect: 'manual',
         });

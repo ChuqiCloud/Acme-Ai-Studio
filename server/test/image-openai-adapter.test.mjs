@@ -30,16 +30,41 @@ async function startFakeOpenAIImageServer(options = {}) {
       res.end(buf);
       return;
     }
-    if (req.method !== 'POST' || !req.url.endsWith('/images/generations')) {
+    if (req.method !== 'POST' || (!req.url.endsWith('/images/generations') && !req.url.endsWith('/images/edits'))) {
       res.writeHead(404); res.end(); return;
     }
-    let raw = '';
-    for await (const chunk of req) raw += chunk;
-    const body = JSON.parse(raw || '{}');
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const rawBuf = Buffer.concat(chunks);
+    const ct = String(req.headers['content-type'] ?? '');
+    let body = {};
+    let files = [];
+    let isMultipart = false;
+    if (ct.includes('multipart/form-data')) {
+      isMultipart = true;
+      const boundary = ct.split('boundary=')[1];
+      const parts = rawBuf.toString('latin1').split('--' + boundary);
+      for (const part of parts) {
+        const sep = part.indexOf('\r\n\r\n');
+        if (sep < 0) continue;
+        const head = part.slice(0, sep);
+        const bodyPart = part.slice(sep + 4, part.endsWith('\r\n') ? part.length - 2 : part.length);
+        const nameMatch = /name="([^"]+)"/.exec(head);
+        if (!nameMatch) continue;
+        const fname = /filename="([^"]*)"/.exec(head);
+        if (fname) {
+          files.push({ field: nameMatch[1], filename: fname[1], data: Buffer.from(bodyPart, 'latin1') });
+        } else {
+          body[nameMatch[1]] = bodyPart;
+        }
+      }
+    } else {
+      body = JSON.parse(rawBuf.toString('utf8') || '{}');
+    }
     const auth = req.headers.authorization ?? null;
     const secret = typeof auth === 'string' && auth.startsWith('Bearer ') ? auth.slice(7) : null;
     const idx = received.length + 1;
-    received.push({ body, authPresent: secret !== null, secretMatchesExpected: secret === options.expectedSecret, secretLength: secret ? secret.length : 0 });
+    received.push({ body, files, isMultipart, url: req.url, authPresent: secret !== null, secretMatchesExpected: secret === options.expectedSecret, secretLength: secret ? secret.length : 0 });
     if (secret !== options.expectedSecret) {
       res.writeHead(401, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ error: { code: 'invalid_api_key', message: 'bad key' } }));
@@ -125,8 +150,8 @@ async function drainLoop(ctx, maxCycles = 20) {
   }
 }
 
-test('OpenAI-compatible image channel: real Bearer auth, private refs as data URLs, per-image billing and internal_only guard', async (t) => {
-  await t.test('text-to-image and image-to-image with reference data URL run through createWorkerLoop and bill per image', async () => {
+test('OpenAI-compatible image channel: real Bearer auth, private refs via multipart /images/edits, per-image billing and internal_only guard', async (t) => {
+  await t.test('text-to-image and image-to-image via multipart /images/edits run through createWorkerLoop and bill per image', async () => {
     const fake = await startFakeOpenAIImageServer();
     const secret = 'sk-test-openai-image-secret-' + Math.random().toString(36).slice(2, 12);
     fake.server.close();
@@ -188,17 +213,19 @@ test('OpenAI-compatible image channel: real Bearer auth, private refs as data UR
       assert.equal(fake2.received.length, 2, 'vendor received exactly 2 image calls');
       assert.ok(fake2.received.every((r) => r.authPresent && r.secretMatchesExpected), 'every vendor call carried the channel API key in Authorization: Bearer');
 
-      // 2) Reference image was sent as a data URL with exact private bytes, never a private:// handle or media_object id.
-      const editCall = fake2.received.find((r) => Array.isArray(r.body.image));
-      assert.ok(editCall, 'image.reference call included image array');
-      assert.equal(editCall.body.image.length, 1);
-      assert.match(editCall.body.image[0], /^data:image\/png;base64,/);
-      const decoded = Buffer.from(editCall.body.image[0].split(',')[1], 'base64');
-      assert.ok(decoded.equals(refBytes), 'vendor received exact private reference image bytes');
-      assert.ok(!JSON.stringify(editCall.body).includes('private://'), 'no private:// storage handle leaked to external vendor');
+      // 2) Reference image was sent as multipart file bytes to /images/edits, never a private:// handle or media_object id.
+      const editCall = fake2.received.find((r) => r.isMultipart);
+      assert.ok(editCall, 'image.reference call used multipart/form-data');
+      assert.ok(editCall.url.endsWith('/images/edits'), 'multipart call hit /images/edits');
+      assert.equal(editCall.files.length, 1);
+      assert.equal(editCall.files[0].field, 'image');
+      assert.ok(editCall.files[0].data.equals(refBytes), 'vendor received exact private reference image bytes (byte-identical)');
+      assert.ok(!JSON.stringify(editCall.body).includes('private://') && !JSON.stringify(editCall.body).includes(moRow.id), 'no private handle or media_object id leaked to external vendor');
       assert.ok(editCall.body.prompt.includes('Avoid:') === false, 'no negative prompt on edit call');
       assert.ok(fake2.received[0].body.prompt.includes('Avoid: 模糊'), 'verified negativePrompt appended for text-to-image');
       assert.equal(editCall.body.size, '1024x1024');
+      const t2iCall = fake2.received.find((r) => !r.isMultipart);
+      assert.ok(t2iCall && t2iCall.url.endsWith('/images/generations') && t2iCall.files.length === 0, 'text-to-image used JSON /images/generations');
 
       // 3) Per-image billing: 2 candidates x 1 image x 2 points = 4 points (not billed_seconds=5 -> 10 points).
       const charges = (await ctx.db.query('SELECT * FROM job_charge WHERE project_id = ? ORDER BY created_at', [projectId])).rows;
