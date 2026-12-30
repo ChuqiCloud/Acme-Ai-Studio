@@ -4,10 +4,10 @@
  * The instance publishes its version and an optional per-channel policy on GET /health/live
  * (`clientPolicy.mobile`). A build below `minVersion` must be upgraded before use; one below
  * `latestVersion` gets a dismissible notice. The phone never downloads or installs a package
- * itself: it opens the operator-provided download URL, and release binaries are signed by the
- * Expo/EAS build credentials.
+ * itself: it opens the operator-provided download URL. Android release APKs are signed in CI
+ * with a fixed keystore from GitHub Secrets (applicationId com.mryunqi.acmeaistudio).
  */
-export const APP_VERSION = '0.1.0';
+export const APP_VERSION = '0.2.0';
 
 export interface ClientChannelPolicy {
   minVersion?: string;

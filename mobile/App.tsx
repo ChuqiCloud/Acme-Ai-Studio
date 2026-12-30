@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Platform, Pressable, SafeAreaView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { SafeAreaProvider, SafeAreaView, initialWindowMetrics } from 'react-native-safe-area-context';
+import { StatusBar } from 'expo-status-bar';
 import * as Linking from 'expo-linking';
 import { createApiClient, type ApiClient } from './src/lib/api';
 import { parseDeepLink, type DeepLinkTarget } from './src/lib/deepLink';
@@ -52,6 +54,8 @@ export default function App() {
   const [draftCount, setDraftCount] = useState(0);
   const [update, setUpdate] = useState<UpdateAssessment | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
+  const { width: windowWidth } = useWindowDimensions();
+  const compactTopbar = windowWidth < 420;
   const sessionRef = useRef<StoredSession | null>(null);
   sessionRef.current = session;
 
@@ -290,19 +294,24 @@ export default function App() {
     session, api, signIn, signOut, expireSession,
   }), [api, expireSession, session, signIn, signOut]);
 
+  const statusBar = <StatusBar style="light" />;
+
   if (booting) {
     return (
-      <SafeAreaView style={styles.boot}>
-        <StatusBar barStyle="light-content" />
-        <ActivityIndicator color={theme.color.accent} />
-      </SafeAreaView>
+      <SafeAreaProvider initialMetrics={initialWindowMetrics}>
+        <SafeAreaView style={styles.boot} edges={['top', 'left', 'right', 'bottom']}>
+          {statusBar}
+          <ActivityIndicator color={theme.color.accent} />
+        </SafeAreaView>
+      </SafeAreaProvider>
     );
   }
 
   return (
+    <SafeAreaProvider initialMetrics={initialWindowMetrics}>
     <SessionContext.Provider value={contextValue}>
-      <SafeAreaView style={styles.safe}>
-        <StatusBar barStyle="light-content" />
+      <SafeAreaView style={styles.safe} edges={['top', 'left', 'right', 'bottom']}>
+        {statusBar}
         {update !== null && update.state === 'required' && session !== null ? (
           <View style={styles.updateBlock} accessibilityLabel="需要升级客户端">
             <Text style={styles.updateTitle}>需要升级客户端</Text>
@@ -355,9 +364,9 @@ export default function App() {
                 </View>
               </View>
             ) : null}
-            <View style={styles.topbar}>
-              <Text style={styles.brand} numberOfLines={1}>
-                Acme AI Studio <Text style={styles.version}>v{APP_VERSION}</Text>
+            <View style={[styles.topbar, compactTopbar && styles.topbarCompact]}>
+              <Text style={[styles.brand, compactTopbar && styles.brandCompact]} numberOfLines={1}>
+                Acme AI Studio <Text style={styles.version}>{compactTopbar ? '' : 'v'}{compactTopbar ? '' : APP_VERSION}</Text>
               </Text>
               {draftCount > 0 ? (
                 <Text style={styles.draftBadge} accessibilityLabel={'离线草稿 ' + draftCount + ' 条'}>草稿 {draftCount}</Text>
@@ -424,6 +433,7 @@ export default function App() {
         )}
       </SafeAreaView>
     </SessionContext.Provider>
+    </SafeAreaProvider>
   );
 }
 
@@ -432,7 +442,9 @@ const styles = StyleSheet.create({
   boot: { flex: 1, backgroundColor: theme.color.bg, alignItems: 'center', justifyContent: 'center' },
   fill: { flex: 1 },
   topbar: { flexDirection: 'row', alignItems: 'center', gap: theme.space.sm, paddingHorizontal: theme.space.lg, paddingVertical: theme.space.sm, borderBottomWidth: 1, borderBottomColor: theme.color.border, minHeight: 52 },
-  brand: { color: theme.color.text, fontWeight: '700', fontSize: theme.font.md, flex: 1 },
+  topbarCompact: { paddingHorizontal: theme.space.sm, gap: theme.space.xs },
+  brand: { color: theme.color.text, fontWeight: '700', fontSize: theme.font.md, flex: 1, flexShrink: 1, minWidth: 0 },
+  brandCompact: { fontSize: theme.font.sm },
   who: { color: theme.color.textMuted, fontSize: theme.font.sm, maxWidth: 90 },
   draftBadge: { color: '#f0c97a', fontSize: theme.font.sm },
   privacyBtn: { minHeight: 40, paddingHorizontal: theme.space.xs, justifyContent: 'center' },

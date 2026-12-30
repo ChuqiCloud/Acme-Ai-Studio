@@ -5,9 +5,9 @@
  * (`clientPolicy.desktop` / `clientPolicy.mobile`). A client below `minVersion` must upgrade
  * before continuing; one below `latestVersion` gets a dismissible notice. Package authenticity is
  * a separate concern: desktop installers are verified against a minisign manifest in the Rust
- * bridge, and mobile binaries are signed by the Expo/EAS build credentials.
+ * bridge, and Android APKs are signed in CI with a fixed GitHub Secrets keystore.
  */
-export const WEB_APP_VERSION = '0.1.0';
+export const WEB_APP_VERSION = '0.2.0';
 
 export interface ClientChannelPolicy {
   minVersion?: string;

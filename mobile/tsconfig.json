@@ -12,5 +12,8 @@
     "index.ts",
     "App.tsx",
     "src"
+  ],
+  "exclude": [
+    "src/**/*.test.mjs"
   ]
 }

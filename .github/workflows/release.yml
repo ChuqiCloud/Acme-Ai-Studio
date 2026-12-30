@@ -1,0 +1,219 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Create a GitHub Release from the current ref tag (must run on refs/tags/v*). false = rehearsal build only.'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  android-apk:
+    name: Android release APK (signed, package com.mryunqi.acmeaistudio)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install mobile dependencies
+        working-directory: mobile
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck and unit-test mobile before packaging
+        working-directory: mobile
+        run: |
+          npm run typecheck
+          npm test
+      - name: Generate native Android project (expo prebuild)
+        working-directory: mobile
+        env:
+          CI: '1'
+        run: npx expo prebuild --platform android --no-install
+      - name: Decode release keystore to runner temp dir
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/acme-release.keystore"
+          chmod 600 "$RUNNER_TEMP/acme-release.keystore"
+          test -s "$RUNNER_TEMP/acme-release.keystore"
+      - name: Inject release signing and build signed release APK
+        working-directory: mobile/android
+        env:
+          ACME_KEYSTORE_FILE: ${{ runner.temp }}/acme-release.keystore
+          ACME_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
+          ACME_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          ACME_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+        run: |
+          node ../../scripts/configure-android-release-signing.mjs app/build.gradle
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+      - name: Verify APK certificate fingerprint (apksigner) and package/version (aapt)
+        run: |
+          set -euo pipefail
+          BUILD_TOOLS_DIR="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+          APKSIGNER="$BUILD_TOOLS_DIR/apksigner"
+          AAPT="$BUILD_TOOLS_DIR/aapt"
+          SRC_APK="mobile/android/app/build/outputs/apk/release/app-release.apk"
+          VERSION="$(node -p "require('./mobile/app.json').expo.version")"
+          mkdir -p dist-android
+          OUT_APK="dist-android/AcmeAIStudio_${VERSION}_android.apk"
+          cp "$SRC_APK" "$OUT_APK"
+          echo "=== apksigner verify --print-certs ==="
+          "$APKSIGNER" verify --verbose --print-certs "$OUT_APK" | tee apksigner-report.txt
+          EXPECTED="b980ec9ed3874e15d85b691e9cb903da40d28a839a6f7e75833d6624b53ecb67"
+          FOUND="$(grep 'Signer #1 certificate SHA-256 digest:' apksigner-report.txt | head -n 1 | awk '{print $NF}' | tr '[:upper:]' '[:lower:]' | tr -d ':')"
+          if [ "$FOUND" != "$EXPECTED" ]; then
+            echo "APK certificate mismatch! expected $EXPECTED got $FOUND" >&2
+            exit 1
+          fi
+          echo "=== aapt dump badging ==="
+          "$AAPT" dump badging "$OUT_APK" > badging.txt
+          head -n 3 badging.txt
+          grep -F -q "package: name='com.mryunqi.acmeaistudio'" badging.txt
+          grep -F -q "versionName='${VERSION}'" badging.txt
+      - name: Upload signed APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-release-apk
+          path: dist-android/AcmeAIStudio_*_android.apk
+          if-no-files-found: error
+
+  desktop-windows:
+    name: Windows desktop installer (Tauri NSIS, update pubkey pinned)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            web/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+      - name: Install web dependencies and build frontend
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+      - name: Build Tauri Windows NSIS installer with pinned update public key
+        working-directory: desktop/src-tauri
+        env:
+          ACME_UPDATE_PUBLIC_KEY: ${{ vars.ACME_UPDATE_PUBLIC_KEY }}
+        run: |
+          if (-not $env:ACME_UPDATE_PUBLIC_KEY) { throw "GitHub variable ACME_UPDATE_PUBLIC_KEY is not set" }
+          npx --yes @tauri-apps/cli@2 build --bundles nsis --ci --config '{"build":{"beforeBuildCommand":""}}'
+      - name: Collect installer into deterministic filename
+        shell: pwsh
+        run: |
+          $version = (Get-Content desktop/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          New-Item -ItemType Directory -Force -Path dist-desktop | Out-Null
+          $found = Get-ChildItem -Path desktop/src-tauri/target/release/bundle/nsis, target/release/bundle/nsis -Filter '*-setup.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $found) { throw "NSIS setup installer not found" }
+          $dest = Join-Path "dist-desktop" ("AcmeAIStudio_{0}_windows-x86_64-setup.exe" -f $version)
+          Copy-Item $found.FullName $dest
+          Get-FileHash $dest -Algorithm SHA256 | Format-List
+      - name: Upload Windows installer artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: desktop-windows-nsis
+          path: dist-desktop/AcmeAIStudio_*_windows-x86_64-setup.exe
+          if-no-files-found: error
+
+  verify-and-publish:
+    name: Sign update manifest, verify with Rust and (on tags) publish Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: [android-apk, desktop-windows]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Download Android APK artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: android-release-apk
+          path: dist-release
+      - name: Download desktop installer artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: desktop-windows-nsis
+          path: dist-release
+      - name: Build and sign update manifest, cross-verify with Rust verifier
+        env:
+          ACME_UPDATE_SIGNING_KEY: ${{ secrets.ACME_UPDATE_SIGNING_KEY }}
+          UPDATE_PUBLIC_KEY: ${{ vars.ACME_UPDATE_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          node scripts/build-update-manifest.mjs \
+            --version "$VERSION" \
+            --repo "$GITHUB_REPOSITORY" \
+            --tag "$GITHUB_REF_NAME" \
+            --artifact-dir dist-release \
+            --platforms "windows-x86_64=setup.exe" \
+            --out-dir dist-manifest
+          cp dist-manifest/update-manifest.json dist-manifest/update-manifest.json.minisig dist-release/
+          EXE_PATH="$(ls dist-release/*windows-x86_64-setup.exe | head -n 1)"
+          cargo run --quiet --locked --manifest-path desktop/core/Cargo.toml --example verify_manifest -- \
+            dist-manifest/update-manifest.json \
+            dist-manifest/update-manifest.json.minisig \
+            "$UPDATE_PUBLIC_KEY" \
+            windows-x86_64 \
+            "0.1.0" \
+            "$EXE_PATH"
+      - name: Generate SHA256SUMS and release notes (safe file generation)
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          node scripts/write-release-notes.mjs "$VERSION" "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY" dist-release
+      - name: Upload complete signed bundle as workflow artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: signed-release-bundle
+          path: |
+            dist-release/*
+            release-notes.md
+          if-no-files-found: error
+      - name: Publish GitHub Release (only for v* tag refs)
+        if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (inputs.publish == true && startsWith(github.ref, 'refs/tags/v'))
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="$GITHUB_REF_NAME"
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "Refusing to publish release for non-semver tag: $TAG" >&2
+            exit 1
+          fi
+          ARGS=()
+          if [[ "$TAG" == *-* ]]; then ARGS+=(--prerelease); fi
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist-release/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" dist-release/* --repo "$GITHUB_REPOSITORY" --title "Acme AI Studio $TAG" --notes-file release-notes.md "${ARGS[@]}"
+          fi
