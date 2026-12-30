@@ -513,6 +513,41 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
     return request<MediaObjectItem>('/v1/projects/' + projectId + '/media-objects', { method: 'POST', body: input });
   },
 
+  async analyzeAudioTrack(projectId: string, input: { mediaObjectId?: string; renderId?: string }): Promise<{
+    hasAudio: boolean; durationMs: number; codec: string | null; sampleRate: number | null; channels: number | null;
+    suggestedStartMs: number; suggestedDurationMs: number; peaks: number[];
+  }> {
+    return request('/v1/projects/' + projectId + '/audio/extract/analyze', { method: 'POST', body: input });
+  },
+
+  async extractAudioTrack(projectId: string, input: {
+    mediaObjectId?: string; renderId?: string; renderOutputId?: string; startMs?: number; durationMs?: number;
+    cleanup?: 'voice' | 'clean' | 'raw'; format?: 'wav' | 'mp3'; name?: string; fullTrack?: boolean;
+  }): Promise<{
+    mediaObject: MediaObjectItem;
+    analysis: { hasAudio: boolean; durationMs: number; codec: string | null; sampleRate: number | null; channels: number | null; suggestedStartMs: number; suggestedDurationMs: number; peaks: number[] };
+    segment: { startMs: number; durationMs: number };
+    downloadName: string;
+  }> {
+    return request('/v1/projects/' + projectId + '/audio/extract', { method: 'POST', body: input });
+  },
+
+  async bindCharacterVoice(projectId: string, assetId: string, input: { voiceMediaObjectId: string | null; label?: string; baseRevisionId?: string }): Promise<{ revisionId: string; revisionNo: number; asset: Asset }> {
+    return request('/v1/projects/' + projectId + '/assets/' + assetId + '/voice', { method: 'POST', body: input });
+  },
+
+  async audioContentBlob(projectId: string, mediaObjectId: string): Promise<Blob> {
+    const tokenUsed = token;
+    const response = await fetch(resolveApiUrl('/v1/projects/' + projectId + '/audio/' + mediaObjectId + '/content'), {
+      headers: tokenUsed === null ? {} : { authorization: 'Bearer ' + tokenUsed },
+    });
+    if (!response.ok) {
+      notifyUnauthorized(response.status, tokenUsed);
+      throw new ApiError(response.status, 'AUDIO_FETCH_FAILED', '无法读取音频（' + response.status + '）', '', null);
+    }
+    return response.blob();
+  },
+
   async channelRates(channelId: string): Promise<{ versions: RateVersionView[] }> {
     return request<{ versions: RateVersionView[] }>('/v1/admin/channels/' + channelId + '/rates');
   },

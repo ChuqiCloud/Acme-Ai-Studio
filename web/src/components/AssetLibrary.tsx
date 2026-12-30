@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type JSX } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../lib/api';
+import { CharacterVoicePanel } from './CharacterVoicePanel';
 import { shortTime } from '../lib/format';
 import { useStudio } from '../state/store';
 import type {
@@ -322,6 +323,8 @@ export function AssetLibrary({ projectId }: { projectId: string }): JSX.Element 
                     </ul>
                   )}
                 </div>
+
+                {selected.kind === 'character' ? <CharacterVoicePanel projectId={projectId} asset={selected} /> : null}
 
                 <div className="scblock">
                   <header className="scblockhead"><h3>许可变更记录 <small>{view?.licenses.length ?? 0} 条</small></h3></header>

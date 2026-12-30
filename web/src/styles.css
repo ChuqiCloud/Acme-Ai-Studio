@@ -505,11 +505,11 @@ table.lines { width: 100%; border-collapse: collapse; font-size: 12px; }
 .renderreport b { font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
 .renderreport .checksum { font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
 .renderoutputs { display: flex; flex-direction: column; gap: 5px; }
-.renderoutputs li { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-bottom: 1px solid var(--line); padding-bottom: 4px; }
-.renderoutputs li > span:first-child { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.renderoutputs b { font-size: 12px; overflow-wrap: anywhere; }
-.renderoutputs small { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
-.renderoutputctl { display: flex; gap: 4px; flex-shrink: 0; }
+.renderoutputs li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+.renderoutputs li > span:first-child { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1 1 100%; }
+.renderoutputs b { font-size: 12px; overflow-wrap: break-word; }
+.renderoutputs small { color: var(--muted); font-size: 11px; overflow-wrap: break-word; }
+.renderoutputctl { display: flex; flex-wrap: wrap; gap: 4px; flex: 1 1 100%; width: 100%; min-width: 0; max-width: 100%; }
 .renderoutputctl .flat { padding: 4px 7px; font-size: 12px; }
 .renderpreview { width: 100%; max-height: 260px; border-radius: 6px; background: #000; }
 .renderhistory { display: flex; flex-direction: column; gap: 6px; }

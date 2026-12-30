@@ -1858,6 +1858,7 @@ export interface MediaObjectItem {
   durationMs: number | null;
   frameRate: { num: number; den: number } | null;
   createdAt: string;
+  name?: string;
 }
 
 export interface RateItemInput {

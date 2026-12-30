@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { DbExecutor } from '../db/database.js';
 import type { MediaStore } from '../media/store.js';
 import { DomainError } from './errors.js';
+import { resolveCharacterVoiceMediaIds } from './audio-track.js';
 
 /**
  * Vendor media transfer (P0-05 preview hardening).
@@ -26,6 +27,8 @@ function mimeFromBytes(bytes: Uint8Array): string {
   if (bytes.byteLength >= 4 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) return 'image/gif';
   if (bytes.byteLength >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[8] === 0x57 && bytes[9] === 0x45) return 'image/webp';
   if (bytes.byteLength >= 12 && bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70) return 'video/mp4';
+  if (bytes.byteLength >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 && bytes[8] === 0x57 && bytes[9] === 0x41 && bytes[10] === 0x56 && bytes[11] === 0x45) return 'audio/wav';
+  if (bytes.byteLength >= 3 && bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) return 'audio/mpeg';
   return 'application/octet-stream';
 }
 
@@ -127,7 +130,7 @@ export async function resolveVendorMediaUrl(
       code: 'MEDIA_CHECKSUM_MISMATCH', expected: options.expectedChecksum, actual: checksum,
     });
   }
-  const mime = mimeType.startsWith('image/') || mimeType.startsWith('video/') ? mimeType : mimeFromBytes(bytes);
+  const mime = mimeType.startsWith('image/') || mimeType.startsWith('video/') || mimeType.startsWith('audio/') ? mimeType : mimeFromBytes(bytes);
   return {
     url: 'data:' + mime + ';base64,' + Buffer.from(bytes).toString('base64'),
     mimeType: mime,
@@ -151,13 +154,28 @@ export async function preparePayloadForChannelAdapter(
   const payload = job.payload;
   const needsFirstFrame = typeof payload.firstFrameRef === 'string' && payload.firstFrameRef.length > 0;
   const needsLastFrame = typeof payload.lastFrameRef === 'string' && payload.lastFrameRef.length > 0;
-  if (!needsFirstFrame && !needsLastFrame) return payload;
-  // Only resolve for real external video protocols; mock_vendor receives private:// by design.
   const isRealVideoProtocol = channelProtocol === 'xai_video' || channelProtocol === 'ark_video';
+  const isVideoOp = typeof payload.operation === 'string' ? payload.operation.startsWith('video.') : (job.payload.kind === 'video');
   if (!isRealVideoProtocol) return payload;
+  if (!needsFirstFrame && !needsLastFrame && !(isVideoOp && (payload.shotId || payload.characterAssetIds || payload.voiceMediaObjectIds))) return payload;
+
   const projRow = (await db.query<{ project_id: string }>('SELECT project_id FROM job WHERE id = ?', [job.id])).rows[0];
-  await assertMediaEgressAllowed(db, projRow?.project_id ?? '', job.channelId);
+  const projectId = projRow?.project_id ?? '';
+  await assertMediaEgressAllowed(db, projectId, job.channelId);
+
+  let channelZone: string | null = null;
+  if (job.channelId !== null) {
+    const ch = await db.query<{ zone: string }>('SELECT zone FROM provider_channel WHERE id = ?', [job.channelId]);
+    channelZone = ch.rows[0]?.zone ?? null;
+  }
+
+  // Resolve character reference voices (shot-bound revision -> voice media object) when voice generation is on.
+  const voiceEnabled = payload.generateAudio !== false && payload.generate_audio !== false;
+  const voiceRefs = isVideoOp && voiceEnabled
+    ? await resolveCharacterVoiceMediaIds(db, projectId, payload, channelZone)
+    : [];
   const out: Record<string, unknown> = { ...payload };
+
   if (needsFirstFrame) {
     const resolved = await resolveVendorMediaUrl(db, mediaStore, String(payload.firstFrameRef), {
       expectedChecksum: typeof payload.firstFrameChecksum === 'string' ? payload.firstFrameChecksum : null,
@@ -169,6 +187,69 @@ export async function preparePayloadForChannelAdapter(
   if (needsLastFrame) {
     const resolved = await resolveVendorMediaUrl(db, mediaStore, String(payload.lastFrameRef), { label: 'last frame' });
     out.resolvedLastFrameUrl = resolved.url;
+  }
+
+  if (voiceRefs.length > 0) {
+    const modelId = String(payload.model ?? '').toLowerCase();
+    // Grok Imagine models do not accept voice-cloning reference audio; fail locally rather than silently dropping.
+    if (modelId.includes('grok')) {
+      throw new DomainError('VALIDATION_FAILED', 'current model does not support reference voice cloning; pick a native-dialogue model such as Seedance 2.x', {
+        code: 'VOICE_REFERENCE_UNSUPPORTED', model: payload.model,
+      });
+    }
+    const audioUrls: string[] = [];
+    for (const vr of voiceRefs) {
+      const resolved = await resolveVendorMediaUrl(db, mediaStore, vr.voiceMediaObjectId, {
+        maxBytes: 15 * 1024 * 1024,
+        label: 'character reference voice (' + (vr.assetName || vr.voiceMediaObjectId) + ')',
+      });
+      // Upstream reference audio budget: <=15MB per segment, WAV or MP3.
+      audioUrls.push(resolved.url);
+    }
+    out.referenceAudioUrls = audioUrls;
+    out.generateAudio = true;
+
+    // Ark / Seedance rule: reference_audio cannot be combined with first/last frame mode alone;
+    // when referenceImages are provided pass them along, and also pair a reference image for Seedance.
+    const refImages: string[] = [];
+    if (Array.isArray(payload.referenceImageIds)) {
+      for (const ref of payload.referenceImageIds) {
+        if (typeof ref === 'string' && ref.length > 0) {
+          const r = await resolveVendorMediaUrl(db, mediaStore, ref, { label: 'voice-paired reference image' });
+          refImages.push(r.url);
+        }
+      }
+    }
+    if (refImages.length === 0) {
+      // Pull character image media linked on the resolved voice/character revision(s) so look + voice stay paired.
+      const revIds = voiceRefs.map((v) => v.assetRevisionId).filter((id) => id.length > 0);
+      if (revIds.length > 0) {
+        const placeholders = revIds.map(() => '?').join(', ');
+        const imgs = await db.query<{ media_object_id: string }>(
+          'SELECT m.media_object_id FROM asset_revision_media m JOIN media_object mo ON mo.id = m.media_object_id WHERE m.asset_revision_id IN (' + placeholders + ') AND mo.content_type LIKE ? ORDER BY m.sort_order ASC LIMIT 6',
+          [...revIds, 'image/%'],
+        );
+        for (const row of imgs.rows) {
+          const rImg = await resolveVendorMediaUrl(db, mediaStore, row.media_object_id, { label: 'character reference image' });
+          refImages.push(rImg.url);
+        }
+      }
+    }
+    if (refImages.length === 0 && typeof out.resolvedFirstFrameUrl === 'string') {
+      refImages.push(out.resolvedFirstFrameUrl);
+    }
+    if (refImages.length > 0) {
+      out.referenceImageUrls = refImages;
+      // Seedance/Ark rule: reference_audio pairs with reference_image, NOT first_frame/last_frame.
+      // Re-express firstFrameRef as a reference_image for this multimodal generation instead of
+      // leaving a mutually-exclusive 'image' key on /v1/videos/generations.
+      delete out.image;
+      delete out.firstFrameUrl;
+      delete out.firstFrameRef;
+      delete out.resolvedFirstFrameUrl;
+      delete out.lastFrameRef;
+      delete out.resolvedLastFrameUrl;
+    }
   }
   return out;
 }

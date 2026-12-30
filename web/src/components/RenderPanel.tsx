@@ -55,6 +55,8 @@ export function RenderPanel({ projectId, latestRevisionNo, revisions }: RenderPa
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Render | null>(null);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
+  const [audioBusy, setAudioBusy] = useState<string | null>(null);
+  const [audioNotice, setAudioNotice] = useState<string | null>(null);
   const urlRef = useRef<string | null>(null);
 
   useEffect(() => () => { if (urlRef.current !== null) URL.revokeObjectURL(urlRef.current); }, []);
@@ -117,6 +119,36 @@ export function RenderPanel({ projectId, latestRevisionNo, revisions }: RenderPa
     }
   }
 
+  async function exportAudioTrack(render: Render, mode: 'download_mp3' | 'voice_wav'): Promise<void> {
+    setAudioBusy(render.id + ':' + mode);
+    setAudioNotice(null);
+    setError(null);
+    try {
+      const res = await api.extractAudioTrack(projectId, mode === 'download_mp3'
+        ? { renderId: render.id, format: 'mp3', cleanup: 'clean', fullTrack: true }
+        : { renderId: render.id, format: 'wav', cleanup: 'voice', fullTrack: true });
+      if (mode === 'download_mp3') {
+        const blob = await api.audioContentBlob(projectId, res.mediaObject.id);
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'render-R' + render.cutRevisionNo + '-音轨.mp3';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        setAudioNotice('已导出成片 R' + render.cutRevisionNo + ' 的完整 MP3 音轨');
+      } else {
+        await queryClient.invalidateQueries({ queryKey: ['media-objects', projectId] });
+        setAudioNotice('已将成片 R' + render.cutRevisionNo + ' 的人声参考音轨（WAV）存入项目媒体库，可到「资产库 → 角色 → 参考音色」绑定使用');
+      }
+    } catch (e) {
+      setError(e instanceof ApiError ? '音轨提取失败：' + e.message : '音轨提取失败，请确认服务器已安装 ffmpeg 且源文件含音轨');
+    } finally {
+      setAudioBusy(null);
+    }
+  }
+
   const list = renders.data?.renders ?? [];
   const selectedVideo = selected?.outputs.find((o) => o.kind === 'mp4') ?? null;
 
@@ -158,6 +190,7 @@ export function RenderPanel({ projectId, latestRevisionNo, revisions }: RenderPa
         <p className="hint">渲染快照冻结所选修订的片段与字幕；输出文件与其校验值只追加，不会覆盖历史渲染。</p>
       </div>
       {error === null ? null : <p className="error-inline" role="alert">{error}</p>}
+      {audioNotice === null ? null : <p className="notice" role="status">{audioNotice}</p>}
 
       {selected === null ? null : (
         <div className="renderdetail" aria-label="渲染结果">
@@ -188,6 +221,12 @@ export function RenderPanel({ projectId, latestRevisionNo, revisions }: RenderPa
                   </span>
                   <span className="renderoutputctl">
                     {o.kind === 'mp4' ? <button type="button" className="flat" onClick={() => void preview(selected, o)}>预览</button> : null}
+                    {o.kind === 'mp4' && selected.report?.hasAudio !== false ? (
+                      <>
+                        <button type="button" className="flat" data-testid="export-mp3-track" disabled={audioBusy !== null} onClick={() => void exportAudioTrack(selected, 'download_mp3')}>导出 MP3 音轨</button>
+                        <button type="button" className="flat" data-testid="extract-voice-wav" disabled={audioBusy !== null} onClick={() => void exportAudioTrack(selected, 'voice_wav')}>提取人声入库</button>
+                      </>
+                    ) : null}
                     <button type="button" className="flat" aria-label={'下载 ' + o.name} onClick={() => void download(selected, o)}>{renderOutputLabel(o)}</button>
                   </span>
                 </li>

@@ -3,6 +3,7 @@ import type { Database } from '../db/database.js';
 import type { SecretBox } from '../secrets.js';
 import type { MediaStore } from '../media/store.js';
 import { readActiveChannelCredential } from '../domain/channels.js';
+import { joinVersionedUrl } from './base-url.js';
 import type { CollectOutcome, PollOutcome, SubmitOutcome, VendorAdapter } from '../domain/worker.js';
 
 /**
@@ -151,8 +152,8 @@ export function createOpenAIImageAdapter(options: OpenAIImageAdapterOptions): Ve
       } catch (error) {
         return { kind: 'rejected', code: 'CHANNEL_CREDENTIAL_UNAVAILABLE', message: (error instanceof Error ? error.message : 'credential error').slice(0, 200) };
       }
-      const rawBase = credential.channel.baseUrl.replace(/\/+$/, '');
       // internal:// is the zone declaration used by private/local gateways; transport is http.
+      const rawBase = credential.channel.baseUrl.trim().replace(/\/+$/, '');
       const baseUrl = rawBase.replace(/^internal:\/\//i, 'http://');
       if (!/^https?:\/\//i.test(baseUrl)) {
         return { kind: 'rejected', code: 'CHANNEL_BASE_URL_INVALID', message: 'channel baseUrl must resolve to http(s)' };
@@ -172,12 +173,12 @@ export function createOpenAIImageAdapter(options: OpenAIImageAdapterOptions): Ve
       // sending JSON 'image' to /images/generations is ignored by OpenAI-compatible gateways
       // (verified in P0-04 real integration: prompt-only regeneration ignored the reference).
       const rawRefs = Array.isArray(payload.references) ? payload.references.filter((r): r is string => typeof r === 'string') : [];
-      let requestUrl = baseUrl + '/images/generations';
+      let requestUrl = joinVersionedUrl(rawBase, '/v1', '/images/generations');
       const headers: Record<string, string> = { authorization: 'Bearer ' + credential.secret };
       let requestBody: BodyInit;
 
       if (rawRefs.length > 0) {
-        requestUrl = baseUrl + '/images/edits';
+        requestUrl = joinVersionedUrl(rawBase, '/v1', '/images/edits');
         const form = new FormData();
         form.append('model', modelId);
         form.append('prompt', prompt);

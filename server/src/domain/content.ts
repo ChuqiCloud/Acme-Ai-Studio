@@ -152,6 +152,8 @@ export interface MediaObjectRecord {
   frameRate: { num: number; den: number } | null;
   createdBy: string | null;
   createdAt: string;
+  /** Populated by listMediaObjects from project_file for human-readable labels in pickers. */
+  name?: string;
 }
 
 export interface MediaLinkInput {
@@ -662,8 +664,11 @@ export async function getMediaObject(db: DbExecutor, projectId: string, mediaObj
 
 export async function listMediaObjects(db: DbExecutor, projectId: string): Promise<MediaObjectRecord[]> {
   await requireProjectExists(db, projectId);
-  const rows = await db.query<MediaRow>('SELECT * FROM media_object WHERE project_id = ? ORDER BY created_at ASC, id ASC', [projectId]);
-  return rows.rows.map(mapMedia);
+  const rows = await db.query<MediaRow & { file_name: string }>(
+    'SELECT mo.*, pf.name AS file_name FROM media_object mo JOIN project_file pf ON pf.id = mo.file_id WHERE mo.project_id = ? ORDER BY mo.created_at ASC, mo.id ASC',
+    [projectId],
+  );
+  return rows.rows.map((row) => ({ ...mapMedia(row), name: row.file_name }));
 }
 
 // ---------- assets & revisions ----------

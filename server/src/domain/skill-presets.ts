@@ -77,7 +77,7 @@ export interface SaveSkillPresetInput {
 
 export async function listSkillPresets(db: DbExecutor, actor: Actor, projectId: string): Promise<{ presets: SkillPresetRecord[]; builtin: Array<{ name: string; title: string; packageIds: string[] }> }> {
   await requireProjectPermission(db, actor, projectId, 'read');
-  const rows = await db.query<PresetRow>('SELECT * FROM skill_preset_revision WHERE project_id = ? ORDER BY created_at DESC, id DESC LIMIT 100', [projectId]);
+  const rows = await db.query<PresetRow>('SELECT * FROM skill_preset_revision WHERE project_id = ? ORDER BY version DESC, created_at DESC, id DESC LIMIT 100', [projectId]);
   return {
     presets: rows.rows.map(mapPreset),
     builtin: BUILTIN_PRESETS.map((p) => ({ name: p.name, title: p.title, packageIds: [...p.packageIds] })),

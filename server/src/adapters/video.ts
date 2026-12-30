@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Database } from '../db/database.js';
 import type { SecretBox } from '../secrets.js';
 import { readActiveChannelCredential } from '../domain/channels.js';
+import { joinVersionedUrl, normalizeChannelBaseUrl } from './base-url.js';
 import type { AdapterJobContext, CancelOutcome, CollectOutcome, PollOutcome, SubmitOutcome, VendorAdapter } from '../domain/worker.js';
 
 /**
@@ -87,7 +88,7 @@ function baseStore(options: VideoAdapterOptions) {
 async function channelContext(options: VideoAdapterOptions, context: AdapterJobContext | undefined) {
   if (!context || !context.channelId) throw new Error('video adapter requires a job channel');
   const credential = await readActiveChannelCredential(options.database, context.channelId, options.secretBox);
-  return { baseUrl: credential.channel.baseUrl.replace(/\/+$/, ''), secret: credential.secret, protocol: credential.channel.protocol };
+  return { baseUrl: normalizeChannelBaseUrl(credential.channel.baseUrl), secret: credential.secret, protocol: credential.channel.protocol };
 }
 
 async function download(options: VideoAdapterOptions, input: { jobId: string; remoteId: string; url: string; checksum: string | null }): Promise<CollectOutcome> {
@@ -136,7 +137,7 @@ export function createGrokVideoAdapter(options: VideoAdapterOptions): VendorAdap
     const { baseUrl, secret } = await channelContext(options, channelId ? { jobId: '', channelId, payload: {} } : undefined);
     let response: Response;
     try {
-      response = await doFetch(baseUrl + '/v1/videos/' + encodeURIComponent(remoteId), {
+      response = await doFetch(joinVersionedUrl(baseUrl, '/v1', '/videos/' + encodeURIComponent(remoteId)), {
         method: 'GET', headers: { authorization: 'Bearer ' + secret }, signal: AbortSignal.timeout(timeoutMs), redirect: 'manual',
       });
     } catch {
@@ -203,10 +204,22 @@ export function createGrokVideoAdapter(options: VideoAdapterOptions): VendorAdap
             ?? (typeof payload.firstFrameRef === 'string' && payload.firstFrameRef.length > 0 ? payload.firstFrameRef : null);
           return ff !== null ? { image: ff } : {};
         })(),
+        // Native audio & character voice-cloning fields (Seedance 2.x via /v1/videos/generations etc.)
+        ...(typeof payload.generateAudio === 'boolean' ? { generate_audio: payload.generateAudio }
+          : typeof payload.generate_audio === 'boolean' ? { generate_audio: payload.generate_audio } : {}),
+        ...(Array.isArray(payload.referenceAudioUrls) && payload.referenceAudioUrls.length > 0
+          ? { reference_audio: payload.referenceAudioUrls[0], reference_audio_urls: payload.referenceAudioUrls }
+          : typeof payload.referenceAudioUrl === 'string' && payload.referenceAudioUrl.length > 0
+            ? { reference_audio: payload.referenceAudioUrl }
+            : {}),
+        ...(Array.isArray(payload.referenceImageUrls) && payload.referenceImageUrls.length > 0
+          ? { reference_images: payload.referenceImageUrls } : {}),
+        ...(Array.isArray(payload.referenceVideoUrls) && payload.referenceVideoUrls.length > 0
+          ? { reference_videos: payload.referenceVideoUrls } : {}),
       };
       let response: Response;
       try {
-        response = await doFetch(baseUrl + '/v1/videos/generations', {
+        response = await doFetch(joinVersionedUrl(baseUrl, '/v1', '/videos/generations'), {
           method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + secret },
           body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs), redirect: 'manual',
         });
@@ -279,7 +292,7 @@ export function createArkVideoAdapter(options: VideoAdapterOptions): VendorAdapt
     const { baseUrl, secret } = await channelContext(options, channelId ? { jobId: '', channelId, payload: {} } : undefined);
     let response: Response;
     try {
-      response = await doFetch(baseUrl + '/api/v3/contents/generations/tasks/' + encodeURIComponent(remoteId), {
+      response = await doFetch(joinVersionedUrl(baseUrl, '/api/v3', '/contents/generations/tasks/' + encodeURIComponent(remoteId)), {
         method: 'GET', headers: { authorization: 'Bearer ' + secret }, signal: AbortSignal.timeout(timeoutMs), redirect: 'manual',
       });
     } catch {
@@ -326,20 +339,31 @@ export function createArkVideoAdapter(options: VideoAdapterOptions): VendorAdapt
       if (lfUrl !== null) {
         content.push({ type: 'image_url', image_url: { url: lfUrl }, role: 'last_frame' });
       }
+      if (Array.isArray(payload.referenceImageUrls)) {
+        for (const ref of payload.referenceImageUrls) {
+          if (typeof ref === 'string' && ref.length > 0) content.push({ type: 'image_url', image_url: { url: ref }, role: 'reference_image' });
+        }
+      }
       if (Array.isArray(payload.referenceRefs)) {
         for (const ref of payload.referenceRefs) {
           if (typeof ref === 'string' && ref.length > 0) content.push({ type: 'image_url', image_url: { url: ref }, role: 'reference_image' });
+        }
+      }
+      if (Array.isArray(payload.referenceAudioUrls)) {
+        for (const ref of payload.referenceAudioUrls) {
+          if (typeof ref === 'string' && ref.length > 0) content.push({ type: 'audio_url', audio_url: { url: ref }, role: 'reference_audio' });
         }
       }
       const body: Record<string, unknown> = {
         model: String(payload.model ?? 'doubao-seedance-1-0-pro'),
         content,
         ...(payload.durationSeconds === undefined ? {} : { duration: payload.durationSeconds }),
+        ...(typeof payload.generateAudio === 'boolean' ? { generate_audio: payload.generateAudio } : {}),
         ...(typeof payload.callbackUrl === 'string' && payload.callbackUrl.length > 0 ? { callback_url: payload.callbackUrl } : {}),
       };
       let response: Response;
       try {
-        response = await doFetch(baseUrl + '/api/v3/contents/generations/tasks', {
+        response = await doFetch(joinVersionedUrl(baseUrl, '/api/v3', '/contents/generations/tasks'), {
           method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + secret },
           body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs), redirect: 'manual',
         });
@@ -398,7 +422,7 @@ export function createArkVideoAdapter(options: VideoAdapterOptions): VendorAdapt
       }
       let response: Response;
       try {
-        response = await doFetch(channel.baseUrl + '/api/v3/contents/generations/tasks/' + encodeURIComponent(remoteId), {
+        response = await doFetch(joinVersionedUrl(channel.baseUrl, '/api/v3', '/contents/generations/tasks/' + encodeURIComponent(remoteId)), {
           method: 'DELETE', headers: { authorization: 'Bearer ' + channel.secret }, signal: AbortSignal.timeout(timeoutMs), redirect: 'manual',
         });
       } catch (error) {
