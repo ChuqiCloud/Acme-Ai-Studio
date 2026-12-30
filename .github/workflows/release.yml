@@ -80,7 +80,7 @@ jobs:
           echo "=== apksigner verify --print-certs ==="
           "$APKSIGNER" verify --verbose --print-certs "$OUT_APK" | tee apksigner-report.txt
           EXPECTED="b980ec9ed3874e15d85b691e9cb903da40d28a839a6f7e75833d6624b53ecb67"
-          FOUND="$(grep 'Signer #1 certificate SHA-256 digest:' apksigner-report.txt | head -n 1 | awk '{print $NF}' | tr '[:upper:]' '[:lower:]' | tr -d ':')"
+          FOUND="$(grep -E '(Signer #1 certificate SHA-256 digest:|certificate SHA-256 digest:)' apksigner-report.txt | head -n 1 | awk '{print $NF}' | tr '[:upper:]' '[:lower:]' | tr -d ':')"
           if [ "$FOUND" != "$EXPECTED" ]; then
             echo "APK certificate mismatch! expected $EXPECTED got $FOUND" >&2
             exit 1
