@@ -1,6 +1,7 @@
 import { useMemo, useState, type JSX } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../lib/api';
+import { ModelProfilePanel } from './ModelProfilePanel';
 import { shortTime } from '../lib/format';
 import {
   CAPABILITY_STATUS_LABEL, CAPABILITY_STATUS_TONE, caseCounts, comboStatusLabel, contractSummary,
@@ -407,6 +408,8 @@ export function CapabilityCatalog(): JSX.Element {
           </small>
         ) : null}
       </section>
+
+      <ModelProfilePanel channels={channelList} />
 
       {loading ? (
         <p className="empty">正在读取能力目录与契约矩阵…</p>

@@ -28,6 +28,7 @@ import {
   type UpdateCapabilityInput,
   type UpdateChannelInput,
 } from '../domain/channels.js';
+import { MODEL_PROFILE_KIND_OPTIONS, resolveModelProfile } from '../domain/model-profiles.js';
 
 function bodyObject(value: unknown): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -218,6 +219,82 @@ export function registerChannelRoutes(app: FastifyInstance, database: Database, 
     requireInstanceAdmin(requireActor(request));
     const { channelId, version } = request.params as { channelId: string; version: string };
     return getRateVersion(database, channelId, version);
+  });
+
+  // ---- model type profiles: smart detection + manual override ----
+  app.get('/v1/admin/model-profiles/options', async (request) => {
+    requireInstanceAdmin(requireActor(request));
+    return { options: MODEL_PROFILE_KIND_OPTIONS };
+  });
+
+  app.post('/v1/admin/model-profiles/detect', async (request) => {
+    requireInstanceAdmin(requireActor(request));
+    const body = bodyObject(request.body);
+    const modelId = requireString(body.modelId, 'modelId').trim();
+    if (modelId.length === 0) throw new DomainError('VALIDATION_FAILED', 'modelId is required');
+    let channelProtocol: string | null = null;
+    let channelDataPolicy: Record<string, unknown> | null = null;
+    let capabilityLimits: Record<string, unknown> | null = null;
+    if (typeof body.channelId === 'string' && body.channelId.length > 0) {
+      const ch = await getChannel(database, body.channelId);
+      channelProtocol = ch.protocol;
+      channelDataPolicy = ch.dataPolicy;
+      const caps = await listCapabilities(database, { channelId: body.channelId });
+      const matched = caps.filter((c) => c.modelId === modelId);
+      if (matched.length > 0) capabilityLimits = matched[matched.length - 1]!.limits;
+    }
+    const profile = resolveModelProfile({
+      modelId, channelProtocol, channelDataPolicy, capabilityLimits,
+      ...(body.operation !== undefined ? { operation: String(body.operation) } : {}),
+      ...(body.override !== undefined ? { payloadProfile: body.override } : {}),
+    });
+    return { modelId, channelProtocol, profile };
+  });
+
+  app.get('/v1/admin/channels/:channelId/model-profiles', async (request) => {
+    requireInstanceAdmin(requireActor(request));
+    const { channelId } = request.params as { channelId: string };
+    const ch = await getChannel(database, channelId);
+    const caps = await listCapabilities(database, { channelId });
+    const modelIds = [...new Set(caps.map((c) => c.modelId))];
+    const items = modelIds.map((modelId) => {
+      const cap = caps.filter((c) => c.modelId === modelId).slice(-1)[0];
+      return {
+        modelId,
+        operation: cap?.operation ?? '',
+        profile: resolveModelProfile({
+          modelId,
+          ...(cap ? { operation: cap.operation } : {}),
+          channelProtocol: ch.protocol,
+          channelDataPolicy: ch.dataPolicy,
+          ...(cap ? { capabilityLimits: cap.limits } : {}),
+        }),
+      };
+    });
+    return { channelId, modelProfiles: items, overrides: (ch.dataPolicy.modelProfiles ?? {}) as Record<string, unknown> };
+  });
+
+  app.put('/v1/admin/channels/:channelId/model-profiles/:modelId', async (request) => {
+    const actor = requireActor(request);
+    requireInstanceAdmin(actor);
+    const { channelId, modelId: rawModelId } = request.params as { channelId: string; modelId: string };
+    const modelId = decodeURIComponent(rawModelId).trim();
+    if (modelId.length === 0) throw new DomainError('VALIDATION_FAILED', 'modelId is required');
+    const ch = await getChannel(database, channelId);
+    const body = bodyObject(request.body);
+    const existingProfiles = { ...((ch.dataPolicy.modelProfiles as Record<string, unknown> | undefined) ?? {}) };
+    let nextProfile: Record<string, unknown> | null = null;
+    if (body.reset === true || body.modelKind === null || (body.modelKind === undefined && body.profile === undefined)) {
+      delete existingProfiles[modelId];
+    } else {
+      const ov = body.profile !== undefined ? body.profile : { modelKind: body.modelKind };
+      nextProfile = ov !== null && typeof ov === 'object' ? (ov as Record<string, unknown>) : { modelKind: String(ov) };
+      existingProfiles[modelId] = nextProfile;
+    }
+    const dataPolicy: Record<string, unknown> = { ...ch.dataPolicy, modelProfiles: existingProfiles };
+    await updateChannel(database, actor, channelId, { dataPolicy });
+    const profile = resolveModelProfile({ modelId, channelProtocol: ch.protocol, channelDataPolicy: dataPolicy });
+    return { modelId, channelId, profile, override: existingProfiles[modelId] ?? null };
   });
 
   // ---- route capabilities ----

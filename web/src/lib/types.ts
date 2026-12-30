@@ -655,6 +655,15 @@ export type ChannelProtocol =
 
 export type CapabilityStatus = 'pending_verification' | 'trial' | 'enabled' | 'paused' | 'retired';
 
+export interface ModelProfileInfo {
+  family: 'video' | 'image' | 'text' | 'audio' | 'unknown';
+  nativeAudio: boolean;
+  voiceReferenceMode: 'none' | 'audio_file' | 'asset_id' | 'unknown';
+  suggestedProtocol: string;
+  source: 'manual_payload' | 'manual_capability' | 'manual_channel' | 'auto_detected';
+  label: string;
+}
+
 export interface Channel {
   id: string;
   name: string;

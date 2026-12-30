@@ -3,6 +3,7 @@ import type { DbExecutor } from '../db/database.js';
 import type { MediaStore } from '../media/store.js';
 import { DomainError } from './errors.js';
 import { resolveCharacterVoiceMediaIds } from './audio-track.js';
+import { resolveModelProfile } from './model-profiles.js';
 
 /**
  * Vendor media transfer (P0-05 preview hardening).
@@ -157,16 +158,33 @@ export async function preparePayloadForChannelAdapter(
   const isRealVideoProtocol = channelProtocol === 'xai_video' || channelProtocol === 'ark_video';
   const isVideoOp = typeof payload.operation === 'string' ? payload.operation.startsWith('video.') : (job.payload.kind === 'video');
   if (!isRealVideoProtocol) return payload;
-  if (!needsFirstFrame && !needsLastFrame && !(isVideoOp && (payload.shotId || payload.characterAssetIds || payload.voiceMediaObjectIds))) return payload;
+  if (!needsFirstFrame && !needsLastFrame && !(isVideoOp && (payload.shotId || payload.characterAssetIds || payload.voiceMediaObjectIds || payload.modelProfile || payload.modelKind))) return payload;
 
   const projRow = (await db.query<{ project_id: string }>('SELECT project_id FROM job WHERE id = ?', [job.id])).rows[0];
   const projectId = projRow?.project_id ?? '';
   await assertMediaEgressAllowed(db, projectId, job.channelId);
 
   let channelZone: string | null = null;
+  let channelDataPolicy: Record<string, unknown> | null = null;
+  let capabilityLimits: Record<string, unknown> | null = null;
   if (job.channelId !== null) {
-    const ch = await db.query<{ zone: string }>('SELECT zone FROM provider_channel WHERE id = ?', [job.channelId]);
+    const ch = await db.query<{ zone: string; data_policy: unknown }>('SELECT zone, data_policy FROM provider_channel WHERE id = ?', [job.channelId]);
     channelZone = ch.rows[0]?.zone ?? null;
+    const rawPolicy = ch.rows[0]?.data_policy;
+    if (typeof rawPolicy === 'string') { try { channelDataPolicy = JSON.parse(rawPolicy) as Record<string, unknown>; } catch { channelDataPolicy = {}; } }
+    else channelDataPolicy = (rawPolicy as Record<string, unknown>) ?? {};
+
+    // Best-effort capability-level model profile (limits.modelProfile) for this model+operation
+    const modelIdRaw = String(payload.model ?? '');
+    if (modelIdRaw.length > 0) {
+      const capRows = await db.query<{ limits: unknown }>(
+        'SELECT limits FROM route_capability WHERE channel_id = ? AND model_id = ? ORDER BY updated_at DESC LIMIT 1',
+        [job.channelId, modelIdRaw],
+      ).catch(() => ({ rows: [] as Array<{ limits: unknown }> }));
+      const rawLimits = capRows.rows[0]?.limits;
+      if (typeof rawLimits === 'string') { try { capabilityLimits = JSON.parse(rawLimits) as Record<string, unknown>; } catch { capabilityLimits = null; } }
+      else capabilityLimits = (rawLimits as Record<string, unknown>) ?? null;
+    }
   }
 
   // Resolve character reference voices (shot-bound revision -> voice media object) when voice generation is on.
@@ -190,18 +208,23 @@ export async function preparePayloadForChannelAdapter(
   }
 
   if (voiceRefs.length > 0) {
-    const modelId = String(payload.model ?? '').toLowerCase();
-    // Grok Imagine models do not accept voice-cloning reference audio; fail locally rather than silently dropping.
-    if (modelId.includes('grok')) {
-      throw new DomainError('VALIDATION_FAILED', 'current model does not support reference voice cloning; pick a native-dialogue model such as Seedance 2.x', {
-        code: 'VOICE_REFERENCE_UNSUPPORTED', model: payload.model,
+    const profile = resolveModelProfile({
+      modelId: String(payload.model ?? ''),
+      ...(typeof payload.operation === 'string' ? { operation: payload.operation } : {}),
+      channelProtocol,
+      ...(payload.modelProfile !== undefined ? { payloadProfile: payload.modelProfile } : payload.modelKind !== undefined ? { payloadProfile: payload.modelKind } : {}),
+      capabilityLimits,
+      channelDataPolicy,
+    });
+    if (profile.voiceReferenceMode === 'none') {
+      throw new DomainError('VALIDATION_FAILED', 'model profile (' + profile.label + ') does not support reference voice cloning; override the model type if this model actually supports it', {
+        code: 'VOICE_REFERENCE_UNSUPPORTED', model: payload.model, modelProfile: profile,
       });
     }
-    // Verified live against TokenFree H3: H3 rejects data:audio bytes with 'Invalid H3 project asset ID'
-    // (it expects a pre-created H3 voice-library asset id). Refuse locally with actionable guidance.
-    if (modelId.startsWith('h3-') && voiceRefs.some((v) => v.upstreamVoiceAssetId === undefined || v.upstreamVoiceAssetId === null)) {
-      throw new DomainError('VALIDATION_FAILED', 'H3 models accept only pre-created H3 voice asset IDs (not local audio samples); enter an H3 voice asset ID on the character or use Seedance 2.x for sample-based reference voice', {
-        code: 'H3_VOICE_ASSET_ID_REQUIRED', model: payload.model,
+    // Asset-id-only voice profiles (e.g. H3) reject local audio bytes upstream ('Invalid H3 project asset ID').
+    if (profile.voiceReferenceMode === 'asset_id' && voiceRefs.some((v) => v.upstreamVoiceAssetId === undefined || v.upstreamVoiceAssetId === null)) {
+      throw new DomainError('VALIDATION_FAILED', 'model profile (' + profile.label + ') accepts only platform voice asset IDs (not local audio samples); enter a platform voice asset ID on the character or override the model type', {
+        code: 'H3_VOICE_ASSET_ID_REQUIRED', model: payload.model, modelProfile: profile,
       });
     }
     const audioUrls: string[] = [];

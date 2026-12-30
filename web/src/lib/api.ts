@@ -1,4 +1,5 @@
 import type {
+  ModelProfileInfo,
   Asset, AssetGovernanceSummary, AssetGovernanceView, AssetKind, AssetLicenseChange, AssetLicenseScope, AssetLicenseStatus, AssetFinalization, AssetRevision,
   AuthSession, BatchConfirmation, BatchProgress, BudgetExceededDetails, BudgetSummary, CompiledPlan,
   Capability, CapabilityStatus, Channel, ContractDefinitions, ContractMatrix, ContractRun,
@@ -546,6 +547,26 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
       throw new ApiError(response.status, 'AUDIO_FETCH_FAILED', '无法读取音频（' + response.status + '）', '', null);
     }
     return response.blob();
+  },
+
+  async modelProfileOptions(): Promise<{ options: Array<{ value: string; label: string }> }> {
+    return request('/v1/admin/model-profiles/options');
+  },
+
+  async detectModelProfile(input: { modelId: string; channelId?: string; operation?: string; override?: string | Record<string, unknown> | null }): Promise<{ modelId: string; channelProtocol: string | null; profile: ModelProfileInfo }> {
+    return request('/v1/admin/model-profiles/detect', { method: 'POST', body: input });
+  },
+
+  async channelModelProfiles(channelId: string): Promise<{ modelProfiles: Array<{ modelId: string; operation: string; profile: ModelProfileInfo }>; overrides: Record<string, unknown> }> {
+    return request('/v1/admin/channels/' + channelId + '/model-profiles');
+  },
+
+  async setChannelModelProfile(channelId: string, modelId: string, input: { modelKind: string | null; reset?: boolean }): Promise<{ modelId: string; profile: ModelProfileInfo; override: unknown }> {
+    return request('/v1/admin/channels/' + channelId + '/model-profiles/' + encodeURIComponent(modelId), { method: 'PUT', body: input });
+  },
+
+  async patchChannelProfileHint(channelId: string, protocol: string): Promise<Channel> {
+    return request<Channel>('/v1/admin/channels/' + channelId, { method: 'PATCH', body: { protocol } });
   },
 
   async channelRates(channelId: string): Promise<{ versions: RateVersionView[] }> {
