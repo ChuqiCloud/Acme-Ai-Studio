@@ -677,4 +677,21 @@ button, .modeswitch button, .presetbtn, input, select, textarea { touch-action: 
   .deskrow { align-items: stretch; }
   .deskfield, .deskfield.grown { flex-basis: 100%; }
 }
+/* ---- P4-03 phone pairing dialog (web side shows QR + six-character code) ---- */
+.pairing { width: min(520px, calc(100vw - 24px)); height: fit-content; }
+.pairingbody { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+.pairingqr { flex: none; width: 180px; height: 180px; padding: 10px; background: #ffffff; border-radius: 10px; display: grid; place-items: center; }
+.pairingqr svg { width: 100%; height: 100%; display: block; }
+.pairinginfo { flex: 1 1 200px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.pairingcode { font-family: ui-monospace, Consolas, monospace; font-size: 30px; font-weight: 700; letter-spacing: 0.14em; color: var(--accent); line-height: 1.2; user-select: all; }
+.pairingtimer { color: var(--ok); font-variant-numeric: tabular-nums; }
+.pairingdone { display: flex; flex-direction: column; gap: 8px; border: 1px solid #2a4a3d; background: #12211c; border-radius: 8px; padding: 12px; }
+.pairingdone b { color: var(--ok); }
+.pairingdone .hint { margin: 0; }
+.pairingdone .wizardfoot { border-top: none; padding-top: 2px; }
+@media (max-width: 380px) {
+  .pairingbody { flex-direction: column; align-items: flex-start; }
+  .pairingqr { width: 150px; height: 150px; }
+  .pairingcode { font-size: 26px; }
+}
 

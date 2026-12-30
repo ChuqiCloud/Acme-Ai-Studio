@@ -98,6 +98,10 @@ test('openapi document is 3.1 and lists probes plus the error schema', async () 
     assert.ok(doc.paths['/v1/auth/login']);
     assert.ok(doc.paths['/v1/auth/logout']);
     assert.ok(doc.paths['/v1/auth/me']);
+    assert.ok(doc.paths['/v1/auth/pairing-codes']);
+    assert.ok(doc.paths['/v1/auth/pairing-codes/{pairingId}']);
+    assert.ok(doc.paths['/v1/auth/pairing/claim']);
+    assert.ok(doc.paths['/v1/projects/{projectId}/review/candidates/{candidateId}/preview']);
     assert.ok(doc.paths['/v1/admin/users']);
     assert.ok(doc.paths['/v1/admin/users/{userId}/revoke-sessions']);
     assert.ok(doc.paths['/v1/projects']);

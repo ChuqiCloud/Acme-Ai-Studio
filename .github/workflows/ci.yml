@@ -49,6 +49,7 @@ jobs:
             package-lock.json
             server/package-lock.json
             web/package-lock.json
+            mobile/package-lock.json
       - name: Install root dependencies
         run: npm ci
       - name: Install server dependencies
@@ -97,6 +98,27 @@ jobs:
           wait $pid 2>/dev/null || true
         env:
           PORT: '8787'
+
+  mobile:
+    name: Mobile app (Expo, typecheck + unit tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - name: Install mobile dependencies
+        working-directory: mobile
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck mobile (Expo TypeScript)
+        working-directory: mobile
+        run: npm run typecheck
+      - name: Run mobile unit tests (pairing, deep links, review, upload driver)
+        working-directory: mobile
+        run: npm test
 
   desktop-core:
     name: Desktop core (Rust)

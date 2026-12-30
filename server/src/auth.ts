@@ -24,6 +24,8 @@ const PUBLIC_PATHS = new Set([
   '/openapi.json',
   '/v1/auth/bootstrap',
   '/v1/auth/login',
+  // P4-03: the phone exchanges a one-time pairing code for its own session here (code itself is the credential).
+  '/v1/auth/pairing/claim',
 ]);
 
 interface AuthRequestState {

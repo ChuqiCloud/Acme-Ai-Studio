@@ -1,0 +1,33 @@
+{
+  "expo": {
+    "name": "Acme AI Studio",
+    "slug": "acme-ai-studio",
+    "scheme": "acme-studio",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.acme.aistudio.mobile"
+    },
+    "android": {
+      "package": "com.acme.aistudio.mobile"
+    },
+    "plugins": [
+      "expo-secure-store",
+      "expo-notifications",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "允许 Acme AI Studio 使用相机拍摄审片用参考照片。"
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "允许 Acme AI Studio 从相册选择要上传到项目的图片。"
+        }
+      ]
+    ]
+  }
+}

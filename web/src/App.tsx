@@ -17,6 +17,7 @@ import { CapabilityCatalog } from './components/CapabilityCatalog';
 import { ProWorkspace } from './components/ProWorkspace';
 import { CutWorkspace } from './components/CutWorkspace';
 import { DesktopPanel } from './components/DesktopPanel';
+import { PairingDialog } from './components/PairingDialog';
 import { desktopAvailable, instanceGet } from './lib/desktop';
 import { money } from './lib/format';
 import { onTablistKeyDown } from './lib/tablist';
@@ -45,6 +46,7 @@ export function App(): JSX.Element {
   const setPanel = useStudio((state) => state.setPanel);
   const wizardTemplate = useStudio((state) => state.wizardTemplate);
   const [bootError, setBootError] = useState<string | null>(null);
+  const [pairingOpen, setPairingOpen] = useState<boolean>(false);
   // The Tauri shell exposes __TAURI_INTERNALS__ before React mounts; a normal browser stays false
   // and never sees the desktop panel tab.
   const [desktop] = useState<boolean>(() => desktopAvailable());
@@ -188,6 +190,7 @@ export function App(): JSX.Element {
           {hasProjects ? (
             <button className="flat" type="button" onClick={() => setView('studio')}>返回工作台</button>
           ) : null}
+          <button className="flat" type="button" onClick={() => setPairingOpen(true)}>手机配对</button>
           <button className="flat" type="button" onClick={() => void signOut()}>退出</button>
         </header>
         <main className="homemain">
@@ -198,6 +201,7 @@ export function App(): JSX.Element {
             </p>
           )}
           {wizardTemplate === null ? null : <ImportWizard templateId={wizardTemplate} />}
+          {pairingOpen ? <PairingDialog onClose={() => setPairingOpen(false)} /> : null}
           <ProjectHome />
         </main>
       </div>
@@ -252,6 +256,7 @@ export function App(): JSX.Element {
           </span>
         )}
         <button className="flat" type="button" onClick={() => { setView('home'); setNotice(null); }}>项目首页</button>
+        <button className="flat" type="button" onClick={() => setPairingOpen(true)}>手机配对</button>
         <span className="who">{session.user.displayName}</span>
         <button className="flat" type="button" onClick={() => void signOut()}>退出</button>
       </header>
@@ -322,6 +327,7 @@ export function App(): JSX.Element {
 
       <main className={(panel === 'script' || panel === 'assets' || panel === 'continuity' || panel === 'pro' || panel === 'cut' || panel === 'desktop') && project !== undefined ? 'workspace fullscript' : panel === 'catalog' && isAdmin ? 'workspace fullscript' : 'workspace'}>
         {wizardTemplate === null ? null : <ImportWizard templateId={wizardTemplate} />}
+        {pairingOpen ? <PairingDialog onClose={() => setPairingOpen(false)} /> : null}
         {panel === 'desktop' && desktop ? (
           project === undefined ? <p className="empty big">桌面端面板需要先有一个项目。</p> : <DesktopPanel projectId={project.id} />
         ) : panel === 'cut' && project !== undefined ? (

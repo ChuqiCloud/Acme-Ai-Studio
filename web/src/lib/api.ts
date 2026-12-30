@@ -6,6 +6,7 @@ import type {
   CreateCutRevisionRequest, CreateRenderRequest, CutRevision, CutState, DraftAttempt, DraftValidationResult, MediaManifest, Plan, PlanningEnvelope, Project, ProjectEventPage, Render, RenderList, RunContractRequest, RunContractResult, ScriptRevision, Shot, ShotRevision, SkillListResponse, SkillPreset, ShotOverrideInput, Turn,
   ArtifactVersionList, AssetLockList, AssetLockRecord, ContinuitySettingCard, ImpactPreview, RepairPlan, RepairPlanList,
   UploadCompleteResult, UploadPartResult, UploadSession,
+  PairingCreateResult, PairingDetailResult, PairingListResult,
 } from './types';
 
 /**
@@ -165,6 +166,20 @@ export const api = {
     } finally {
       setToken(null);
     }
+  },
+
+  /** P4-03 phone pairing: issue a one-time code shown once as a QR payload and six typed characters. */
+  async createPairingCode(): Promise<PairingCreateResult> {
+    return request<PairingCreateResult>('/v1/auth/pairing-codes', { method: 'POST', body: {} });
+  },
+
+  /** Pairing rows of the signed-in user (status and device name only; never the code). */
+  async pairingCodes(): Promise<PairingListResult> {
+    return request<PairingListResult>('/v1/auth/pairing-codes');
+  },
+
+  async pairingCode(pairingId: string): Promise<PairingDetailResult> {
+    return request<PairingDetailResult>('/v1/auth/pairing-codes/' + pairingId);
   },
 
   async projects(): Promise<{ projects: Project[] }> {

@@ -339,6 +339,50 @@ export function buildOpenApi(version: string) {
           },
         },
       },
+      '/v1/auth/pairing-codes': {
+        post: {
+          operationId: 'createPairingCode',
+          summary: 'Issue a one-time six-character pairing code for the signed-in user (shown as QR payload and typed code). Only the sha256 digest is stored; earlier pending codes are cancelled.',
+          requestBody: { required: false, content: json('CreatePairingCodeRequest') },
+          responses: {
+            '201': { description: 'Pairing code issued once', content: json('CreatePairingCodeResult') },
+            '400': { description: 'Validation failed (ttlMs out of range)', content: json('ErrorEnvelope') },
+            '401': { description: 'Authentication required', content: json('ErrorEnvelope') },
+          },
+        },
+        get: {
+          operationId: 'listPairingCodes',
+          summary: 'List the caller\'s recent pairing rows with status (never the code or its hash).',
+          responses: {
+            '200': { description: 'Pairing rows', content: json('PairingList') },
+            '401': { description: 'Authentication required', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/auth/pairing-codes/{pairingId}': {
+        get: {
+          operationId: 'getPairingCode',
+          summary: 'Status of one of the caller\'s pairing rows.',
+          parameters: [{ name: 'pairingId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'Pairing row', content: json('PairingEnvelope') },
+            '404': { description: 'Unknown pairing id for this caller', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/auth/pairing/claim': {
+        post: {
+          operationId: 'claimPairingCode',
+          summary: 'Public: the phone exchanges a one-time pairing code for an ordinary revocable session of the issuing user. Single use within its TTL; repeated failures from one address are rate limited (429).',
+          requestBody: { required: true, content: json('ClaimPairingRequest') },
+          responses: {
+            '200': { description: 'Pairing claimed; returns a session token', content: json('AuthResult') },
+            '401': { description: 'PAIRING_CODE_INVALID (unknown, used, cancelled or expired)', content: json('ErrorEnvelope') },
+            '403': { description: 'Issuing account is disabled', content: json('ErrorEnvelope') },
+            '429': { description: 'PAIRING_RATE_LIMITED', content: json('ErrorEnvelope') },
+          },
+        },
+      },
       '/v1/admin/users': {
         get: {
           operationId: 'listUsers',
@@ -1055,6 +1099,20 @@ export function buildOpenApi(version: string) {
           responses: {
             '200': { description: 'Output bytes (Content-Type of the output, X-Content-Checksum header)', content: { 'application/octet-stream': { schema: { type: 'string', format: 'binary' } } } },
             '404': { description: 'RENDER_OUTPUT_NOT_FOUND', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/review/candidates/{candidateId}/preview': {
+        get: {
+          operationId: 'getReviewCandidatePreview',
+          summary: 'Single-shot review preview (P4-03): stream the ready image candidate for a reviewer (read permission). Prefers the immutable thumbnail derivative; otherwise serves the candidate image itself. Binary response.',
+          parameters: [
+            { name: 'projectId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'candidateId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          responses: {
+            '200': { description: 'Image bytes', content: { 'image/*': { schema: { type: 'string', format: 'binary' } } } },
+            '404': { description: 'CANDIDATE_NOT_FOUND or CANDIDATE_PREVIEW_UNAVAILABLE', content: json('ErrorEnvelope') },
           },
         },
       },
@@ -3318,6 +3376,57 @@ export function buildOpenApi(version: string) {
             expiresAt: { type: 'string' },
             user: { $ref: '#/components/schemas/User' },
             session: { $ref: '#/components/schemas/Session' },
+          },
+        },
+        CreatePairingCodeRequest: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { ttlMs: { type: 'integer', minimum: 1000, maximum: 600000 } },
+        },
+        PairingCode: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['pairing'],
+          properties: {
+            pairing: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['id', 'code', 'displayCode', 'createdAt', 'expiresAt'],
+              properties: {
+                id: { type: 'string' }, code: { type: 'string', minLength: 6, maxLength: 6 },
+                displayCode: { type: 'string' }, createdAt: { type: 'string' }, expiresAt: { type: 'string' },
+              },
+            },
+          },
+        },
+        CreatePairingCodeResult: { $ref: '#/components/schemas/PairingCode' },
+        PairingSummary: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id', 'status', 'deviceName', 'devicePlatform', 'sessionId', 'createdAt', 'expiresAt', 'claimedAt'],
+          properties: {
+            id: { type: 'string' }, status: { type: 'string', enum: ['pending', 'claimed', 'cancelled'] },
+            deviceName: { type: 'string' }, devicePlatform: { type: ['string', 'null'], enum: ['ios', 'android', 'other', null] },
+            sessionId: { type: ['string', 'null'] }, createdAt: { type: 'string' }, expiresAt: { type: 'string' },
+            claimedAt: { type: ['string', 'null'] },
+          },
+        },
+        PairingList: {
+          type: 'object', additionalProperties: false, required: ['pairings'],
+          properties: { pairings: { type: 'array', items: { $ref: '#/components/schemas/PairingSummary' } } },
+        },
+        PairingEnvelope: {
+          type: 'object', additionalProperties: false, required: ['pairing'],
+          properties: { pairing: { $ref: '#/components/schemas/PairingSummary' } },
+        },
+        ClaimPairingRequest: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['code'],
+          properties: {
+            code: { type: 'string', minLength: 6, maxLength: 12 },
+            deviceName: { type: 'string', maxLength: 80 },
+            platform: { type: 'string', enum: ['ios', 'android', 'other'] },
           },
         },
         BootstrapAdminRequest: {

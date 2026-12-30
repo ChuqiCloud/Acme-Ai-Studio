@@ -8,7 +8,7 @@ import { ApiError, errorBody, statusFor } from './errors.js';
 import { DomainError } from './domain/errors.js';
 import { REDACT_PATHS, scrub, scrubText } from './logging.js';
 import { buildOpenApi } from './openapi.js';
-import { registerAssetGovernanceRoutes, registerBudgetRoutes, registerChannelRoutes, registerContentRoutes, registerContinuityRoutes, registerConversationRoutes, registerEgressRoutes, registerIdentityRoutes, registerImageGenerationRoutes, registerJobRoutes, registerVendorContractRoutes, registerVideoRoutes, registerMediaRoutes, registerProjectRoutes, registerSkillRoutes, registerShotAdoptionRoutes, registerCutTimelineRoutes, registerRenderRoutes, registerReviewRoutes } from './routes/index.js';
+import { registerAssetGovernanceRoutes, registerBudgetRoutes, registerChannelRoutes, registerContentRoutes, registerContinuityRoutes, registerConversationRoutes, registerEgressRoutes, registerIdentityRoutes, registerImageGenerationRoutes, registerJobRoutes, registerPairingRoutes, registerVendorContractRoutes, registerVideoRoutes, registerMediaRoutes, registerProjectRoutes, registerSkillRoutes, registerShotAdoptionRoutes, registerCutTimelineRoutes, registerRenderRoutes, registerReviewRoutes } from './routes/index.js';
 import { registerAuthHook } from './auth.js';
 import { registerDesktopCors } from './desktop-cors.js';
 import type { StreamFn } from '@earendil-works/pi-agent-core';
@@ -29,6 +29,8 @@ export interface AppOptions {
   logger?: boolean;
   /** Test hook: replaces the Pi provider stream for planning turns (no network). */
   planningStreamFn?: StreamFn;
+  /** P4-03 test hook: clock used by pairing code issue/claim (defaults to the wall clock). */
+  clock?: () => Date;
   /** Test hook: receives every already-scrubbed log line written by the logger. */
   logSink?: { write(line: string): void };
   /** P3-09 render engine overrides (binary paths, process runner for tests). */
@@ -136,6 +138,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     // P1-02: every /v1 route below requires an active session unless explicitly public.
     registerAuthHook(app, options.database);
     registerIdentityRoutes(app, options.database);
+    registerPairingRoutes(app, options.database, options.clock);
     registerProjectRoutes(app, options.database, options.mediaStore);
     registerContentRoutes(app, options.database);
     if (options.mediaStore) registerMediaRoutes(app, options.database, options.mediaStore);
@@ -153,7 +156,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
       ...(options.mediaStore === undefined ? {} : { mediaStore: options.mediaStore }),
       ...(options.render ?? {}),
     });
-    registerReviewRoutes(app, options.database);
+    registerReviewRoutes(app, options.database, options.mediaStore);
     registerVendorContractRoutes(app, options.database, secretBox);
     registerSkillRoutes(app, options.database);
     registerContinuityRoutes(app, options.database);

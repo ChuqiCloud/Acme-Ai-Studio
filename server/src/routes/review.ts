@@ -1,7 +1,11 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { Database } from '../db/database.js';
+import type { MediaStore } from '../media/store.js';
 import { requireActor } from '../auth.js';
 import { DomainError } from '../domain/errors.js';
+import { requireProjectPermission } from '../domain/projects.js';
+import { getProjectFileContent, getProjectFileStorage } from '../domain/projects.js';
+import { getMediaDerivativeWithKey, listMediaDerivatives } from '../domain/media.js';
 import {
   assignReviewer, createReviewAnnotation, decideReview, getProjectReviewState,
 } from '../domain/review.js';
@@ -32,7 +36,67 @@ function intQuery(raw: unknown): number | undefined {
  * - POST /v1/notifications/:notificationId/read       mark one read
  * - POST /v1/notifications/read-all                   mark all read
  */
-export function registerReviewRoutes(app: FastifyInstance, database: Database): void {
+export function registerReviewRoutes(app: FastifyInstance, database: Database, mediaStore?: MediaStore): void {
+  // P4-03 single-shot review preview: a reviewer (read permission) can display a ready candidate
+  // image without gaining the general original-file download right. Only image candidates are
+  // served; when a thumbnail derivative exists it is preferred, otherwise the candidate's own
+  // stored image bytes are streamed. Bytes are never cacheable by shared caches.
+  app.get('/v1/projects/:projectId/review/candidates/:candidateId/preview', async (request, reply: FastifyReply) => {
+    const actor = requireActor(request);
+    const { projectId, candidateId } = request.params as { projectId: string; candidateId: string };
+    await requireProjectPermission(database, actor, projectId, 'read');
+    const rows = await database.query<{
+      id: string; status: string; media_object_id: string | null; file_id: string | null;
+      content_type: string | null; checksum: string | null;
+    }>(
+      'SELECT id, status, media_object_id, file_id, content_type, checksum FROM image_candidate WHERE id = ? AND project_id = ?',
+      [candidateId, projectId],
+    );
+    const candidate = rows.rows[0];
+    if (candidate === undefined) {
+      throw new DomainError('NOT_FOUND', 'candidate not found in this project', { code: 'CANDIDATE_NOT_FOUND', candidateId });
+    }
+    if (candidate.status !== 'ready' || candidate.media_object_id === null || candidate.file_id === null) {
+      throw new DomainError('NOT_FOUND', 'candidate has no preview yet', { code: 'CANDIDATE_PREVIEW_UNAVAILABLE', candidateId, status: candidate.status });
+    }
+    // Prefer an explicit immutable thumbnail (it is a preview by contract and needs only read).
+    const derivatives = await listMediaDerivatives(database, projectId, candidate.media_object_id);
+    const thumb = derivatives.find((d) => d.kind === 'thumbnail');
+    if (thumb !== undefined) {
+      const derivative = await getMediaDerivativeWithKey(database, projectId, candidate.media_object_id, thumb.id);
+      if (mediaStore !== undefined) {
+        const stream = await mediaStore.getStream(derivative.storageKey);
+        if (stream) {
+          reply.header('content-type', derivative.contentType);
+          reply.header('x-content-checksum', derivative.checksum);
+          reply.header('x-preview-kind', 'thumbnail');
+          reply.header('cache-control', 'private, no-store');
+          return reply.send(stream);
+        }
+      }
+    }
+    const contentType = candidate.content_type ?? 'application/octet-stream';
+    if (!contentType.startsWith('image/')) {
+      throw new DomainError('NOT_FOUND', 'candidate preview is not an image', { code: 'CANDIDATE_PREVIEW_UNAVAILABLE', candidateId, contentType });
+    }
+    const stored = await getProjectFileStorage(database, projectId, candidate.file_id);
+    if (stored.storageKey !== null && mediaStore !== undefined) {
+      const stream = await mediaStore.getStream(stored.storageKey);
+      if (!stream) throw new DomainError('NOT_FOUND', 'candidate image is missing from the media store', { candidateId });
+      reply.header('content-type', contentType);
+      reply.header('x-content-checksum', stored.file.checksum);
+      reply.header('x-preview-kind', 'original');
+      reply.header('cache-control', 'private, no-store');
+      return reply.send(stream);
+    }
+    const inline = await getProjectFileContent(database, projectId, candidate.file_id);
+    reply.header('content-type', inline.contentType);
+    reply.header('x-content-checksum', inline.checksum);
+    reply.header('x-preview-kind', 'original');
+    reply.header('cache-control', 'private, no-store');
+    return reply.send(Buffer.from(inline.content));
+  });
+
   app.get('/v1/projects/:projectId/review', async (request) => {
     const actor = requireActor(request);
     const { projectId } = request.params as { projectId: string };

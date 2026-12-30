@@ -1541,3 +1541,35 @@ export interface UploadCompleteResult {
   byteSize: number;
   replayed: boolean;
 }
+
+/** P4-03 phone pairing: the one-time code is returned once (QR payload + typed short code). */
+export interface PairingCodeCreated {
+  id: string;
+  code: string;
+  displayCode: string;
+  createdAt: string;
+  expiresAt: string;
+}
+
+export interface PairingCreateResult {
+  pairing: PairingCodeCreated;
+}
+
+export interface PairingSummary {
+  id: string;
+  status: 'pending' | 'claimed' | 'cancelled';
+  deviceName: string;
+  devicePlatform: 'ios' | 'android' | 'other' | null;
+  sessionId: string | null;
+  createdAt: string;
+  expiresAt: string;
+  claimedAt: string | null;
+}
+
+export interface PairingListResult {
+  pairings: PairingSummary[];
+}
+
+export interface PairingDetailResult {
+  pairing: PairingSummary;
+}

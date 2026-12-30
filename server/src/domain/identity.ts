@@ -189,7 +189,7 @@ async function readUserById(tx: DbExecutor, userId: string): Promise<UserRow> {
   return found.rows[0];
 }
 
-async function insertSession(
+export async function insertSession(
   tx: DbExecutor,
   userId: string,
   now: Date,

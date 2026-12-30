@@ -106,6 +106,39 @@ await page.waitForFunction(() => document.querySelector('.wizard') === null);
 const restored = await page.evaluate(() => document.activeElement?.textContent?.trim() ?? '');
 check('Escape closes the wizard and returns focus to the opener', restored === (await templateButton.innerText()).trim(), restored);
 
+// 3b. Phone pairing dialog: focus trap, QR + six-character code, Escape close, focus returns.
+const pairButton = page.locator('.topbar button:has-text("手机配对")').first();
+await pairButton.focus();
+await page.keyboard.press('Enter');
+await page.waitForSelector('.pairing');
+await page.waitForSelector('.pairing .pairingcode');
+const pairInside = await page.evaluate(() => { const d = document.querySelector('.pairing'); return d !== null && d.contains(document.activeElement); });
+check('pairing dialog receives focus when opened', pairInside);
+let pairTrapped = true;
+for (let i = 0; i < 25; i += 1) {
+  await page.keyboard.press('Tab');
+  const inside = await page.evaluate(() => { const d = document.querySelector('.pairing'); return d !== null && d.contains(document.activeElement); });
+  if (!inside) pairTrapped = false;
+}
+check('Tab stays inside the pairing dialog (focus trap)', pairTrapped);
+const pairingShape = await page.evaluate(() => {
+  const d = document.querySelector('.pairing');
+  if (d === null) return { ok: false, why: 'no dialog' };
+  const code = d.querySelector('.pairingcode')?.textContent?.trim() ?? '';
+  const svg = d.querySelector('.pairingqr svg');
+  const path = svg?.querySelector('path');
+  const box = d.getBoundingClientRect();
+  return {
+    ok: /^[A-HJ-NP-Z2-9]{3}-[A-HJ-NP-Z2-9]{3}$/.test(code) && svg !== null && (path?.getAttribute('d')?.length ?? 0) > 50 && box.left >= 0 && box.right <= window.innerWidth + 1,
+    code, hasSvg: svg !== null, pathLength: path?.getAttribute('d')?.length ?? 0,
+  };
+});
+check('pairing dialog shows a QR code and a six-character code within the viewport', pairingShape.ok, JSON.stringify(pairingShape));
+await page.keyboard.press('Escape');
+await page.waitForFunction(() => document.querySelector('.pairing') === null);
+const pairRestored = await page.evaluate(() => document.activeElement?.textContent?.trim() ?? '');
+check('Escape closes the pairing dialog and returns focus to the opener', pairRestored === '手机配对', pairRestored);
+
 // 4. Width sweep 320–1440 across every panel: no horizontal overflow anywhere.
 const widths = [320, 375, 768, 1024, 1440];
 await page.locator('.topbar button:has-text("返回工作台")').click();
