@@ -69,6 +69,8 @@
 deploy/install.sh --site studio.example.com --tls admin@example.com   # 首次安装并初始化管理员
 deploy/upgrade.sh 0.3.0                                               # 备份数据库后升级，失败自动回滚
 deploy/rollback.sh                                                    # 手动回退到上一版本
+deploy/backup.sh                                                      # 一致性备份数据库、媒体、配置与作业状态
+deploy/restore.sh deploy/.state/backups/backup-<时间>                 # 校验清单并还原，状态比对通过后才启动服务
 ```
 
 脚本会生成权限 600 的 `deploy/.env` 与随机密钥，详见 [部署与升级说明](deploy/README.md)。本地开发不需要 Docker，服务端默认使用 SQLite。

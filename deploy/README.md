@@ -91,12 +91,70 @@ deploy/rollback.sh
 
 退出码约定：`0` 成功；`1` 前置步骤失败（实例未改动或只恢复了版本号）；`2` 升级失败但已自动回滚到上一版本。
 
+## 备份与还原
+
+备份与还原脚本覆盖配置（`deploy/.env`）、PostgreSQL 数据库、媒体目录（`/data/media`）与作业/账本状态，并在还原后逐项校验一致性。
+
+### 备份
+
+```bash
+deploy/backup.sh                 # 输出到 deploy/.state/backups/backup-<UTC 时间>/
+deploy/backup.sh /mnt/backups/a  # 或指定目录（必须不存在）
+```
+
+`backup.sh` 的流程：
+
+1. 短暂停止 `server` 与 `web`，冻结数据库和媒体写入（`postgres` 保持运行）。
+2. 在服务端容器内运行 `node dist/db/backup-check.js` 生成状态快照 `state.json`：数据库类型与版本、各表（项目、镜头、文件、媒体衍生、账本、扣费、预留、作业与作业尝试）的行数/摘要、账本与扣费汇总、作业分状态统计和远程作业摘要；同时流式计算媒体对象 SHA-256，记录缺失或不一致的对象。`check` 子命令要求媒体全部匹配，否则中止备份。
+3. `pg_dump --format=custom --no-owner` 导出 `database.dump`；在服务端容器内打包 `/data/media` 为 `media.tar.gz`；复制 `.env` 为 `config.env`。
+4. 写 `manifest.env`：`format=1`、`created_at`、`acme_version` 以及四个文件的 `file.sha256.<文件名>`。
+5. 备份先写入 `<目录>.partial`，全部完成后原子改名（目录权限 700，文件权限 600），并记录 `deploy/.state/latest-backup.env`（`LAST_BACKUP`、`BACKED_UP_AT`）。
+6. 重新启动 `server` 与 `web` 并等待 `/health/ready`。失败时会删除未完成的 `.partial` 目录并尝试恢复服务。
+
+备份目录内容：
+
+| 文件 | 内容 |
+|---|---|
+| `database.dump` | `pg_dump --format=custom` 快照。 |
+| `media.tar.gz` | `/data/media` 的 tar.gz 归档。 |
+| `state.json` | 备份时刻的状态快照与媒体校验结果。 |
+| `config.env` | 备份时刻的 `deploy/.env`（含密钥，权限 600）。 |
+| `manifest.env` | 各文件 SHA-256 与元数据。 |
+
+### 还原
+
+```bash
+deploy/restore.sh deploy/.state/backups/backup-20260101T000000Z
+```
+
+`restore.sh` 的流程：
+
+1. 校验 `manifest.env` 中四个文件的 SHA-256 与大小；任何不匹配都会在改动实例之前退出。
+2. 把当前 `deploy/.env` 复制到 `deploy/.state/pre-restore-<UTC 时间>.env`（权限 600），再用备份的 `config.env` 覆盖 `deploy/.env`。
+3. 停止 `server` 与 `web`；用 `psql` 删除并重建数据库，`pg_restore --no-owner --exit-on-error` 导入 `database.dump`；清空 `/data/media` 并解包 `media.tar.gz`。
+4. 重新采集状态快照，与备份的 `state.json` 用 `backup-check.js compare` 逐节比较（忽略采集时间与数据库类型）：模式版本、项目、镜头、文件、媒体、账本、扣费、预留、作业与远程作业。不一致时打印差异节名并**保持服务停止**，不做自动启动。
+5. 一致后启动 `server` 与 `web`，等待 `/health/ready`，并写 `deploy/.state/last-restore.env`（`RESTORED_FROM`、`RESTORED_AT`）。
+
+还原会覆盖 `deploy/.env`、数据库和媒体卷，请在执行前确认目标实例。校验失败或中途退出时，可用 `deploy/.state/pre-restore-<时间>.env` 恢复原配置，并在排查后重试。
+
+### 还原到新主机
+
+1. 在新主机拉取同一版本仓库并准备好 Docker。
+2. 把备份目录复制到新主机（保持目录结构，文件权限 600）。
+3. 在仓库根目录运行 `deploy/restore.sh <备份目录>`：它不需要已有 `deploy/.env`（备份里的 `config.env` 会作为新配置写入），也不需要先运行 `install.sh`。
+4. 还原后按需调整 `deploy/.env` 中的 `ACME_SITE_ADDRESS`/`ACME_TLS_DIRECTIVE` 与端口，再 `docker compose up -d web` 重建入口。
+
+### 演练建议
+
+- 在开发实例用 SQLite 时也可直接运行 `node server/dist/db/backup-check.js report`、`check < state.json`、`compare` 验证状态模块（见 `server/README.md`）。
+- 在生产主机上，升级前先运行 `deploy/backup.sh`，记录输出路径；升级后用 `deploy/restore.sh` 在测试实例演练，确认 `state.json` 比较通过且 `/health/ready` 正常。
+
 ## 数据与配置
 
 | 位置 | 内容 |
 |---|---|
 | `deploy/.env` | 部署配置（权限 600，已在 `.gitignore` 与 `.dockerignore` 中排除）。 |
-| `deploy/.state/` | 升级状态 `state.env`、升级前备份 `backups/`、首次安装的 `initial-admin.txt`（均已忽略）。 |
+| `deploy/.state/` | 升级状态 `state.env`、升级前备份 `backups/`、完整备份目录与 `latest-backup.env`/`last-restore.env`、首次安装的 `initial-admin.txt`（均已忽略）。 |
 | 卷 `pgdata` | PostgreSQL 数据目录。 |
 | 卷 `media` | 媒体文件（容器内 `/data/media`），由 `node` 用户写入。 |
 | 卷 `caddy_data`、`caddy_config` | Caddy 证书与配置状态。 |
@@ -120,4 +178,4 @@ deploy/rollback.sh
 
 ## 验证范围
 
-`tests/deploy.test.mjs` 检查 Compose 服务/卷/健康检查/端口隔离、Caddy 代理与 SPA 回退、两个 Dockerfile 的构建与非 root 运行、`.env.example` 无真实密钥、忽略规则与脚本 LF/shebang；在具备 bash 的环境（CI 的 Ubuntu 任务）里，用 PATH 前置的假 `docker` 脚本验证 `install.sh`、`upgrade.sh`（成功、迁移失败回滚、健康检查失败回滚）、`rollback.sh` 与参数校验。CI 的 `deploy-config` 任务额外运行 `docker compose config -q` 校验 Compose 文件。真实的 `docker compose build/up`（拉取基础镜像、构建镜像、启动容器、Caddy 签发证书）未在本地或 CI 执行，需要在目标主机上首次安装时验证。
+`tests/deploy.test.mjs` 检查 Compose 服务/卷/健康检查/端口隔离、Caddy 代理与 SPA 回退、两个 Dockerfile 的构建与非 root 运行、`.env.example` 无真实密钥、忽略规则与脚本 LF/shebang；在具备 bash 的环境（CI 的 Ubuntu 任务）里，用 PATH 前置的假 `docker` 脚本验证 `install.sh`、`upgrade.sh`（成功、迁移失败回滚、健康检查失败回滚）、`rollback.sh`、`backup.sh`（快照/清单/权限/顺序、导出失败时清理 partial 并恢复服务）、`restore.sh`（清单校验、配置/DB/媒体还原、状态比较通过后启动；篡改备份在改动前拒绝；状态不一致时保持服务停止）与参数校验。CI 的 `deploy-config` 任务额外运行 `docker compose config -q` 校验 Compose 文件。真实的 `docker compose build/up`（拉取基础镜像、构建镜像、启动容器、Caddy 签发证书）未在本地或 CI 执行，需要在目标主机上首次安装时验证。

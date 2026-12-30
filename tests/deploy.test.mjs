@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
+  appendFileSync,
   chmodSync,
   cpSync,
   existsSync,
@@ -53,6 +55,40 @@ case "$*" in
 esac
 
 if printf '%s\\n' "$@" | grep -q '^run$'; then
+  if printf '%s\\n' "$@" | grep -q 'backup-check.js'; then
+    if printf '%s\\n' "$@" | grep -q '^compare$'; then
+      cat >/dev/null 2>&1 || true
+      if [ -n "${'${FAKE_RESTORE_MISMATCH:-}'}" ]; then
+        echo 'MISMATCH shots'
+        exit 1
+      fi
+      echo 'MATCH'
+      exit 0
+    fi
+    if printf '%s\\n' "$@" | grep -q '^check$'; then
+      cat >/dev/null 2>&1 || true
+      if [ -n "${'${FAKE_CHECK_FAIL:-}'}" ]; then
+        echo 'FAIL media missing'
+        exit 1
+      fi
+      echo 'OK'
+      exit 0
+    fi
+    if [ -n "${'${FAKE_STATE_FILE:-}'}" ] && [ -f "$FAKE_STATE_FILE" ]; then
+      cat "$FAKE_STATE_FILE"
+    else
+      echo '{"version":"2026-12-31.p5-02","generatedAt":"2026-01-01T00:00:00.000Z","ok":true,"shots":{"count":1,"digest":"abc"}}'
+    fi
+    exit 0
+  fi
+  if printf '%s\\n' "$@" | grep -q '^sh$'; then
+    cat >/dev/null 2>&1 || true
+    exit 0
+  fi
+  if printf '%s\\n' "$@" | grep -q '^tar$'; then
+    printf 'FAKE-MEDIA-TAR\n'
+    exit 0
+  fi
   if [ -n "${'${FAKE_MIGRATE_FAIL_VERSION:-}'}" ] && [ "$version" = "$FAKE_MIGRATE_FAIL_VERSION" ]; then
     echo "migration failed: simulated" >&2
     exit 1
@@ -62,6 +98,7 @@ if printf '%s\\n' "$@" | grep -q '^run$'; then
 fi
 
 if printf '%s\\n' "$@" | grep -q '^exec$'; then
+  if [ -n "${'${FAKE_DUMP_FAIL:-}'}" ] && printf '%s\\n' "$@" | grep -q '^pg_dump$'; then exit 1; fi
   if printf '%s\\n' "$@" | grep -q '^pg_isready$'; then exit 0; fi
   if printf '%s\\n' "$@" | grep -q '^pg_dump$'; then printf 'FAKE-PG-DUMP\\n'; exit 0; fi
   if printf '%s\\n' "$@" | grep -q '^psql$'; then exit 0; fi
@@ -251,7 +288,7 @@ test('.dockerignore and .gitignore exclude local state and secrets', () => {
 });
 
 test('deploy shell scripts use LF line endings and a bash shebang', () => {
-  for (const script of ['deploy/lib.sh', 'deploy/install.sh', 'deploy/upgrade.sh', 'deploy/rollback.sh']) {
+  for (const script of ['deploy/lib.sh', 'deploy/install.sh', 'deploy/upgrade.sh', 'deploy/rollback.sh', 'deploy/backup.sh', 'deploy/restore.sh']) {
     const text = read(script);
     assert.ok(!text.includes('\r'), `${script} must use LF line endings`);
     assert.match(text, /^#!\/usr\/bin\/env bash\n/);
@@ -259,7 +296,7 @@ test('deploy shell scripts use LF line endings and a bash shebang', () => {
 });
 
 test('deploy scripts pass bash syntax check', { skip: !hasBash }, () => {
-  for (const script of ['deploy/lib.sh', 'deploy/install.sh', 'deploy/upgrade.sh', 'deploy/rollback.sh']) {
+  for (const script of ['deploy/lib.sh', 'deploy/install.sh', 'deploy/upgrade.sh', 'deploy/rollback.sh', 'deploy/backup.sh', 'deploy/restore.sh']) {
     const result = spawnSync('bash', ['-n', join(ROOT, script)], { encoding: 'utf8' });
     assert.equal(result.status, 0, `${script}: ${result.stderr}`);
   }
@@ -440,6 +477,146 @@ test('scripts reject unsafe versions, usernames and missing state', { skip: !has
     const noState = runScript(box, 'rollback.sh');
     assert.notEqual(noState.status, 0);
     assert.match(noState.stderr, /没有可回滚/);
+  } finally {
+    rmSync(box.dir, { recursive: true, force: true });
+  }
+});
+
+const sha256 = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
+
+function manifestMap(text) {
+  const map = new Map();
+  for (const line of text.split(/\r?\n/)) {
+    if (!line || line.startsWith('#')) continue;
+    const eq = line.indexOf('=');
+    if (eq > 0) map.set(line.slice(0, eq), line.slice(eq + 1));
+  }
+  return map;
+}
+
+test('backup.sh captures a consistent snapshot, checks the manifest and records the latest backup', { skip: !hasBash }, () => {
+  const box = installedSandbox();
+  try {
+    const envBefore = readFileSync(box.envFile, 'utf8');
+    const result = runScript(box, 'backup.sh');
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    const backupDir = result.stdout.trim().split(/\r?\n/).pop();
+    assert.match(backupDir, /[\\/]deploy[\\/]\.state[\\/]backups[\\/]backup-\d{8}T\d{6}Z$/, backupDir);
+    assert.equal(statSync(backupDir).mode & 0o777, 0o700);
+    assert.equal(readFileSync(join(backupDir, 'database.dump'), 'utf8').trim(), 'FAKE-PG-DUMP');
+    assert.equal(readFileSync(join(backupDir, 'media.tar.gz'), 'utf8').trim(), 'FAKE-MEDIA-TAR');
+    assert.equal(readFileSync(join(backupDir, 'config.env'), 'utf8'), envBefore);
+    assert.match(readFileSync(join(backupDir, 'state.json'), 'utf8'), /"ok":true/);
+    const map = manifestMap(readFileSync(join(backupDir, 'manifest.env'), 'utf8'));
+    assert.equal(map.get('format'), '1');
+    assert.match(map.get('created_at') ?? '', /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+    assert.equal(map.get('acme_version'), '0.2.0');
+    for (const file of ['database.dump', 'media.tar.gz', 'state.json', 'config.env']) {
+      assert.equal(map.get(`file.sha256.${file}`), sha256(join(backupDir, file)), `sha256 for ${file}`);
+      assert.equal(statSync(join(backupDir, file)).mode & 0o777, 0o600, `mode for ${file}`);
+    }
+    assert.equal(statSync(join(backupDir, 'manifest.env')).mode & 0o777, 0o600);
+    const latestPath = join(box.deploy, '.state', 'latest-backup.env');
+    const latest = readFileSync(latestPath, 'utf8');
+    assert.ok(latest.split(/\r?\n/).includes(`LAST_BACKUP=${backupDir}`), latest);
+    assert.match(latest, /^BACKED_UP_AT=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/m);
+    assert.equal(statSync(latestPath).mode & 0o777, 0o600);
+    assertInOrder(readFileSync(box.log, 'utf8'), [
+      ' stop server web',
+      'backup-check.js',
+      'backup-check.js check',
+      'pg_dump',
+      ' tar -czf',
+      ' up -d server web',
+      'health/ready',
+    ]);
+    assert.match(result.stdout, /备份完成/);
+  } finally {
+    rmSync(box.dir, { recursive: true, force: true });
+  }
+});
+
+test('restore.sh verifies the manifest, restores env/database/media and compares state before starting services', { skip: !hasBash }, () => {
+  const box = installedSandbox();
+  try {
+    const envBefore = readFileSync(box.envFile, 'utf8');
+    const backup = runScript(box, 'backup.sh');
+    assert.equal(backup.status, 0, backup.stderr + backup.stdout);
+    const backupDir = backup.stdout.trim().split(/\r?\n/).pop();
+    appendFileSync(box.envFile, 'LOG_LEVEL=debug\n');
+    writeFileSync(box.log, '');
+    const result = runScript(box, 'restore.sh', [backupDir]);
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    assert.equal(readFileSync(box.envFile, 'utf8'), envBefore);
+    assertInOrder(readFileSync(box.log, 'utf8'), [
+      ' stop server web',
+      ' exec -T postgres psql ',
+      'pg_restore',
+      ' tar -xzf',
+      'backup-check.js',
+      ' compare',
+      ' up -d server web',
+      'health/ready',
+    ]);
+    assert.match(result.stdout, /还原校验通过/);
+    const stateDir = join(box.deploy, '.state');
+    assert.match(readFileSync(join(stateDir, 'last-restore.env'), 'utf8'), /^RESTORED_FROM=/m);
+    const pre = readdirSync(stateDir).filter((name) => name.startsWith('pre-restore-'));
+    assert.equal(pre.length, 1, pre.join(', '));
+    assert.match(readFileSync(join(stateDir, pre[0]), 'utf8'), /^LOG_LEVEL=debug$/m);
+  } finally {
+    rmSync(box.dir, { recursive: true, force: true });
+  }
+});
+
+test('restore.sh refuses a backup whose files do not match the manifest before touching the instance', { skip: !hasBash }, () => {
+  const box = installedSandbox();
+  try {
+    const envBefore = readFileSync(box.envFile, 'utf8');
+    const backup = runScript(box, 'backup.sh');
+    assert.equal(backup.status, 0, backup.stderr + backup.stdout);
+    const backupDir = backup.stdout.trim().split(/\r?\n/).pop();
+    appendFileSync(join(backupDir, 'database.dump'), '\ntampered\n');
+    writeFileSync(box.log, '');
+    const result = runScript(box, 'restore.sh', [backupDir]);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /校验失败/);
+    assert.equal(readFileSync(box.envFile, 'utf8'), envBefore);
+    const log = readFileSync(box.log, 'utf8');
+    assert.ok(!log.includes(' stop server web'), log);
+    assert.ok(!log.includes('pg_restore'), log);
+  } finally {
+    rmSync(box.dir, { recursive: true, force: true });
+  }
+});
+
+test('restore.sh keeps services stopped and reports the mismatch when the restored state differs', { skip: !hasBash }, () => {
+  const box = installedSandbox();
+  try {
+    const backup = runScript(box, 'backup.sh');
+    assert.equal(backup.status, 0, backup.stderr + backup.stdout);
+    const backupDir = backup.stdout.trim().split(/\r?\n/).pop();
+    writeFileSync(box.log, '');
+    const result = runScript(box, 'restore.sh', [backupDir], { FAKE_RESTORE_MISMATCH: '1' });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /校验不一致/);
+    const log = readFileSync(box.log, 'utf8');
+    assert.ok(log.includes(' compare'), log);
+    assert.ok(!log.includes(' up -d server web'), log);
+  } finally {
+    rmSync(box.dir, { recursive: true, force: true });
+  }
+});
+
+test('backup.sh removes the partial directory and restarts services when the database dump fails', { skip: !hasBash }, () => {
+  const box = installedSandbox();
+  try {
+    const result = runScript(box, 'backup.sh', [], { FAKE_DUMP_FAIL: '1' });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /正在恢复服务/);
+    const backups = readdirSync(join(box.deploy, '.state', 'backups')).filter((name) => name.startsWith('backup-'));
+    assert.deepEqual(backups, []);
+    assertInOrder(readFileSync(box.log, 'utf8'), [' stop server web', 'pg_dump', ' up -d server web', 'health/ready']);
   } finally {
     rmSync(box.dir, { recursive: true, force: true });
   }
