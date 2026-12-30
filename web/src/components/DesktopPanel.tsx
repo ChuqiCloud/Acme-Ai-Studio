@@ -2,12 +2,15 @@ import { useCallback, useEffect, useRef, useState, type JSX } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, ApiError, getApiBaseUrl, resolveApiUrl, setApiBaseUrl } from '../lib/api';
 import {
-  cacheClear, cacheStats, desktopAvailable, desktopErrorText, grantsSnapshot,
+  appVersion, cacheClear, cacheStats, desktopAvailable, desktopErrorText, grantsSnapshot,
   instanceGet, instanceSet, listGrantedDirectory, pickGrantDirectory, pickGrantFile, planGrantedUpload,
-  readGrantedFile, readGrantedUploadPart, revokeGrant, writeGrantedFile,
-  type DesktopCacheStats, type DesktopImportedFile, type DesktopListing, type DesktopUploadPlan, type DesktopExportedFile,
+  readGrantedFile, readGrantedFileBase64, readGrantedUploadPart, revokeGrant, verifyGrantedUpdateArtifact,
+  verifyUpdateManifest, writeGrantedFile,
+  type DesktopAppVersion, type DesktopCacheStats, type DesktopImportedFile, type DesktopListing, type DesktopUpdateVerification,
+  type DesktopUploadPlan, type DesktopExportedFile, type DesktopVerifiedArtifact,
 } from '../lib/desktop';
-import { bytesToBase64, formatBytes } from '../lib/bytes';
+import { base64ToText, bytesToBase64, formatBytes } from '../lib/bytes';
+import { evaluateUpdatePolicy, parseHealthLive, type UpdateAssessment } from '../lib/appVersion';
 import { UploadCancelledError, runResumableUpload, type UploadProgress } from '../lib/uploadDriver';
 import { baseName, contentTypeForName } from '../lib/uploadPlan';
 import { mediaCache } from '../lib/mediaCache';
@@ -119,6 +122,9 @@ export function DesktopPanel({ projectId }: { projectId: string }): JSX.Element 
       await refreshGrants();
       if (uploadPath === path) { setUploadPath(''); setPlan(null); }
       if (listing?.path === path) setListing(null);
+      if (manifestPath === path) { setManifestPath(''); setVerifiedUpdate(null); }
+      if (signaturePath === path) { setSignaturePath(''); setVerifiedUpdate(null); }
+      if (artifactPath === path) { setArtifactPath(''); setVerifiedArtifact(null); }
     } catch (error) {
       setGrantError(errorLine(error));
     }
@@ -280,6 +286,94 @@ export function DesktopPanel({ projectId }: { projectId: string }): JSX.Element 
     }
   }
 
+  // ---- version and signed updates (P4-05) ----
+  const [appInfo, setAppInfo] = useState<DesktopAppVersion | null>(null);
+  const [appInfoError, setAppInfoError] = useState<string | null>(null);
+  const [policy, setPolicy] = useState<UpdateAssessment | null>(null);
+  const [policyStateMsg, setPolicyStateMsg] = useState<string | null>(null);
+  const [policyError, setPolicyError] = useState<string | null>(null);
+  const [policyBusy, setPolicyBusy] = useState(false);
+  const [manifestPath, setManifestPath] = useState('');
+  const [signaturePath, setSignaturePath] = useState('');
+  const [verifyBusy, setVerifyBusy] = useState(false);
+  const [verifyError, setVerifyError] = useState<string | null>(null);
+  const [verifiedUpdate, setVerifiedUpdate] = useState<DesktopUpdateVerification | null>(null);
+  const [artifactPath, setArtifactPath] = useState('');
+  const [artifactBusy, setArtifactBusy] = useState(false);
+  const [artifactError, setArtifactError] = useState<string | null>(null);
+  const [verifiedArtifact, setVerifiedArtifact] = useState<DesktopVerifiedArtifact | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    appVersion()
+      .then((info) => { if (alive) setAppInfo(info); })
+      .catch((error: unknown) => { if (alive) setAppInfoError(errorLine(error)); });
+    return () => { alive = false; };
+  }, []);
+
+  async function checkPolicy(): Promise<void> {
+    setPolicyBusy(true);
+    setPolicyError(null);
+    setPolicyStateMsg(null);
+    setPolicy(null);
+    try {
+      const base = getApiBaseUrl().trim().replace(/\/+$/, '');
+      if (base.length === 0) throw new Error('请先在上方保存实例地址。');
+      const response = await fetch(base + '/health/live');
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const health = parseHealthLive(await response.json());
+      if (health === null) throw new Error('服务端返回的版本信息无法解析。');
+      const assessment = evaluateUpdatePolicy(appInfo?.version ?? '0.0.0', health.clientPolicy?.desktop);
+      setPolicy(assessment);
+      setPolicyStateMsg(
+        '服务端版本 ' + (health.version ?? '未知') + ' · 桌面端 ' + assessment.currentVersion + ' · ' + (
+          assessment.state === 'required'
+            ? '低于最低支持版本 ' + (assessment.minVersion ?? '') + '，需要升级。'
+            : assessment.state === 'optional'
+              ? '可升级到 ' + (assessment.latestVersion ?? '') + '。'
+              : '已符合更新策略。'
+        ),
+      );
+    } catch (error) {
+      setPolicyError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setPolicyBusy(false);
+    }
+  }
+
+  async function verifyManifest(): Promise<void> {
+    if (manifestPath === '' || signaturePath === '') return;
+    setVerifyBusy(true);
+    setVerifyError(null);
+    setVerifiedUpdate(null);
+    setVerifiedArtifact(null);
+    setArtifactPath('');
+    setArtifactError(null);
+    try {
+      const manifest = base64ToText(await readGrantedFileBase64(manifestPath));
+      const signature = base64ToText(await readGrantedFileBase64(signaturePath));
+      setVerifiedUpdate(await verifyUpdateManifest(manifest, signature));
+    } catch (error) {
+      setVerifyError(errorLine(error));
+    } finally {
+      setVerifyBusy(false);
+    }
+  }
+
+  async function verifyArtifact(): Promise<void> {
+    if (verifiedUpdate === null || artifactPath === '') return;
+    setArtifactBusy(true);
+    setArtifactError(null);
+    setVerifiedArtifact(null);
+    try {
+      setVerifiedArtifact(await verifyGrantedUpdateArtifact(artifactPath, verifiedUpdate.sha256, verifiedUpdate.size));
+    } catch (error) {
+      setArtifactError(errorLine(error));
+    } finally {
+      setArtifactBusy(false);
+    }
+  }
+
   // The desktop bridge keeps the API base in Rust; read it once on mount in case an earlier
   // screen changed it while this panel was unmounted.
   useEffect(() => {
@@ -297,7 +391,7 @@ export function DesktopPanel({ projectId }: { projectId: string }): JSX.Element 
     <div className="desktoppanel">
       <header className="schead">
         <div>
-          <h2>桌面客户端 <small>实例地址 · 目录授权 · 断点续传 · 剪辑交接 · 本地缓存</small></h2>
+          <h2>桌面客户端 <small>实例地址 · 目录授权 · 断点续传 · 剪辑交接 · 本地缓存 · 版本与更新</small></h2>
           <p className="hint">桌面版只读写经原生选择器授权的目录与单个文件；大文件分块读取，不整文件载入窗口。</p>
         </div>
       </header>
@@ -473,6 +567,72 @@ export function DesktopPanel({ projectId }: { projectId: string }): JSX.Element 
         </div>
         <p className="hint">图片预览经桌面桥落盘缓存（有界，超出条目或容量时淘汰最久未用的条目），校验不符会自动丢弃。</p>
         {cacheError === null ? null : <p className="error-inline" role="alert">{cacheError}</p>}
+      </section>
+
+      <section className="deskcard" aria-label="版本与更新">
+        <header className="problockhead">
+          <b>版本与更新</b>
+          <small>{appInfo === null ? (appInfoError === null ? '读取中…' : '版本未知') : 'v' + appInfo.version + ' · ' + appInfo.target}</small>
+        </header>
+        {appInfoError === null ? null : <p className="error-inline" role="alert">{appInfoError}</p>}
+        <div className="deskrow">
+          <button type="button" className="flat" disabled={policyBusy} onClick={() => void checkPolicy()}>{policyBusy ? '检查中…' : '检查更新策略'}</button>
+          {policy === null || policy.downloadUrl === null ? null : (
+            <a className="updatebtn" href={policy.downloadUrl} target="_blank" rel="noreferrer">前往下载</a>
+          )}
+        </div>
+        <p className="hint">更新策略来自实例的 /health/live；安装包不会自动下载或安装，只在这里验签与校验。</p>
+        {policyError === null ? null : <p className="error-inline" role="alert">{policyError}</p>}
+        {policyStateMsg === null ? null : (
+          <p className={policy !== null && policy.state === 'required' ? 'error-inline' : 'hint ok'} role="status">{policyStateMsg}</p>
+        )}
+        <div className="deskrow">
+          <label className="deskfield grown">
+            <span>更新清单（latest.json）</span>
+            <select value={manifestPath} onChange={(e) => { setManifestPath(e.target.value); setVerifiedUpdate(null); setVerifiedArtifact(null); setVerifyError(null); }} aria-label="选择更新清单">
+              <option value="">选择已授权的清单文件…</option>
+              {files.map((file) => <option key={file} value={file}>{baseName(file)} — {file}</option>)}
+            </select>
+          </label>
+          <label className="deskfield grown">
+            <span>清单签名（.minisig）</span>
+            <select value={signaturePath} onChange={(e) => { setSignaturePath(e.target.value); setVerifiedUpdate(null); setVerifiedArtifact(null); setVerifyError(null); }} aria-label="选择清单签名">
+              <option value="">选择已授权的签名文件…</option>
+              {files.map((file) => <option key={file} value={file}>{baseName(file)} — {file}</option>)}
+            </select>
+          </label>
+          <button type="button" className="solid" disabled={verifyBusy || manifestPath === '' || signaturePath === ''} onClick={() => void verifyManifest()}>{verifyBusy ? '验签中…' : '验证签名'}</button>
+        </div>
+        <p className="hint">签名使用桌面端构建时固定的公钥校验；清单内的下载地址只作展示，不会被自动信任或打开安装。</p>
+        {verifyError === null ? null : <p className="error-inline" role="alert">{verifyError}</p>}
+        {verifiedUpdate === null ? null : (
+          <div className="deskplan" aria-label="验签结果">
+            <dl>
+              <div><dt>版本</dt><dd>{verifiedUpdate.current_version} → {verifiedUpdate.version}</dd></div>
+              <div><dt>平台</dt><dd>{verifiedUpdate.target}</dd></div>
+              <div><dt>安装包大小</dt><dd>{formatBytes(verifiedUpdate.size)}（{verifiedUpdate.size} 字节）</dd></div>
+              <div><dt>SHA-256</dt><dd className="checksum">{verifiedUpdate.sha256}</dd></div>
+              <div><dt>状态</dt><dd>{verifiedUpdate.update_available ? '有可用更新' : '当前已是最新'}</dd></div>
+              {verifiedUpdate.pub_date === null ? null : <div><dt>发布时间</dt><dd>{verifiedUpdate.pub_date}</dd></div>}
+              {verifiedUpdate.notes.length === 0 ? null : <div><dt>更新说明</dt><dd>{verifiedUpdate.notes}</dd></div>}
+              <div><dt>下载地址</dt><dd>{verifiedUpdate.url}</dd></div>
+            </dl>
+          </div>
+        )}
+        <div className="deskrow">
+          <label className="deskfield grown">
+            <span>安装包文件</span>
+            <select value={artifactPath} onChange={(e) => { setArtifactPath(e.target.value); setVerifiedArtifact(null); setArtifactError(null); }} aria-label="选择安装包文件" disabled={verifiedUpdate === null}>
+              <option value="">{verifiedUpdate === null ? '先验证更新清单签名…' : '选择已授权的安装包…'}</option>
+              {files.map((file) => <option key={file} value={file}>{baseName(file)} — {file}</option>)}
+            </select>
+          </label>
+          <button type="button" className="flat" disabled={artifactBusy || verifiedUpdate === null || artifactPath === ''} onClick={() => void verifyArtifact()}>{artifactBusy ? '校验中…' : '校验安装包'}</button>
+        </div>
+        {artifactError === null ? null : <p className="error-inline" role="alert">{artifactError}</p>}
+        {verifiedArtifact === null ? null : (
+          <p className="hint ok" role="status">安装包校验通过：{formatBytes(verifiedArtifact.size)} · SHA-256 {verifiedArtifact.sha256.slice(0, 16)}…（与已签名清单一致）</p>
+        )}
       </section>
     </div>
   );

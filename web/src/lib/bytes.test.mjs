@@ -29,6 +29,8 @@ test('P4-02 bytes: base64 round-trips including empty, binary and multi-chunk in
   const sample = bytes.base64ToBytes('aGVsbG8=');
   assert.deepEqual([...sample], [104, 101, 108, 108, 111]);
   assert.throws(() => bytes.base64ToBytes('***not-base64***'));
+  const text = '修复审片同步 v0.2.0';
+  assert.equal(bytes.base64ToText(bytes.bytesToBase64(new TextEncoder().encode(text))), text);
 });
 
 test('P4-02 bytes: formatBytes switches units and rejects bad input', () => {

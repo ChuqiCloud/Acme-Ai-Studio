@@ -15,9 +15,12 @@ const memoryStorage: DraftQueueStorage = {
 
 export const draftQueue = new DraftQueue(memoryStorage);
 
-/** Re-binds the queue to a user's on-device storage; loaded from disk by the next ensureLoaded. */
-export function attachDraftQueueForUser(userId: string): Promise<ReviewDraft[]> {
-  return draftQueue.attach(nativeDraftStoreFor(userId));
+/**
+ * Re-binds the queue to a user's on-device storage (scoped by instance and user); loaded from
+ * disk by the next ensureLoaded.
+ */
+export function attachDraftQueueForUser(userId: string, instanceUrl?: string): Promise<ReviewDraft[]> {
+  return draftQueue.attach(nativeDraftStoreFor(userId, instanceUrl));
 }
 
 /** Drops the in-memory queue (sign-out); storage for the user stays on disk for next sign-in. */

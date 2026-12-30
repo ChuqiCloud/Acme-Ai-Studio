@@ -86,3 +86,34 @@ test('P4-02 desktop bridge: maps command errors and passes arguments verbatim', 
   const snap = await desktop.grantsSnapshot();
   assert.deepEqual(snap, { directories: ['C:\\a'], files: ['C:\\a'] });
 });
+
+test('P4-05 desktop bridge: version, update manifest verification and artifact check cross IPC verbatim', async () => {
+  const log = [];
+  let next;
+  globalThis.__TAURI_INTERNALS__ = {
+    async invoke(command, args) {
+      log.push({ command, args });
+      return next(command, args);
+    },
+  };
+  next = () => ({ version: '0.1.0', target: 'windows-x86_64', platform: 'windows' });
+  assert.deepEqual(await desktop.appVersion(), { version: '0.1.0', target: 'windows-x86_64', platform: 'windows' });
+  assert.deepEqual(log.at(-1), { command: 'app_version', args: {} });
+
+  const sha = 'a'.repeat(64);
+  next = () => ({ current_version: '0.1.0', target: 'windows-x86_64', version: '0.2.0', notes: 'n', pub_date: null, update_available: true, url: 'https://x.test/a.exe', sha256: sha, size: 20 });
+  const verified = await desktop.verifyUpdateManifest('{"version":"0.2.0"}', 'sig-text');
+  assert.equal(verified.update_available, true);
+  assert.deepEqual(log.at(-1), { command: 'verify_update_manifest', args: { manifest: '{"version":"0.2.0"}', signature: 'sig-text' } });
+
+  next = () => ({ sha256: sha, size: 20 });
+  const artifact = await desktop.verifyGrantedUpdateArtifact('C:\\dl\\a.exe', sha, 20);
+  assert.deepEqual(artifact, { sha256: sha, size: 20 });
+  assert.deepEqual(log.at(-1), { command: 'verify_granted_update_artifact', args: { path: 'C:\\dl\\a.exe', expectedSha256: sha, expectedSize: 20 } });
+
+  next = async () => { throw { code: 'UPDATE_KEY_MISMATCH', message: 'wrong key' }; };
+  await assert.rejects(() => desktop.verifyUpdateManifest('m', 's'), (e) => e instanceof desktop.DesktopBridgeError && e.code === 'UPDATE_KEY_MISMATCH');
+  assert.match(desktop.desktopErrorText(new desktop.DesktopBridgeError('UPDATE_KEY_MISMATCH', 'x')), /其他密钥/);
+  assert.match(desktop.desktopErrorText(new desktop.DesktopBridgeError('UPDATE_ARTIFACT_HASH_MISMATCH', 'x')), /SHA-256/);
+  assert.match(desktop.desktopErrorText(new desktop.DesktopBridgeError('UPDATE_KEY_MISSING', 'x')), /公钥/);
+});

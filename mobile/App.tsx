@@ -5,8 +5,10 @@ import { createApiClient, type ApiClient } from './src/lib/api';
 import { parseDeepLink, type DeepLinkTarget } from './src/lib/deepLink';
 import { createSessionStore, type StoredSession } from './src/lib/sessionStore';
 import { loadPrivacyMode, savePrivacyMode } from './src/lib/privacy';
+import { APP_VERSION, evaluateUpdatePolicy, parseHealthLive, type UpdateAssessment } from './src/lib/appUpdate';
 import type { Project } from './src/lib/types';
 import { secureKeyValueStore } from './src/native/keyValue';
+import { clearReviewSnapshots } from './src/native/snapshotStore';
 import { configureNotifications, consumeInitialNotificationId, ensureNotificationPermission, onNotificationTap, presentNotification, setNotificationPrivacy } from './src/native/notifications';
 import { attachDraftQueueForUser, detachDraftQueue, draftQueue } from './src/state/drafts';
 import { SessionContext } from './src/state/session';
@@ -45,17 +47,27 @@ export default function App() {
   const [stack, setStack] = useState<Screen[]>([{ name: 'projects' }]);
   const [privacyMode, setPrivacyMode] = useState(true);
   const [draftCount, setDraftCount] = useState(0);
+  const [update, setUpdate] = useState<UpdateAssessment | null>(null);
+  const [updateDismissed, setUpdateDismissed] = useState(false);
   const sessionRef = useRef<StoredSession | null>(null);
   sessionRef.current = session;
 
   const buildApi = useCallback((active: StoredSession): ApiClient => createApiClient({
     baseUrl: active.instanceUrl,
-    token: () => sessionRef.current?.token ?? null,
+    token: () => (sessionRef.current?.token === active.token ? active.token : null),
     onUnauthorized: () => {
+      // P4-05 credential revocation: a 401 only ends the session when it belongs to the token
+      // that is still current; a late 401 from a replaced or revoked session is ignored. The
+      // local queue and cached review snapshots are wiped so nothing survives the revocation.
+      if (sessionRef.current?.token !== active.token) return;
       void (async () => {
         await store.clear();
+        detachDraftQueue();
+        await clearReviewSnapshots();
+        sessionRef.current = null;
         setSession(null);
         setApi(null);
+        setStack([{ name: 'projects' }]);
       })();
     },
   }), [store]);
@@ -68,7 +80,7 @@ export default function App() {
     setApi(buildApi(next));
     setStack([{ name: 'projects' }]);
     // Offline drafts are per user: bind the queue to this user's file before any screen loads.
-    void attachDraftQueueForUser(next.user.id);
+    void attachDraftQueueForUser(next.user.id, next.instanceUrl);
     void ensureNotificationPermission();
   }, [buildApi, store]);
 
@@ -80,18 +92,23 @@ export default function App() {
     }
     await store.clear();
     detachDraftQueue();
+    await clearReviewSnapshots();
     sessionRef.current = null;
     setSession(null);
     setApi(null);
+    setUpdate(null);
+    setUpdateDismissed(false);
     setStack([{ name: 'projects' }]);
   }, [buildApi, store]);
 
   const expireSession = useCallback(async (): Promise<void> => {
     await store.clear();
     detachDraftQueue();
+    await clearReviewSnapshots();
     sessionRef.current = null;
     setSession(null);
     setApi(null);
+    setStack([{ name: 'projects' }]);
   }, [store]);
 
   // Boot: restore a non-expired session from the secure store; otherwise show pairing.
@@ -110,7 +127,7 @@ export default function App() {
         sessionRef.current = saved;
         setSession(saved);
         setApi(buildApi(saved));
-        void attachDraftQueueForUser(saved.user.id);
+        void attachDraftQueueForUser(saved.user.id, saved.instanceUrl);
       }
       setBooting(false);
     })();
@@ -143,6 +160,31 @@ export default function App() {
     });
     return () => { cancelled = true; sub.remove(); };
   }, [api, session]);
+
+  // P4-05 update policy: GET /health/live advertises the phone channel policy. A build below
+  // minVersion is blocked until upgraded; below latestVersion shows a dismissible notice. The
+  // phone never downloads a package itself, it only opens the operator-provided URL.
+  useEffect(() => {
+    if (api === null) {
+      setUpdate(null);
+      return;
+    }
+    let cancelled = false;
+    const check = async (): Promise<void> => {
+      try {
+        const health = parseHealthLive(await api.healthLive());
+        if (cancelled) return;
+        setUpdate(health === null ? null : evaluateUpdatePolicy(APP_VERSION, health.clientPolicy?.mobile));
+      } catch {
+        if (!cancelled) setUpdate(null);
+      }
+    };
+    void check();
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next === 'active') void check();
+    });
+    return () => { cancelled = true; sub.remove(); };
+  }, [api]);
 
   const togglePrivacy = useCallback((): void => {
     setPrivacyMode((prev) => {
@@ -255,7 +297,27 @@ export default function App() {
     <SessionContext.Provider value={contextValue}>
       <SafeAreaView style={styles.safe}>
         <StatusBar barStyle="light-content" />
-        {session === null || api === null ? (
+        {update !== null && update.state === 'required' && session !== null ? (
+          <View style={styles.updateBlock} accessibilityLabel="需要升级客户端">
+            <Text style={styles.updateTitle}>需要升级客户端</Text>
+            <Text style={styles.updateBody}>
+              当前版本 {update.currentVersion} 低于最低支持版本 {update.minVersion ?? ''}，请升级后继续使用。
+            </Text>
+            {update.downloadUrl === null ? null : (
+              <Pressable
+                style={styles.updateButton}
+                onPress={() => { if (update.downloadUrl !== null) void Linking.openURL(update.downloadUrl); }}
+                accessibilityRole="button"
+                accessibilityLabel="前往下载新版本"
+              >
+                <Text style={styles.updateButtonText}>前往下载</Text>
+              </Pressable>
+            )}
+            <Pressable style={styles.signOut} onPress={() => void signOut()} accessibilityRole="button" accessibilityLabel="退出登录">
+              <Text style={styles.signOutText}>退出登录</Text>
+            </Pressable>
+          </View>
+        ) : session === null || api === null ? (
           <PairingScreen
             initialInstanceUrl={lastInstanceUrl}
             initialCode={pairLinkCode}
@@ -265,8 +327,32 @@ export default function App() {
           />
         ) : (
           <View style={styles.fill}>
+            {update !== null && update.state === 'optional' && !updateDismissed ? (
+              <View style={styles.updateBanner} accessibilityLabel="客户端更新">
+                <Text style={styles.updateBannerText} numberOfLines={2}>
+                  有新版本 {update.latestVersion ?? ''}（当前 {update.currentVersion}）
+                </Text>
+                <View style={styles.updateBannerActions}>
+                  {update.downloadUrl === null ? null : (
+                    <Pressable
+                      style={styles.updateLink}
+                      onPress={() => { if (update.downloadUrl !== null) void Linking.openURL(update.downloadUrl); }}
+                      accessibilityRole="button"
+                      accessibilityLabel="前往下载新版本"
+                    >
+                      <Text style={styles.signOutText}>下载</Text>
+                    </Pressable>
+                  )}
+                  <Pressable style={styles.updateLink} onPress={() => setUpdateDismissed(true)} accessibilityRole="button" accessibilityLabel="知道了">
+                    <Text style={styles.privacyText}>知道了</Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : null}
             <View style={styles.topbar}>
-              <Text style={styles.brand} numberOfLines={1}>Acme AI Studio</Text>
+              <Text style={styles.brand} numberOfLines={1}>
+                Acme AI Studio <Text style={styles.version}>v{APP_VERSION}</Text>
+              </Text>
               {draftCount > 0 ? (
                 <Text style={styles.draftBadge} accessibilityLabel={'离线草稿 ' + draftCount + ' 条'}>草稿 {draftCount}</Text>
               ) : null}
@@ -336,4 +422,14 @@ const styles = StyleSheet.create({
   privacyText: { color: theme.color.textMuted, fontSize: theme.font.sm },
   signOut: { minHeight: 40, paddingHorizontal: theme.space.sm, justifyContent: 'center' },
   signOutText: { color: theme.color.accent, fontSize: theme.font.sm },
+  version: { color: theme.color.textMuted, fontSize: theme.font.sm, fontWeight: '400' },
+  updateBanner: { flexDirection: 'row', alignItems: 'center', gap: theme.space.sm, paddingHorizontal: theme.space.lg, paddingVertical: theme.space.sm, backgroundColor: '#241d12', borderBottomWidth: 1, borderBottomColor: '#5a4420' },
+  updateBannerText: { flex: 1, color: '#f0c97a', fontSize: theme.font.sm },
+  updateBannerActions: { flexDirection: 'row', alignItems: 'center', gap: theme.space.xs },
+  updateLink: { minHeight: 40, paddingHorizontal: theme.space.sm, justifyContent: 'center' },
+  updateBlock: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: theme.space.xl, gap: theme.space.md },
+  updateTitle: { color: theme.color.text, fontSize: theme.font.lg, fontWeight: '700' },
+  updateBody: { color: theme.color.textMuted, fontSize: theme.font.md, textAlign: 'center', lineHeight: 22 },
+  updateButton: { minHeight: 44, paddingHorizontal: theme.space.lg, borderRadius: 8, backgroundColor: theme.color.accent, alignItems: 'center', justifyContent: 'center' },
+  updateButtonText: { color: '#1a1206', fontWeight: '700', fontSize: theme.font.md },
 });

@@ -3000,8 +3000,29 @@ export function buildOpenApi(version: string) {
         Liveness: {
           type: 'object',
           additionalProperties: false,
-          required: ['status', 'requestId'],
-          properties: { status: { const: 'ok' }, requestId: { type: 'string' } },
+          required: ['status', 'version', 'requestId'],
+          properties: {
+            status: { const: 'ok' },
+            version: { type: 'string' },
+            requestId: { type: 'string' },
+            clientPolicy: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                desktop: { $ref: '#/components/schemas/ClientChannelPolicy' },
+                mobile: { $ref: '#/components/schemas/ClientChannelPolicy' },
+              },
+            },
+          },
+        },
+        ClientChannelPolicy: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            minVersion: { type: 'string' },
+            latestVersion: { type: 'string' },
+            downloadUrl: { type: 'string' },
+          },
         },
         Readiness: {
           type: 'object',

@@ -18,6 +18,11 @@ export function base64ToBytes(text: string): Uint8Array<ArrayBuffer> {
   return out;
 }
 
+/** Decodes standard base64 into UTF-8 text (used for granted manifest/signature files). */
+export function base64ToText(text: string): string {
+  return new TextDecoder().decode(base64ToBytes(text));
+}
+
 export function formatBytes(value: number): string {
   if (!Number.isFinite(value) || value < 0) return '—';
   if (value < 1024) return value + ' B';

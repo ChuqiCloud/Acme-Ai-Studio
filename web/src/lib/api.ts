@@ -8,6 +8,7 @@ import type {
   UploadCompleteResult, UploadPartResult, UploadSession,
   PairingCreateResult, PairingDetailResult, PairingListResult,
 } from './types';
+import type { HealthLive } from './appVersion';
 
 /**
  * Typed API client for the studio web app.
@@ -75,6 +76,22 @@ export function currentToken(): string | null {
   return token;
 }
 
+/**
+ * P4-05: any authenticated request that comes back 401 (revoked session, disabled user, expired
+ * token) notifies this handler with the token that was actually sent, so the shell can clear the
+ * session exactly once and ignore stale responses from a previous session.
+ */
+export type UnauthorizedHandler = (tokenUsed: string) => void;
+let unauthorizedHandler: UnauthorizedHandler | null = null;
+
+export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
+  unauthorizedHandler = handler;
+}
+
+function notifyUnauthorized(status: number, tokenUsed: string | null): void {
+  if (status === 401 && tokenUsed !== null && unauthorizedHandler !== null) unauthorizedHandler(tokenUsed);
+}
+
 interface RequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
@@ -103,9 +120,10 @@ export function resolveApiUrl(path: string): string {
 }
 
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const tokenUsed = token;
   const headers: Record<string, string> = { accept: 'application/json', ...(options.headers ?? {}) };
   if (options.body !== undefined) headers['content-type'] = 'application/json';
-  if (token !== null) headers.authorization = 'Bearer ' + token;
+  if (tokenUsed !== null) headers.authorization = 'Bearer ' + tokenUsed;
   const response = await fetch(resolveApiUrl(path), {
     method: options.method ?? 'GET',
     headers,
@@ -115,6 +133,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   const text = await response.text();
   const parsed: unknown = text.length === 0 ? null : safeJson(text);
   if (!response.ok) {
+    notifyUnauthorized(response.status, tokenUsed);
     const envelope = parsed as { error?: { code?: string; message?: string; requestId?: string; details?: unknown } } | null;
     const error = envelope?.error;
     throw new ApiError(
@@ -158,6 +177,11 @@ export const api = {
 
   async me(): Promise<MeEnvelope> {
     return request<MeEnvelope>('/v1/auth/me');
+  },
+
+  /** P4-05: public liveness probe carrying the server version and client update policy. */
+  async healthLive(): Promise<HealthLive> {
+    return request<HealthLive>('/health/live');
   },
 
   async logout(): Promise<void> {
@@ -496,10 +520,14 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
 
   /** Text attachment (SRT) with the bearer token; milliseconds are computed on the server. */
   async cutSrt(projectId: string, revisionId: string): Promise<string> {
+    const tokenUsed = token;
     const response = await fetch(resolveApiUrl('/v1/projects/' + projectId + '/cut/revisions/' + revisionId + '/srt'), {
-      headers: token === null ? {} : { authorization: 'Bearer ' + token },
+      headers: tokenUsed === null ? {} : { authorization: 'Bearer ' + tokenUsed },
     });
-    if (!response.ok) throw new ApiError(response.status, 'SRT_EXPORT_FAILED', '无法导出字幕（' + response.status + '）', '', null);
+    if (!response.ok) {
+      notifyUnauthorized(response.status, tokenUsed);
+      throw new ApiError(response.status, 'SRT_EXPORT_FAILED', '无法导出字幕（' + response.status + '）', '', null);
+    }
     return response.text();
   },
 
@@ -518,10 +546,14 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
 
   /** Downloads a render output with the bearer token; used for blob URLs and save-as. */
   async renderOutputBlob(projectId: string, renderId: string, outputId: string): Promise<Blob> {
+    const tokenUsed = token;
     const response = await fetch(resolveApiUrl('/v1/projects/' + projectId + '/renders/' + renderId + '/outputs/' + outputId + '/content'), {
-      headers: token === null ? {} : { authorization: 'Bearer ' + token },
+      headers: tokenUsed === null ? {} : { authorization: 'Bearer ' + tokenUsed },
     });
-    if (!response.ok) throw new ApiError(response.status, 'RENDER_OUTPUT_FETCH_FAILED', '无法读取渲染产物（' + response.status + '）', '', null);
+    if (!response.ok) {
+      notifyUnauthorized(response.status, tokenUsed);
+      throw new ApiError(response.status, 'RENDER_OUTPUT_FETCH_FAILED', '无法读取渲染产物（' + response.status + '）', '', null);
+    }
     return response.blob();
   },
 
@@ -601,11 +633,15 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
 
   /** Fetches a project file with the bearer token so images never need a public URL. */
   async fileBlob(projectId: string, fileId: string, signal?: AbortSignal): Promise<Blob> {
+    const tokenUsed = token;
     const response = await fetch(resolveApiUrl('/v1/projects/' + projectId + '/files/' + fileId + '/content'), {
-      headers: token === null ? {} : { authorization: 'Bearer ' + token },
+      headers: tokenUsed === null ? {} : { authorization: 'Bearer ' + tokenUsed },
       ...(signal === undefined ? {} : { signal }),
     });
-    if (!response.ok) throw new ApiError(response.status, 'FILE_FETCH_FAILED', '无法读取图片（' + response.status + '）', '', null);
+    if (!response.ok) {
+      notifyUnauthorized(response.status, tokenUsed);
+      throw new ApiError(response.status, 'FILE_FETCH_FAILED', '无法读取图片（' + response.status + '）', '', null);
+    }
     return response.blob();
   },
 

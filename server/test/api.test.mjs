@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { buildApp } from '../dist/app.js';
+import { loadConfig, SERVER_VERSION } from '../dist/config.js';
 import { scrub, scrubText } from '../dist/logging.js';
 
 test('liveness answers 200 and echoes a well-formed request id only', async () => {
@@ -8,7 +10,7 @@ test('liveness answers 200 and echoes a well-formed request id only', async () =
   try {
     const res = await app.inject({ method: 'GET', url: '/health/live', headers: { 'x-request-id': 'trace-abc.1' } });
     assert.equal(res.statusCode, 200);
-    assert.deepEqual(res.json(), { status: 'ok', requestId: 'trace-abc.1' });
+    assert.deepEqual(res.json(), { status: 'ok', version: SERVER_VERSION, requestId: 'trace-abc.1' });
 
     const bad = await app.inject({ method: 'GET', url: '/health/live', headers: { 'x-request-id': 'bad id with spaces' } });
     assert.equal(bad.statusCode, 200);
@@ -17,6 +19,38 @@ test('liveness answers 200 and echoes a well-formed request id only', async () =
   } finally {
     await app.close();
   }
+});
+
+test('liveness advertises the server version and the configured client update policy', async () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(SERVER_VERSION, pkg.version, 'server version stays in sync with package.json');
+  const policy = {
+    desktop: { minVersion: '0.1.0', latestVersion: '0.2.0', downloadUrl: 'https://studio.example/downloads/desktop' },
+    mobile: { minVersion: '0.1.0', latestVersion: '0.1.1' },
+  };
+  const app = buildApp({ logger: false, version: '1.2.3', clientPolicy: policy });
+  try {
+    const res = await app.inject({ method: 'GET', url: '/health/live', headers: { 'x-request-id': 'pol-1' } });
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(res.json(), { status: 'ok', version: '1.2.3', requestId: 'pol-1', clientPolicy: policy });
+  } finally {
+    await app.close();
+  }
+
+  assert.equal(loadConfig({}).clientPolicy, undefined, 'no policy env vars means no advertised policy');
+  const parsed = loadConfig({
+    ACME_MIN_DESKTOP_VERSION: '0.1.0',
+    ACME_LATEST_DESKTOP_VERSION: '0.2.0',
+    ACME_DOWNLOAD_DESKTOP_URL: 'https://studio.example/downloads/desktop',
+    ACME_MIN_MOBILE_VERSION: 'not-a-version',
+    ACME_LATEST_MOBILE_VERSION: '0.3.0',
+    ACME_DOWNLOAD_MOBILE_URL: 'javascript:alert(1)',
+  });
+  assert.deepEqual(parsed.clientPolicy, {
+    desktop: { minVersion: '0.1.0', latestVersion: '0.2.0', downloadUrl: 'https://studio.example/downloads/desktop' },
+    mobile: { latestVersion: '0.3.0' },
+  }, 'malformed versions and non-http download links are dropped');
+  assert.equal(loadConfig({ ACME_MIN_MOBILE_VERSION: 'bad' }).clientPolicy, undefined);
 });
 
 test('readiness reports not_configured, ok and unavailable explicitly', async () => {
@@ -180,6 +214,8 @@ test('openapi document is 3.1 and lists probes plus the error schema', async () 
       assert.ok(doc.components.schemas[name], 'missing schema ' + name);
     }
     assert.ok(doc.components.schemas.ErrorEnvelope);
+    assert.equal(doc.components.schemas.Liveness.required.includes('version'), true);
+    assert.ok(doc.components.schemas.ClientChannelPolicy);
     assert.ok(doc.components.schemas.User);
     assert.ok(doc.components.schemas.AuthResult);
     assert.ok(doc.components.schemas.ProjectMember);
@@ -282,12 +318,19 @@ test('openapi document is 3.1 and lists probes plus the error schema', async () 
   }
 });
 
-test('actual request logs are scrubbed: no bearer token, api key or prompt text reaches the sink', async () => {
+test('actual request logs are scrubbed: no bearer token, api key, cookie, csrf token, pairing code or prompt text reaches the sink', async () => {
   const lines = [];
   const app = buildApp({ logger: true, logLevel: 'info', logSink: { write(line) { lines.push(line); } } });
   app.get('/v1/_probe', async (request) => {
     request.log.info(
-      { headers: request.headers, prompt: '完整提示词正文', signedUrl: 'https://cdn.example.com/a.mp4?X-Amz-Signature=deadbeef' },
+      {
+        headers: request.headers,
+        prompt: '完整提示词正文',
+        signedUrl: 'https://cdn.example.com/a.mp4?X-Amz-Signature=deadbeef',
+        pairingCode: 'PAIR99',
+        csrfToken: 'csrf-secret-token',
+        raw: 'Cookie: acme_session=cookie-session-secret; theme=dark',
+      },
       'probe log line',
     );
     return { ok: true };
@@ -295,8 +338,13 @@ test('actual request logs are scrubbed: no bearer token, api key or prompt text 
   try {
     const res = await app.inject({
       method: 'GET',
-      url: '/v1/_probe?token=querysecret&sig=querysig',
-      headers: { authorization: 'Bearer super-secret-token', 'x-api-key': 'sk-abcdefghijklmnopqrstuvwxyz' },
+      url: '/v1/_probe?token=querysecret&sig=querysig&code=PAIR99',
+      headers: {
+        authorization: 'Bearer super-secret-token',
+        'x-api-key': 'sk-abcdefghijklmnopqrstuvwxyz',
+        'x-csrf-token': 'csrf-secret-token',
+        cookie: 'acme_session=cookie-session-secret; theme=dark',
+      },
     });
     assert.equal(res.statusCode, 200);
     assert.ok(lines.length >= 2, 'expected request completion and probe log lines');
@@ -305,6 +353,9 @@ test('actual request logs are scrubbed: no bearer token, api key or prompt text 
     assert.ok(!all.includes('sk-abcdefghijklmnopqrstuvwxyz'), 'api key leaked into logs');
     assert.ok(!all.includes('完整提示词正文'), 'prompt text leaked into logs');
     assert.ok(!all.includes('deadbeef') && !all.includes('querysecret') && !all.includes('querysig'), 'signed URL secrets leaked into logs');
+    assert.ok(!all.includes('csrf-secret-token'), 'csrf token leaked into logs');
+    assert.ok(!all.includes('cookie-session-secret'), 'session cookie value leaked into logs');
+    assert.ok(!all.includes('PAIR99'), 'pairing claim code leaked into logs');
     assert.ok(all.includes('/v1/_probe'), 'expected route in log');
   } finally {
     await app.close();
@@ -341,6 +392,13 @@ test('log scrubbing removes bearer tokens, api keys, signed URLs and prompt fiel
   assert.equal(scrubText('key sk-abcdefghijklmnopqrstuvwxyz'), 'key [redacted-key]');
   assert.equal(scrubText('https://cdn.example.com/a.mp4?X-Amz-Signature=deadbeef&x=1'), '[redacted-url]');
   assert.equal(scrubText('https://cdn.example.com/a.mp4?token=abc'), '[redacted-url]');
+  assert.equal(scrubText('Cookie: acme_session=abc123; theme=dark'), 'Cookie: acme_session=[redacted]; theme=dark');
+  assert.equal(scrubText('x-csrf-token: csrf-123'), 'x-csrf-token: [redacted]');
+  assert.equal(scrubText('GET /v1/auth/pairing/claim?code=PAIR99&limit=5'), 'GET /v1/auth/pairing/claim?code=[redacted]&limit=5');
+  assert.equal(scrubText('Authorization: Basic dXNlcjpwYXNz'), 'Authorization: Basic [redacted]');
+  assert.deepEqual(scrub({ pairingCode: 'PAIR99', csrfToken: 'c', statusCode: 200, ok: 'plain' }), {
+    pairingCode: '[redacted]', csrfToken: '[redacted]', statusCode: 200, ok: 'plain',
+  });
 
   const cleaned = scrub({
     headers: { authorization: 'Bearer secret', 'x-api-key': 'k' },

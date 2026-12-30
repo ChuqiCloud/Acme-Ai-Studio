@@ -1,6 +1,7 @@
 use acme_desktop_core::cache::DiskCache;
 use acme_desktop_core::grants::{GrantError, GrantStore};
 use acme_desktop_core::handoff::{export_file, import_file};
+use acme_desktop_core::update::{verify_artifact_file, verify_manifest, UpdateError, VerifiedArtifact, VerifiedUpdate};
 use acme_desktop_core::upload::{base64_decode, base64_encode, plan_upload, sha256_hex};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -25,6 +26,19 @@ impl From<GrantError> for BridgeError {
         Self::new(error.code(), format!("{:?}", error))
     }
 }
+
+impl From<UpdateError> for BridgeError {
+    fn from(error: UpdateError) -> Self {
+        Self::new(error.code(), error.to_string())
+    }
+}
+
+/// P4-05: the update signing key is pinned at build time (`ACME_UPDATE_PUBLIC_KEY`, base64
+/// minisign public key). A feed or manifest can never supply or replace its own trust anchor.
+const UPDATE_PUBLIC_KEY: &str = match option_env!("ACME_UPDATE_PUBLIC_KEY") {
+    Some(key) => key,
+    None => "",
+};
 
 struct DesktopState {
     grants: Mutex<GrantStore>,
@@ -277,6 +291,67 @@ fn cache_clear(app: tauri::AppHandle) -> Result<(), BridgeError> {
     Ok(())
 }
 
+/// The target triple-ish key used in update manifests ("windows-x86_64", "macos-aarch64"...).
+fn desktop_target() -> String {
+    let os = match std::env::consts::OS {
+        "windows" => "windows",
+        "macos" => "macos",
+        "linux" => "linux",
+        other => other,
+    };
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => "x86_64",
+        "aarch64" => "aarch64",
+        other => other,
+    };
+    format!("{}-{}", os, arch)
+}
+
+#[derive(Serialize)]
+struct AppVersionResponse {
+    version: String,
+    target: String,
+    platform: String,
+}
+
+#[tauri::command]
+fn app_version() -> AppVersionResponse {
+    AppVersionResponse {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        target: desktop_target(),
+        platform: std::env::consts::OS.to_string(),
+    }
+}
+
+/// Verifies a detached minisign signature over an update manifest and resolves the installer
+/// entry for this desktop target. Fails closed when no public key was pinned at build time.
+#[tauri::command]
+fn verify_update_manifest(manifest: String, signature: String) -> Result<VerifiedUpdate, BridgeError> {
+    let key = UPDATE_PUBLIC_KEY.trim();
+    if key.is_empty() {
+        return Err(BridgeError::new(
+            "UPDATE_KEY_MISSING",
+            "update public key was not pinned at build time (ACME_UPDATE_PUBLIC_KEY)",
+        ));
+    }
+    Ok(verify_manifest(&manifest, &signature, key, &desktop_target(), env!("CARGO_PKG_VERSION"))?)
+}
+
+/// Streams a granted installer file through SHA-256 and checks it against the size and digest
+/// pinned in the signed manifest. Only files the user granted through the native picker resolve.
+#[tauri::command]
+fn verify_granted_update_artifact(
+    app: tauri::AppHandle,
+    path: String,
+    expected_sha256: String,
+    expected_size: u64,
+) -> Result<VerifiedArtifact, BridgeError> {
+    let state = state_of(&app)?;
+    let grants = state.grants.lock().map_err(|_| BridgeError::new("LOCKED", "grant store is busy"))?;
+    let resolved = grants.resolve(Path::new(&path))?;
+    Ok(verify_artifact_file(&resolved, &expected_sha256, expected_size)?)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -323,6 +398,9 @@ pub fn run() {
             cache_clear,
             instance_get,
             instance_set,
+            app_version,
+            verify_update_manifest,
+            verify_granted_update_artifact,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Acme AI Studio desktop shell");

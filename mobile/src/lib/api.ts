@@ -1,4 +1,5 @@
 import { ApiError, apiErrorFromResponse } from './errors';
+import type { HealthLive } from './appUpdate';
 import type {
   CreateReviewAnnotationResult, DecideReviewResult, MeEnvelope, NotificationList, PairingClaimResult,
   Project, ProShotList, ProjectReviewState, UploadCompleteResult, UploadPartResult, UploadSession,
@@ -67,6 +68,11 @@ export function createApiClient(options: ApiClientOptions) {
   }
 
   return {
+    /** P4-05: public liveness probe carrying the server version and client update policy. */
+    healthLive(): Promise<HealthLive> {
+      return request<HealthLive>('/health/live', { anonymous: true });
+    },
+
     /** Validates the instance and exchanges the one-time code for a session. No bearer is sent. */
     claimPairing(input: { code: string; deviceName?: string; platform?: 'ios' | 'android' | 'other' }): Promise<PairingClaimResult> {
       return request<PairingClaimResult>('/v1/auth/pairing/claim', { method: 'POST', body: input, anonymous: true });

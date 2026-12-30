@@ -358,3 +358,71 @@ test('P4-04 recovery: snapshots round-trip per project and reject foreign or cor
   assert.equal(snapshot.snapshotFileKey('../../etc/passwd'), '______etc_passwd');
   assert.equal(snapshot.snapshotFileKey(''), 'project');
 });
+
+test('P4-05 draft queue: detach/attach discards in-flight loads, stale sync results and late saves', async () => {
+  const stored = new Map();
+  const makeStorage = (user, gate) => ({
+    loads: 0,
+    saves: [],
+    async load() {
+      this.loads += 1;
+      if (gate !== undefined) await gate;
+      return drafts.decodeDrafts(stored.get(user) ?? null);
+    },
+    async save(list) {
+      this.saves.push(list.map((d) => d.id));
+      stored.set(user, drafts.encodeDrafts(list));
+    },
+  });
+
+  // User A's draft is on disk; sign-out and user B sign-in happen while A's load is pending.
+  stored.set('uA', drafts.encodeDrafts([annotation({ id: 'a-1' })]));
+  let releaseLoad;
+  const loadGate = new Promise((resolve) => { releaseLoad = resolve; });
+  const storeA = makeStorage('uA', loadGate);
+  const storeB = makeStorage('uB');
+  const q = new queue.DraftQueue(storeB);
+  await q.ensureLoaded();
+  const pendingAttach = q.attach(storeA);
+  q.detach();
+  await q.attach(storeB);
+  releaseLoad();
+  assert.deepEqual(await pendingAttach, [], 'a load that resolves after detach returns nothing');
+  assert.equal(q.list().length, 0, 'the stale load never resurrects the previous user draft');
+  assert.equal(storeA.saves.length, 0, 'no write lands in the previous user storage after detach');
+  assert.ok(storeA.loads === 1 && storeB.loads >= 1);
+
+  // A save chained before an attachment was already bound to the old user storage: even if the
+  // queue is re-attached before it runs, it must never write into the new user's file.
+  const storeOld = makeStorage('old');
+  const storeNew = makeStorage('new');
+  const q2 = new queue.DraftQueue(storeOld);
+  await q2.ensureLoaded();
+  const enqueuePromise = q2.enqueue(annotation({ id: 'old-1' }));
+  await q2.attach(storeNew);
+  await enqueuePromise;
+  assert.deepEqual(storeOld.saves, [['old-1']], 'the pending write still targets the old user file');
+  assert.equal(storeNew.saves.length, 0, 'the new user file never receives the old draft');
+  assert.equal(q2.list().length, 0);
+
+  // Sign-out while a sync is in flight: the late result is ignored and not persisted.
+  let releaseSync;
+  const syncGate = new Promise((resolve) => { releaseSync = resolve; });
+  const slowApi = fakeApi({
+    reviewState: async () => { await syncGate; return reviewState(1, null); },
+    annotate: async () => ({ annotation: { id: 'x' }, notificationIds: [], replayed: false }),
+    decide: async () => { throw new Error('unused'); },
+  });
+  await q.ensureLoaded();
+  await q.enqueue(annotation({ id: 'b-1' }));
+  const qSavesBefore = storeB.saves.length;
+  const syncPromise = q.sync(slowApi);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  q.detach();
+  releaseSync();
+  const summary = await syncPromise;
+  assert.equal(summary.accepted, 0);
+  assert.equal(summary.drafts.length, 0);
+  assert.equal(q.list().length, 0, 'a stale sync does not repopulate the queue after detach');
+  assert.equal(storeB.saves.length, qSavesBefore, 'a stale sync never persists after detach');
+});

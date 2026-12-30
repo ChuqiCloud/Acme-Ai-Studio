@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type JSX } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, ApiError, currentToken, setApiBaseUrl, setToken } from './lib/api';
+import { api, ApiError, currentToken, setApiBaseUrl, setToken, setUnauthorizedHandler } from './lib/api';
 import { useStudio } from './state/store';
 import { Login } from './components/Login';
 import { ChatPanel } from './components/ChatPanel';
@@ -18,7 +18,8 @@ import { ProWorkspace } from './components/ProWorkspace';
 import { CutWorkspace } from './components/CutWorkspace';
 import { DesktopPanel } from './components/DesktopPanel';
 import { PairingDialog } from './components/PairingDialog';
-import { desktopAvailable, instanceGet } from './lib/desktop';
+import { cacheClear, desktopAvailable, instanceGet } from './lib/desktop';
+import { WEB_APP_VERSION, evaluateUpdatePolicy, parseHealthLive, type UpdateAssessment } from './lib/appVersion';
 import { money } from './lib/format';
 import { onTablistKeyDown } from './lib/tablist';
 import { mediaCache } from './lib/mediaCache';
@@ -50,6 +51,25 @@ export function App(): JSX.Element {
   // The Tauri shell exposes __TAURI_INTERNALS__ before React mounts; a normal browser stays false
   // and never sees the desktop panel tab.
   const [desktop] = useState<boolean>(() => desktopAvailable());
+  const [update, setUpdate] = useState<UpdateAssessment | null>(null);
+  const [updateDismissed, setUpdateDismissed] = useState<boolean>(false);
+
+  // P4-05 credential revocation: a 401 on a request that used the current token means the session
+  // was revoked server-side. Drop local state so the shell lands on the login form, clear cached
+  // media, and wipe the desktop disk cache; stale 401s from an earlier token are ignored.
+  useEffect(() => {
+    setUnauthorizedHandler((tokenUsed) => {
+      if (currentToken() !== tokenUsed) return;
+      setToken(null);
+      mediaCache.clear();
+      queryClient.clear();
+      setSession(null);
+      setUpdate(null);
+      setUpdateDismissed(false);
+      if (desktop) void cacheClear().catch(() => undefined);
+    });
+    return () => { setUnauthorizedHandler(null); };
+  }, [desktop, queryClient, setSession]);
 
   // The desktop shell persists the instance base URL in Rust; restore it before any request is
   // made so a stored session revalidates against the right instance (a no-op in a browser).
@@ -69,6 +89,23 @@ export function App(): JSX.Element {
     return () => { alive = false; };
   }, [desktop]);
 
+  // P4-05 update policy: GET /health/live advertises the server version and the per-channel
+  // policy. A client below minVersion must upgrade; below latestVersion gets a dismissible notice.
+  useEffect(() => {
+    if (!instanceReady) return;
+    let alive = true;
+    api.healthLive()
+      .then((raw) => {
+        if (!alive) return;
+        const health = parseHealthLive(raw);
+        setUpdate(health === null ? null : evaluateUpdatePolicy(WEB_APP_VERSION, health.clientPolicy?.desktop));
+      })
+      .catch(() => {
+        if (alive) setUpdate(null);
+      });
+    return () => { alive = false; };
+  }, [instanceReady, session?.token]);
+
   // A stored bearer token is revalidated before the app trusts it: a revoked session must land on
   // the login form rather than a shell that fails every request.
   useEffect(() => {
@@ -84,12 +121,17 @@ export function App(): JSX.Element {
       .catch((error: unknown) => {
         if (!alive) return;
         setToken(null);
-        if (error instanceof ApiError && error.status !== 401) setBootError(error.message);
+        if (error instanceof ApiError && error.status === 401) {
+          mediaCache.clear();
+          queryClient.clear();
+        } else if (error instanceof ApiError) {
+          setBootError(error.message);
+        }
       });
     return () => {
       alive = false;
     };
-  }, [instanceReady, setSession]);
+  }, [instanceReady, queryClient, setSession]);
 
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects, enabled: session !== null });
 
@@ -160,13 +202,42 @@ export function App(): JSX.Element {
     mediaCache.clear();
     setSession(null);
     queryClient.clear();
+    setUpdate(null);
+    setUpdateDismissed(false);
+    if (desktop) await cacheClear().catch(() => undefined);
   }
+
+  const updateBanner = update === null || update.state === 'ok' || (update.state === 'optional' && updateDismissed) ? null : (
+    <div
+      className={update.state === 'required' ? 'updatebanner required' : 'updatebanner'}
+      role={update.state === 'required' ? 'alert' : 'status'}
+      aria-label="客户端更新"
+    >
+      <div className="updatecopy">
+        <b>{update.state === 'required' ? '需要升级客户端' : '有新版本可用'}</b>
+        <span>
+          {update.state === 'required'
+            ? '当前版本 ' + update.currentVersion + ' 低于最低支持版本 ' + (update.minVersion ?? '') + '，请升级后继续使用。'
+            : '当前版本 ' + update.currentVersion + '，最新版本 ' + (update.latestVersion ?? '') + '。'}
+        </span>
+      </div>
+      <div className="updateactions">
+        {update.downloadUrl === null ? null : (
+          <a className="updatebtn" href={update.downloadUrl} target="_blank" rel="noreferrer">前往下载</a>
+        )}
+        {update.state === 'optional' ? (
+          <button type="button" className="link" onClick={() => setUpdateDismissed(true)}>知道了</button>
+        ) : null}
+      </div>
+    </div>
+  );
 
   if (session === null) {
     return (
       <>
         {bootError === null ? null : <p className="error boot" role="alert">{bootError}</p>}
         <Login />
+        {updateBanner}
       </>
     );
   }
@@ -178,6 +249,7 @@ export function App(): JSX.Element {
 
   if (showHome) {
     return (
+      <>
       <div className="shell homeshell">
         <header className="topbar">
           <div className="brand"><span className="mark" aria-hidden="true" />Acme AI Studio</div>
@@ -205,6 +277,8 @@ export function App(): JSX.Element {
           <ProjectHome />
         </main>
       </div>
+      {updateBanner}
+      </>
     );
   }
 
@@ -222,6 +296,7 @@ export function App(): JSX.Element {
   );
 
   return (
+    <>
     <div className="shell">
       <header className="topbar">
         <div className="brand"><span className="mark" aria-hidden="true" />Acme AI Studio</div>
@@ -381,5 +456,7 @@ export function App(): JSX.Element {
         )}
       </main>
     </div>
+    {updateBanner}
+    </>
   );
 }

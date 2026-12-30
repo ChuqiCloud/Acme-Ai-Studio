@@ -65,6 +65,31 @@ export interface DesktopListing {
   entries: DesktopGrantEntry[];
 }
 
+/** P4-05: desktop shell version and update target reported by the Rust command `app_version`. */
+export interface DesktopAppVersion {
+  version: string;
+  target: string;
+  platform: string;
+}
+
+/** Mirrors `VerifiedUpdate` from `acme_desktop_core::update` (snake_case fields cross IPC verbatim). */
+export interface DesktopUpdateVerification {
+  current_version: string;
+  target: string;
+  version: string;
+  notes: string;
+  pub_date: string | null;
+  update_available: boolean;
+  url: string;
+  sha256: string;
+  size: number;
+}
+
+export interface DesktopVerifiedArtifact {
+  sha256: string;
+  size: number;
+}
+
 /** Stable error thrown by bridge commands and by the upload driver. */
 export class DesktopBridgeError extends Error {
   readonly code: string;
@@ -134,6 +159,19 @@ export function desktopErrorText(error: unknown): string {
       case 'WRITE_VERIFICATION_FAILED': return '写入后回读的校验值不一致，导出结果不可信。';
       case 'INVALID_BASE64': return '内容不是有效的 base64。';
       case 'CANCELLED': return '已取消。';
+      case 'UPDATE_KEY_MISSING': return '桌面端构建时未固定更新公钥（ACME_UPDATE_PUBLIC_KEY），无法验证更新清单。';
+      case 'UPDATE_KEY_INVALID': return '更新公钥格式无效。';
+      case 'UPDATE_KEY_MISMATCH': return '更新清单签名来自其他密钥，已拒绝。';
+      case 'UPDATE_SIGNATURE_INVALID': return '更新清单签名无效，文件可能已被篡改。';
+      case 'UPDATE_MANIFEST_INVALID': return '更新清单格式无效。';
+      case 'UPDATE_MANIFEST_TOO_LARGE': return '更新清单文件过大。';
+      case 'UPDATE_VERSION_INVALID': return '更新清单里的版本号无效。';
+      case 'UPDATE_PLATFORM_UNSUPPORTED': return '更新清单没有适用于当前平台的安装包。';
+      case 'UPDATE_ARTIFACT_INVALID': return '安装包声明的大小或校验值无效。';
+      case 'UPDATE_ARTIFACT_TOO_LARGE': return '安装包超过允许的大小上限。';
+      case 'UPDATE_ARTIFACT_SIZE_MISMATCH': return '安装包大小与已签名清单不一致，已拒绝。';
+      case 'UPDATE_ARTIFACT_HASH_MISMATCH': return '安装包 SHA-256 与已签名清单不一致，已拒绝。';
+      case 'UPDATE_IO': return '无法读取安装包文件。';
       default: return error.message;
     }
   }
@@ -230,4 +268,23 @@ export function cacheStats(): Promise<DesktopCacheStats> {
 
 export function cacheClear(): Promise<void> {
   return call<void>('cache_clear');
+}
+
+// ---- version and signed updates (P4-05) ----
+
+export function appVersion(): Promise<DesktopAppVersion> {
+  return call<DesktopAppVersion>('app_version');
+}
+
+/**
+ * Verifies a detached minisign signature over an update manifest using the public key pinned in
+ * the Rust build, then resolves the installer entry for this desktop target.
+ */
+export function verifyUpdateManifest(manifest: string, signature: string): Promise<DesktopUpdateVerification> {
+  return call<DesktopUpdateVerification>('verify_update_manifest', { manifest, signature });
+}
+
+/** Streams a granted installer file through SHA-256 and checks it against the signed manifest. */
+export function verifyGrantedUpdateArtifact(path: string, expectedSha256: string, expectedSize: number): Promise<DesktopVerifiedArtifact> {
+  return call<DesktopVerifiedArtifact>('verify_granted_update_artifact', { path, expectedSha256, expectedSize });
 }

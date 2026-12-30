@@ -1,5 +1,5 @@
 import { buildApp } from './app.js';
-import { loadConfig } from './config.js';
+import { loadConfig, SERVER_VERSION } from './config.js';
 import { createPostgresDatabase } from './db/postgres.js';
 import { createSqliteDatabase } from './db/sqlite.js';
 import { createLocalMediaStore } from './media/store.js';
@@ -19,6 +19,8 @@ const mediaStore = createLocalMediaStore(config.mediaStorageDir);
 const secretBox = createSecretBoxFromEnv();
 
 const app = buildApp({
+  version: SERVER_VERSION,
+  clientPolicy: config.clientPolicy,
   logLevel: config.logLevel,
   database,
   mediaStore,

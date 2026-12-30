@@ -83,3 +83,25 @@ test('P4-03 api client: errors become ApiError and a 401 on an authenticated cal
 function userAgentHeaderOf(call) {
   return call.init.headers.authorization;
 }
+
+test('P4-05 api client: healthLive is anonymous and a 401 on it never expires the session', async () => {
+  let expired = 0;
+  let failHealth = false;
+  const fake = fakeFetch((url) => {
+    if (url.endsWith('/health/live')) {
+      if (failHealth) return { status: 401, body: JSON.stringify({ error: { code: 'UNAUTHORIZED', message: 'x', requestId: 'r1' } }) };
+      return { status: 200, body: JSON.stringify({ status: 'ok', version: '0.1.0', clientPolicy: { mobile: { minVersion: '0.2.0' } } }) };
+    }
+    return { status: 200, body: '{}' };
+  });
+  const client = apiModule.createApiClient({ baseUrl: 'https://studio.example', token: () => 'tok', fetchImpl: fake.fetchImpl, onUnauthorized: () => { expired += 1; } });
+  const health = await client.healthLive();
+  assert.equal(health.status, 'ok');
+  assert.equal(health.version, '0.1.0');
+  assert.equal(health.clientPolicy.mobile.minVersion, '0.2.0');
+  assert.equal(fake.calls[0].url, 'https://studio.example/health/live');
+  assert.equal(fake.calls[0].init.headers.authorization, undefined, 'the health probe never carries the bearer');
+  failHealth = true;
+  await assert.rejects(() => client.healthLive(), (error) => error instanceof errors.ApiError && error.status === 401);
+  assert.equal(expired, 0, 'an anonymous 401 never expires the session');
+});

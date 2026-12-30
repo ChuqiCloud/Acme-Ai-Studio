@@ -6,4 +6,5 @@
 pub mod cache;
 pub mod grants;
 pub mod handoff;
+pub mod update;
 pub mod upload;

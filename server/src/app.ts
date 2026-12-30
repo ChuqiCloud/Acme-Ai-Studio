@@ -4,6 +4,7 @@ import type { Database } from './db/database.js';
 import type { MediaStore } from './media/store.js';
 import type { SecretBox } from './secrets.js';
 import { createSecretBoxFromEnv } from './secrets.js';
+import { SERVER_VERSION, type ClientPolicy } from './config.js';
 import { ApiError, errorBody, statusFor } from './errors.js';
 import { DomainError } from './domain/errors.js';
 import { REDACT_PATHS, scrub, scrubText } from './logging.js';
@@ -17,6 +18,8 @@ export type DatabaseCheck = () => Promise<'ok' | 'unavailable'>;
 
 export interface AppOptions {
   version?: string;
+  /** P4-05: minimum/latest client versions advertised to desktop and mobile through /health/live. */
+  clientPolicy?: ClientPolicy | undefined;
   logLevel?: string;
   /** When omitted, /health/ready reports database: 'not_configured' and the API still starts. */
   checkDatabase?: DatabaseCheck;
@@ -40,7 +43,7 @@ export interface AppOptions {
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
 
 export function buildApp(options: AppOptions = {}): FastifyInstance {
-  const version = options.version ?? '0.1.0';
+  const version = options.version ?? SERVER_VERSION;
   const sink = options.logSink ?? { write: (line: string) => { process.stdout.write(line); } };
   const loggerOptions = {
     level: options.logLevel ?? 'info',
@@ -112,7 +115,12 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     reply.code(404).send(errorBody('NOT_FOUND', 'route not found', String(request.id)));
   });
 
-  app.get('/health/live', async (request) => ({ status: 'ok' as const, requestId: String(request.id) }));
+  app.get('/health/live', async (request) => ({
+    status: 'ok' as const,
+    version,
+    requestId: String(request.id),
+    ...(options.clientPolicy === undefined ? {} : { clientPolicy: options.clientPolicy }),
+  }));
 
   app.get('/health/ready', async (request, reply) => {
     const requestId = String(request.id);

@@ -36,3 +36,16 @@ export async function saveReviewSnapshot(projectId: string, state: ProjectReview
     // Snapshot persistence is best-effort; a failure must not interrupt review.
   }
 }
+
+/**
+ * P4-05 credential revocation / sign-out: removes every cached review snapshot so a shared
+ * device keeps no traces of the previous reviewer's projects. Best-effort by design.
+ */
+export async function clearReviewSnapshots(): Promise<void> {
+  try {
+    const dir = new Directory(Paths.document, SNAPSHOT_DIR);
+    if (dir.exists) dir.delete();
+  } catch {
+    // Cleanup is best-effort; sign-out must still complete.
+  }
+}

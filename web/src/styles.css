@@ -695,3 +695,16 @@ button, .modeswitch button, .presetbtn, input, select, textarea { touch-action: 
   .pairingcode { font-size: 26px; }
 }
 
+/* ---- P4-05 client update notice and credential revocation ---- */
+.updatebanner { position: fixed; right: 18px; bottom: 18px; z-index: 60; max-width: min(460px, calc(100vw - 24px)); display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 10px; padding: 12px 14px; box-shadow: 0 10px 30px rgba(0, 0, 0, .35); font-size: 12px; }
+.updatebanner.required { border-left-color: var(--hot); }
+.updatecopy { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1 1 220px; }
+.updatecopy b { font-size: 13px; }
+.updatecopy span { color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; }
+.updateactions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.updatebtn { display: inline-flex; align-items: center; justify-content: center; padding: 6px 12px; border-radius: 7px; background: var(--accent); color: #1a1206; font-size: 12px; font-weight: 600; text-decoration: none; white-space: nowrap; }
+.updatebtn:hover { filter: brightness(1.06); }
+@media (max-width: 640px) {
+  .updatebanner { left: 12px; right: 12px; bottom: 12px; max-width: none; }
+}
+

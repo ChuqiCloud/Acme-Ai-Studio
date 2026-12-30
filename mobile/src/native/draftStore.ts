@@ -12,22 +12,28 @@ import { decodeDrafts, encodeDrafts, type ReviewDraft } from '../lib/offlineDraf
 
 const DRAFT_DIR = 'acme-review-drafts';
 
-function safeUserKey(userId: string): string {
-  const cleaned = userId.replace(/[^A-Za-z0-9_-]/g, '_');
-  return cleaned.length > 0 ? cleaned.slice(0, 80) : 'anonymous';
+function safeKey(value: string, fallback: string): string {
+  const cleaned = value.replace(/[^A-Za-z0-9_-]/g, '_');
+  return cleaned.length > 0 ? cleaned.slice(0, 40) : fallback;
 }
 
-function draftsFile(userId: string): File {
+// Drafts are scoped by instance AND user: two instances can hand out the same user id, and a
+// shared phone must never file one instance's drafts under another's reviewer.
+function draftsFile(userId: string, instanceUrl: string | undefined): File {
   const dir = new Directory(Paths.document, DRAFT_DIR);
   if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
-  return new File(dir, 'drafts-' + safeUserKey(userId) + '.json');
+  const userKey = safeKey(userId, 'anonymous');
+  const name = instanceUrl === undefined || instanceUrl.length === 0
+    ? 'drafts-' + userKey + '.json'
+    : 'drafts-' + safeKey(instanceUrl, 'instance') + '-' + userKey + '.json';
+  return new File(dir, name);
 }
 
-export function nativeDraftStoreFor(userId: string): DraftQueueStorage {
+export function nativeDraftStoreFor(userId: string, instanceUrl?: string): DraftQueueStorage {
   return {
     async load(): Promise<ReviewDraft[]> {
       try {
-        const file = draftsFile(userId);
+        const file = draftsFile(userId, instanceUrl);
         if (!file.exists) return [];
         return decodeDrafts(await file.text());
       } catch {
@@ -36,7 +42,7 @@ export function nativeDraftStoreFor(userId: string): DraftQueueStorage {
     },
     async save(drafts: ReviewDraft[]): Promise<void> {
       try {
-        const file = draftsFile(userId);
+        const file = draftsFile(userId, instanceUrl);
         if (!file.exists) file.create({ intermediates: true, overwrite: true });
         await file.write(encodeDrafts(drafts));
       } catch {

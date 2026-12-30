@@ -1,0 +1,17 @@
+{
+  "version": "0.2.0",
+  "notes": "修复审片同步并改进日志脱敏",
+  "pub_date": "2026-12-30T08:00:00Z",
+  "platforms": {
+    "windows-x86_64": {
+      "url": "https://studio.example/downloads/AcmeAIStudio_0.2.0_x64-setup.exe",
+      "sha256": "537f4c895e4640352f071d7afadfda1e9ddb50bc9a9f518eebdc76e488e76fdd",
+      "size": 20
+    },
+    "linux-x86_64": {
+      "url": "https://studio.example/downloads/AcmeAIStudio_0.2.0_amd64.deb",
+      "sha256": "537f4c895e4640352f071d7afadfda1e9ddb50bc9a9f518eebdc76e488e76fdd",
+      "size": 20
+    }
+  }
+}

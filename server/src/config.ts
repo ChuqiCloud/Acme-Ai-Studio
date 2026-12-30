@@ -15,6 +15,18 @@ export interface WorkerConfig {
   leaseMs: number;
 }
 
+/** P4-05 update policy for one client channel; every field is optional and omitted when unset. */
+export interface ClientChannelPolicy {
+  minVersion?: string;
+  latestVersion?: string;
+  downloadUrl?: string;
+}
+
+export interface ClientPolicy {
+  desktop?: ClientChannelPolicy;
+  mobile?: ClientChannelPolicy;
+}
+
 export interface Config {
   host: string;
   port: number;
@@ -22,8 +34,11 @@ export interface Config {
   database: DatabaseConfig;
   mediaStorageDir: string;
   worker: WorkerConfig;
+  /** Advertised on GET /health/live; undefined when no client policy environment variable is set. */
+  clientPolicy: ClientPolicy | undefined;
 }
 
+export const SERVER_VERSION = '0.1.0';
 export const DEFAULT_SQLITE_PATH = '.studio/acme.sqlite';
 export const DEFAULT_MEDIA_STORAGE_DIR = '.studio/media';
 /** Upload parts arrive base64 in JSON; one 4 MiB part is ~5.6 MiB of base64 plus the envelope. */
@@ -46,6 +61,40 @@ function normalizeSqlitePath(raw: string | undefined): string {
   // sqlite://./dev.db -> ./dev.db ; sqlite:///tmp/x.db -> /tmp/x.db
   const withoutSlashes = trimmed.startsWith('//') ? trimmed.slice(2) : trimmed;
   return withoutSlashes.length === 0 ? DEFAULT_SQLITE_PATH : withoutSlashes;
+}
+
+const CLIENT_VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+
+function clientVersion(value: string | undefined): string | undefined {
+  const trimmed = (value ?? '').trim();
+  return CLIENT_VERSION_PATTERN.test(trimmed) ? trimmed : undefined;
+}
+
+function clientDownloadUrl(value: string | undefined): string | undefined {
+  const trimmed = (value ?? '').trim();
+  if (trimmed.length === 0 || /[\s\u0000-\u001f]/.test(trimmed)) return undefined;
+  return /^https?:\/\//i.test(trimmed) ? trimmed : undefined;
+}
+
+function channelPolicy(env: NodeJS.ProcessEnv, channel: 'DESKTOP' | 'MOBILE'): ClientChannelPolicy | undefined {
+  const minVersion = clientVersion(env['ACME_MIN_' + channel + '_VERSION']);
+  const latestVersion = clientVersion(env['ACME_LATEST_' + channel + '_VERSION']);
+  const downloadUrl = clientDownloadUrl(env['ACME_DOWNLOAD_' + channel + '_URL']);
+  const policy: ClientChannelPolicy = {};
+  if (minVersion !== undefined) policy.minVersion = minVersion;
+  if (latestVersion !== undefined) policy.latestVersion = latestVersion;
+  if (downloadUrl !== undefined) policy.downloadUrl = downloadUrl;
+  return Object.keys(policy).length === 0 ? undefined : policy;
+}
+
+/** P4-05: malformed versions or non-http(s) download links are ignored, never advertised. */
+function parseClientPolicy(env: NodeJS.ProcessEnv): ClientPolicy | undefined {
+  const desktop = channelPolicy(env, 'DESKTOP');
+  const mobile = channelPolicy(env, 'MOBILE');
+  const policy: ClientPolicy = {};
+  if (desktop !== undefined) policy.desktop = desktop;
+  if (mobile !== undefined) policy.mobile = mobile;
+  return Object.keys(policy).length === 0 ? undefined : policy;
 }
 
 /**
@@ -76,6 +125,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     logLevel: env.LOG_LEVEL ?? 'info',
     database,
     mediaStorageDir: env.MEDIA_STORAGE_DIR && env.MEDIA_STORAGE_DIR.trim().length > 0 ? env.MEDIA_STORAGE_DIR.trim() : DEFAULT_MEDIA_STORAGE_DIR,
+    clientPolicy: parseClientPolicy(env),
     worker: {
       // A worker is opt-in: without a vendor base URL there is nothing it could safely submit to,
       // and a stray instance must never claim a job it cannot finish.

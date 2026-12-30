@@ -16,11 +16,17 @@ export interface DraftQueueStorage {
   save(drafts: ReviewDraft[]): Promise<void>;
 }
 
+const inertStorage: DraftQueueStorage = {
+  async load(): Promise<ReviewDraft[]> { return []; },
+  async save(): Promise<void> { /* no-op once detached */ },
+};
+
 export class DraftQueue {
   private storage: DraftQueueStorage;
   private drafts: ReviewDraft[] = [];
   private loaded = false;
   private loading: Promise<ReviewDraft[]> | null = null;
+  private generation = 0;
   private readonly listeners = new Set<(drafts: ReviewDraft[]) => void>();
   private saving: Promise<void> = Promise.resolve();
 
@@ -33,6 +39,7 @@ export class DraftQueue {
    * dropped first so they can never leak across accounts on a shared device.
    */
   async attach(storage: DraftQueueStorage): Promise<ReviewDraft[]> {
+    this.generation += 1;
     this.storage = storage;
     this.drafts = [];
     this.loaded = false;
@@ -41,8 +48,14 @@ export class DraftQueue {
     return this.ensureLoaded();
   }
 
-  /** Drops the in-memory queue (sign-out); it is reloaded from storage on the next sign-in. */
+  /**
+   * Drops the in-memory queue (sign-out); it is reloaded from storage on the next sign-in.
+   * The storage is swapped for an inert one so late writes can never land in the old user's
+   * file, and bumping the generation makes any in-flight load or sync discard its result.
+   */
   detach(): void {
+    this.generation += 1;
+    this.storage = inertStorage;
     this.drafts = [];
     this.loaded = false;
     this.loading = null;
@@ -52,9 +65,13 @@ export class DraftQueue {
   async ensureLoaded(): Promise<ReviewDraft[]> {
     if (this.loaded) return this.drafts;
     if (this.loading !== null) return this.loading;
-    this.loading = (async () => {
+    const generation = this.generation;
+    const storage = this.storage;
+    const loading = (async () => {
       try {
-        const stored = await this.storage.load();
+        const stored = await storage.load();
+        // A load that resolves after attach/detach/hydrate belongs to a previous user.
+        if (generation !== this.generation) return [];
         // Keep anything enqueued while loading was in flight after the stored queue.
         const merged = [...stored];
         for (const d of this.drafts) {
@@ -62,12 +79,15 @@ export class DraftQueue {
         }
         this.drafts = merged;
       } finally {
-        this.loaded = true;
-        this.loading = null;
+        if (generation === this.generation) {
+          this.loaded = true;
+          this.loading = null;
+        }
       }
       return this.drafts;
     })();
-    return this.loading;
+    this.loading = loading;
+    return loading;
   }
 
   list(): ReviewDraft[] {
@@ -89,8 +109,11 @@ export class DraftQueue {
   }
 
   private persist(): Promise<void> {
+    // Capture the storage now: a save chained behind an earlier write must still target the
+    // user whose draft it is, even if the queue was detached or re-attached in the meantime.
+    const storage = this.storage;
     const payload = this.drafts.slice();
-    this.saving = this.saving.then(() => this.storage.save(payload)).catch(() => undefined);
+    this.saving = this.saving.then(() => storage.save(payload)).catch(() => undefined);
     return this.saving;
   }
 
@@ -143,6 +166,8 @@ export class DraftQueue {
 
   /** Accepts an encoded queue (e.g. restored by the caller before the first ensureLoaded). */
   hydrate(raw: string | null): void {
+    this.generation += 1;
+    this.loading = null;
     this.drafts = decodeDrafts(raw);
     this.loaded = true;
     this.emit();
@@ -153,8 +178,13 @@ export class DraftQueue {
    * for per-draft failures: they end up as conflict/failed/pending in the returned summary.
    */
   async sync(api: DraftSyncApiPort, options: { projectId?: string } = {}): Promise<DraftSyncSummary> {
+    const generation = this.generation;
+    const empty: DraftSyncSummary = { accepted: 0, replayed: 0, conflicts: 0, failed: 0, pending: 0, drafts: [] };
     await this.ensureLoaded();
+    if (generation !== this.generation) return empty;
     const summary = await syncDrafts(this.drafts, api, options);
+    // A sync that finishes after sign-out / user switch must not overwrite the new queue.
+    if (generation !== this.generation) return empty;
     this.drafts = summary.drafts;
     this.emit();
     await this.persist();
