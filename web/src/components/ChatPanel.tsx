@@ -4,6 +4,7 @@ import { api, ApiError } from '../lib/api';
 import { shortTime } from '../lib/format';
 import { useConversationEvents, useMessages } from '../lib/useConversation';
 import type { PlanningEnvelope, Turn } from '../lib/types';
+import { createChatClientIdStore } from '../lib/chatClientId';
 
 interface ChatPanelProps {
   conversationId: string;
@@ -25,11 +26,13 @@ export function ChatPanel({ conversationId, planning }: ChatPanelProps): JSX.Ele
   const [turnError, setTurnError] = useState<string | null>(null);
   const stream = useConversationEvents(conversationId, activeTurn);
   const bottom = useRef<HTMLDivElement>(null);
+  const clientIdsRef = useRef(createChatClientIdStore());
   const closed = planning !== undefined && (!planning.agentEnabled || !planning.subscription.paidAllowed || !planning.conversationBudget.allowed);
 
   const send = useMutation({
-    mutationFn: async (text: string) => api.sendMessage(conversationId, clientMessageId(), text),
-    onSuccess: () => {
+    mutationFn: async (text: string) => api.sendMessage(conversationId, clientIdsRef.current.idFor(conversationId, text), text),
+    onSuccess: (_data, text) => {
+      clientIdsRef.current.ack(conversationId, text);
       setDraft('');
       setActiveTurn(true);
       setTurnError(null);
@@ -176,10 +179,3 @@ export function ChatPanel({ conversationId, planning }: ChatPanelProps): JSX.Ele
   );
 }
 
-let counter = 0;
-
-/** A stable idempotency key per send: a retry of the same click must not create a second turn. */
-function clientMessageId(): string {
-  counter += 1;
-  return 'web-' + Date.now().toString(36) + '-' + counter.toString(36);
-}
