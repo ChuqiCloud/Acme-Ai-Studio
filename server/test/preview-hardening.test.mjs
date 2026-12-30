@@ -969,6 +969,37 @@ test('crash recovery LIMIT 200 is not starved by already-registered non-batch di
   }
 });
 
+test('poll congestion backoff: HTTP 429 Retry-After delays next poll rather than hammering vendor', async () => {
+  const ctx = await setupAuthedApp();
+  const { db, inject, secretBox, mediaStore, cleanup } = ctx;
+  try {
+    const pid = (await inject({ method: 'POST', url: '/v1/projects', payload: { name: '429退避', template: 'brand_film' } })).json().id;
+    const ch = await seedChannel(inject, { protocol: 'xai_video', baseUrl: 'https://creative.tokenfree.dev' });
+    let polls = 0;
+    const fakeFetch = async (url, init) => {
+      if ((init?.method ?? 'GET') === 'POST') return new Response(JSON.stringify({ request_id: 'mtask_429' }), { status: 200, headers: { 'content-type': 'application/json' } });
+      polls += 1;
+      if (polls === 1) {
+        return new Response(JSON.stringify({ error: { type: 'upstream_error', message: '当前服务拥挤，请重试。' } }), { status: 429, headers: { 'content-type': 'application/json', 'retry-after': '12' } });
+      }
+      return new Response(JSON.stringify({ status: 'pending', progress: 50 }), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+    const adapter = createGrokVideoAdapter({ database: db, secretBox, fetchImpl: fakeFetch });
+    const worker = new JobWorker({ database: db, workerId: 'w-429', adapter, mediaStore, pollDelayMs: 0, pollBackoffMs: 100, pollJitterRatio: 0, leaseMs: 60_000 });
+    const enq = await enqueueJob(db, { projectId: pid, channelId: ch.id, kind: 'video.generate', idempotencyKey: 'k-429-poll', payload: { operation: 'video.generate', model: 'grok-imagine-video-1.5', prompt: 'x' } });
+    await tickUntilJobState(worker, db, enq.job.id, ['accepted']);
+    const before = Date.now();
+    await db.query('UPDATE job SET next_run_at = ? WHERE id = ?', [new Date(before - 1000).toISOString(), enq.job.id]);
+    await worker.tick();
+    const j = await getJobRecord(db, enq.job.id);
+    assert.equal(j.state, 'accepted');
+    const delayMs = Date.parse(j.nextRunAt) - before;
+    assert.ok(delayMs >= 10_000, 'next poll respects Retry-After: 12 (delayMs=' + delayMs + ')');
+  } finally {
+    await cleanup();
+  }
+});
+
 // PostgreSQL-only concurrency regression (executed in CI with DATABASE_URL).
 const pgUrl = process.env.DATABASE_URL && !/^sqlite:/i.test(process.env.DATABASE_URL) ? process.env.DATABASE_URL : undefined;
 test('postgres: concurrent freezeJobPricing and direct job cost settlement never race or double-book', { skip: !pgUrl }, async () => {

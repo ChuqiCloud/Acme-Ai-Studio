@@ -164,7 +164,9 @@ export function createGrokVideoAdapter(options: VideoAdapterOptions): VendorAdap
         const err = nestedError(body);
         return { kind: 'failed', code: err.code, message: err.message };
       }
-      return { kind: 'running' };
+      // 429 / 5xx congestion on polling: back off honouring Retry-After (TokenFree returns 429 '当前服务拥挤' under load).
+      const hinted = retryAfterMs(response, body) ?? (response.status === 429 ? 5000 : 3000);
+      return { kind: 'running', retryAfterMs: hinted };
     }
     if (status === 'pending' || status === 'queued' || status === 'running' || status === 'processing' || status === '') return { kind: 'running' };
     if (status === 'done' || status === 'succeeded' || status === 'completed') {

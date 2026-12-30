@@ -40,7 +40,7 @@ export type SubmitOutcome =
   | { kind: 'unknown'; code: string; message: string };
 
 export type PollOutcome =
-  | { kind: 'running' }
+  | { kind: 'running'; retryAfterMs?: number }
   | { kind: 'done'; downloadUrl: string; usage?: Record<string, unknown> }
   | { kind: 'failed'; code: string; message: string; usage?: Record<string, unknown> }
   | { kind: 'cancelled'; usage?: Record<string, unknown> }
@@ -606,7 +606,10 @@ export class JobWorker {
       }
       const nowPoll = this.now();
       if (polled.kind === 'running') {
-        const backoff = this.pollDelay(this.pollBackoffMs * 2 ** Math.min(job.attemptNo, 6));
+        const base = this.pollDelay(this.pollBackoffMs * 2 ** Math.min(job.attemptNo, 6));
+        const backoff = typeof polled.retryAfterMs === 'number' && Number.isFinite(polled.retryAfterMs)
+          ? Math.round(Math.max(base, Math.min(Math.max(0, polled.retryAfterMs), this.maxPollBackoffMs)))
+          : base;
         await scheduleJobPoll(this.db, { jobId: job.id, leaseToken, delayMs: backoff, now: nowPoll });
         return 'poll_running';
       }
