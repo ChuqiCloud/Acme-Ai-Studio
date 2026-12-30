@@ -13,3 +13,9 @@ server/dist/
 *.sqlite-shm
 deploy/.state/
 !deploy/.env.example
+docs/evidence/**/work/
+docs/evidence/**/media/jobs/
+docs/evidence/**/audio/args-*.json
+docs/evidence/**/audio/*-args.json
+output/
+

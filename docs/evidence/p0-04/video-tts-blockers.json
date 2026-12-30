@@ -1,0 +1,59 @@
+{
+  "recordedAt": "2026-12-30T07:11:41.405Z",
+  "summary": "真实动态视频模型与云端 TTS 受凭据/账户额度限制不可用，保留原始返回码与脱敏报文；配音改用本机 Windows SAPI 中文语音合成。",
+  "checks": [
+    {
+      "channel": "mcode-tools connector__matrix__synthesize_speech",
+      "model": "MiniMax TTS (via Matrix connector)",
+      "requestSummary": {
+        "voice_id": "Chinese (Mandarin)_Radio_Host",
+        "output_file": "tts-04.mp3",
+        "textLength": 4
+      },
+      "httpCodeInPayload": 402,
+      "message": "the user's plan balance has run out; this is a billing limit on the user's own subscription plan, not a temporary system error or rate limit, so retrying will not help — stop retrying and tell the user that their plan balance is used up and they need to top up (recharge) their account before this feature can be used again",
+      "retried": false
+    },
+    {
+      "channel": "mcode-tools connector__matrix__submit_video_generation",
+      "model": "MiniMax-Hailuo-2.3",
+      "requestSummary": {
+        "duration": 6,
+        "resolution": "768P",
+        "reference_type": "first_frame",
+        "firstFrameSource": "server-generated shot01-keyframe.png (gpt-image-2.6 via Acme server adapter)"
+      },
+      "httpCodeInPayload": 402,
+      "message": "the plan allowance cannot cover this video and credit auto-consumption is turned off on this account, so credits are not used; this is a billing setting, not a service outage — do NOT retry the same request; tell the user to turn on credit auto-consumption in Settings > Usage & model > Credits, or wait for the plan allowance to reset if their M Plan tier covers this model, then submit again",
+      "retried": false
+    },
+    {
+      "channel": "Acme server video adapters (xai_video / ark_video)",
+      "reason": "本机环境与 config.yaml 中均无 xAI (Grok) 与火山方舟 (Seedance) API 密钥，未伪造服务端视频联调。"
+    },
+    {
+      "channel": "Extralink OpenAI-compatible gateway",
+      "availableModels": [
+        "deepseek-flash",
+        "glm-5.3",
+        "glm-5.3-flash",
+        "glm-5.3-flashx",
+        "glm-5.4",
+        "gpt-image-2.6",
+        "gpt-image-2.6-flare",
+        "gpt-image-2.6-sunburst",
+        "kimi-k3.1-pro",
+        "kimi-k3.2-flash",
+        "minimax-m4",
+        "qwen4-35b",
+        "trans"
+      ],
+      "videoOrTtsModelsAvailable": false
+    }
+  ],
+  "fallbackUsed": {
+    "narration": "Windows SAPI (Microsoft Huihui Desktop, zh-CN Female)，6 段 WAV 实测时长 2.04s–3.70s，合成参数见 build-sample.mjs",
+    "motion": "服务端 gpt-image-2.6 生成的 6 张真实首帧 + 按 P0-01 cameraMove 编排的 ffmpeg 推拉摇移（Ken Burns）动态分镜样片",
+    "honestyNote": "交付样片为『真实模型首帧 + 本地配音 + 动态运镜』的 36 秒动态分镜基准样片，不宣称其中的动态画面由 Grok / Seedance / Hailuo 视频模型生成。"
+  }
+}

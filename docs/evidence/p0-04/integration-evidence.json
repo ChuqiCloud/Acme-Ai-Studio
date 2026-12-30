@@ -1,0 +1,469 @@
+{
+  "startedAt": "2026-12-30T07:08:28.240Z",
+  "textModel": "glm-5.3-flash",
+  "imageModel": "gpt-image-2.6",
+  "llmGatewayHost": "apis.extralink.net",
+  "imageGatewayHost": "apis.extralink.net",
+  "secretsInEvidence": false,
+  "channels": [
+    {
+      "role": "text",
+      "protocol": "openai_compatible",
+      "modelId": "glm-5.3-flash",
+      "zone": "external",
+      "rate": "token x 1 minor unit (configured rate card)"
+    }
+  ],
+  "textTurns": [
+    {
+      "model": "glm-5.3-flash",
+      "gatewayHost": "apis.extralink.net",
+      "prompt": "请先调用 list_shots 工具读取本项目的真实镜头列表，再用不超过 180 字的中文总结这 6 个镜头的标题与总时长（每秒 25 帧换算），并确认哪些镜头包含角色阿遥。不要编造镜头编号。",
+      "statusCode": 202,
+      "elapsedMs": 79382,
+      "turnStatus": "completed",
+      "errorCode": null,
+      "usage": {
+        "tokensIn": 4890,
+        "tokensOut": 402,
+        "tokensCacheRead": 3392,
+        "planningCostMinor": 0,
+        "currency": "CNY"
+      },
+      "assistantReply": "已读取真实镜头列表（共 6 个，全部为 planned 状态）：\n\n1. 雾中海岬　2. 穿过松林　3. 崖边停步　4. 塔灯初亮　5. 跨越吊桥　6. 暮色回信\n\n每个镜头均为 125 帧，按每秒 25 帧计即各 5 秒，总时长 750 帧 = 30 秒。\n\n含角色阿遥绑定的镜头：第 2 镜「穿过松林」、第 3 镜「崖边停步」、第 5 镜「跨越吊桥」、第 6 镜「暮色回信」，共 4 个；第 1、4 镜仅绑定场景「南岬灯塔」。",
+      "toolAuditCount": 1,
+      "toolAuditSample": [
+        {
+          "toolName": "list_shots",
+          "resultCode": "ok",
+          "durationMs": 4,
+          "objectId": "5cf2a75b-8930-4e69-b167-f9de8a590b83"
+        }
+      ]
+    }
+  ],
+  "imageGenerations": [
+    {
+      "label": "shot01-keyframe-t2i",
+      "operation": "image.generate",
+      "prompt": "电影感动画风格宽幅剧照：暮色海岬远景，薄雾掠过山脊，远处红白条纹灯塔隐在松林后，海鸟从右向左掠过，镜头缓慢横移，冷蓝暮色，电影质感，16:9。无文字水印，冷暖对比强烈，画面干净。",
+      "params": {
+        "size": "1536x1024"
+      },
+      "referenceCount": 0,
+      "elapsedMs": 26281,
+      "generationId": "26f4fa37-216b-4cda-a9c7-ae3021136954",
+      "status": "succeeded",
+      "candidates": [
+        {
+          "candidateId": "af6adbf8-b709-4005-8fa0-985e8a453dbb",
+          "status": "ready",
+          "checksum": "797f02c3d91e3bcb8b59aacb1ce40faed84f63dcb8ec7958e3481ab9710188ec",
+          "contentType": "image/png",
+          "byteSize": 1949797,
+          "localFile": "D:\\projects\\AcmeAiStudio\\docs\\evidence\\p0-04\\media\\shot01-keyframe.png"
+        }
+      ],
+      "jobHandles": [
+        {
+          "id": "d9fc9457-4303-4f50-9cf4-b25144b114b5",
+          "remoteId": "syncimg:d9fc9457-4303-4f50-9cf4-b25144b114b5",
+          "state": "succeeded",
+          "errorCode": null,
+          "channelBound": true
+        }
+      ],
+      "chargesSample": [
+        {
+          "units": 1,
+          "unit": "image",
+          "unit_amount": 200,
+          "amount": 200,
+          "basis": "upstream_usage",
+          "operation": "image.generate"
+        }
+      ],
+      "shotNo": 1,
+      "shotTitle": "雾中海岬"
+    },
+    {
+      "label": "shot02-keyframe-i2i",
+      "operation": "image.reference",
+      "prompt": "参考图是同一部动画的场景与画风基准。请生成第 2 镜「穿过松林」首帧：中景跟拍视角，年轻女性，黑色短发，清瘦身形，穿橙色连帽风衣、橙红围巾、黑色双肩背包，左肩背包带清晰（阿遥）在暮色松林中沿小径前行，林间漏出斑驳冷蓝与微弱暖橙余晖，远处海雾弥漫。严格保持参考图的写实电影感动画画风与冷蓝+暖橙配色，人物造型清晰自然，16:9 宽幅构图，无文字。",
+      "params": {
+        "size": "1536x1024"
+      },
+      "referenceCount": 1,
+      "elapsedMs": 37317,
+      "generationId": "9068c11d-2723-4ef6-9004-7aafb2302052",
+      "status": "succeeded",
+      "candidates": [
+        {
+          "candidateId": "1a8f57ba-2d1d-4c73-a8dd-760eda49543f",
+          "status": "ready",
+          "checksum": "26f5833d17d5ec8383232dc33f5cfb3fc24272997d577a07d3adb6736e14e98a",
+          "contentType": "image/png",
+          "byteSize": 2162911,
+          "localFile": "D:\\projects\\AcmeAiStudio\\docs\\evidence\\p0-04\\media\\shot02-keyframe.png"
+        }
+      ],
+      "jobHandles": [
+        {
+          "id": "7e4122fd-59b3-4e77-b457-97578ae603ff",
+          "remoteId": "syncimg:7e4122fd-59b3-4e77-b457-97578ae603ff",
+          "state": "succeeded",
+          "errorCode": null,
+          "channelBound": true
+        }
+      ],
+      "chargesSample": [
+        {
+          "units": 1,
+          "unit": "image",
+          "unit_amount": 200,
+          "amount": 200,
+          "basis": "upstream_usage",
+          "operation": "image.reference"
+        },
+        {
+          "units": 1,
+          "unit": "image",
+          "unit_amount": 200,
+          "amount": 200,
+          "basis": "upstream_usage",
+          "operation": "image.generate"
+        }
+      ],
+      "shotNo": 2,
+      "shotTitle": "穿过松林"
+    },
+    {
+      "label": "shot03-keyframe-i2i",
+      "operation": "image.reference",
+      "prompt": "参考图是同一部动画的场景与画风基准。请生成第 3 镜「崖边停步」首帧：全景，年轻女性，黑色短发，清瘦身形，穿橙色连帽风衣、橙红围巾、黑色双肩背包，左肩背包带清晰（阿遥）背对或侧背对镜头停在海边悬崖边缘，橙色围巾向左飘起，镜头越过她肩头望向远处海雾中尚未亮灯的红白条纹灯塔，落日余晖与飞鸟。严格保持参考图的画风与红白灯塔造型，16:9 宽幅构图，无文字。",
+      "params": {
+        "size": "1536x1024"
+      },
+      "referenceCount": 1,
+      "elapsedMs": 33124,
+      "generationId": "97b795eb-643e-4e08-b0d3-7bcb4b7159b3",
+      "status": "succeeded",
+      "candidates": [
+        {
+          "candidateId": "ad8fce1b-f0ca-445b-b381-6fc0e3140701",
+          "status": "ready",
+          "checksum": "cfa577615580cd42a347ed3ea2442a8631ffa9fa758084c47ba3436077d715f9",
+          "contentType": "image/png",
+          "byteSize": 1932118,
+          "localFile": "D:\\projects\\AcmeAiStudio\\docs\\evidence\\p0-04\\media\\shot03-keyframe.png"
+        }
+      ],
+      "jobHandles": [
+        {
+          "id": "4b8bb98b-2844-4651-8d7c-c57197e56ff7",
+          "remoteId": "syncimg:4b8bb98b-2844-4651-8d7c-c57197e56ff7",
+          "state": "succeeded",
+          "errorCode": null,
+          "channelBound": true
+        }
+      ],
+      "chargesSample": [
+        {
+          "units": 1,
+          "unit": "image",
+          "unit_amount": 200,
+          "amount": 200,
+          "basis": "upstream_usage",
+          "operation": "image.reference"
+        },
+        {
+          "units": 1,
+          "unit": "image",
+          "unit_amount": 200,
+          "amount": 200,
+          "basis": "upstream_usage",
+          "operation": "image.reference"
+        },
+        {
+          "units": 1,
+          "unit": "image",
+          "unit_amount": 200,
+          "amount": 200,
+          "basis": "upstream_usage",
+          "operation": "image.generate"
+        }
+      ],
+      "shotNo": 3,
+      "shotTitle": "崖边停步"
+    },
+    {
+      "label": "shot04-keyframe-i2i",
+      "operation": "image.reference",
+      "prompt": "保持参考图中的红白条纹灯塔、悬崖海岬位置、暮色海雾与画风构图不变，只让灯塔顶部灯室亮起暖黄色灯光，并有一道清晰的暖黄色光束穿过冷蓝雾气扫向海面，无人物，电影级光影，16:9 宽幅构图，无文字。",
+      "params": {
+        "size": "1536x1024"
+      },
+      "referenceCount": 1,
+      "elapsedMs": 51089,
+      "generationId": "3a895831-b3f3-469c-8d02-2912eaf12b35",
+      "status": "succeeded",
+      "candidates": [
+        {
+          "candidateId": "bfc17924-a722-4114-ac95-714c9a4d358a",
+          "status": "ready",
+          "checksum": "196bd825a61c1dd3a37217edfc4e6e8bb42209e683a2069320ecc8c58fdfe57d",
+          "contentType": "image/png",
+          "byteSize": 1865586,
+          "localFile": "D:\\projects\\AcmeAiStudio\\docs\\evidence\\p0-04\\media\\shot04-keyframe.png"
+        }
+      ],
+      "jobHandles": [
+        {
+          "id": "f972378b-922b-4bc4-b204-f353f2c7e666",
+          "remoteId": "syncimg:f972378b-922b-4bc4-b204-f353f2c7e666",
+          "state": "succeeded",
+          "errorCode": null,
+          "channelBound": true
+        }
+      ],
+      "chargesSample": [
+        {
+          "units": 1,
+          "unit": "image",
+          "unit_amount": 200,
+          "amount": 200,
+          "basis": "upstream_usage",
+          "operation": "image.reference"
+        },
+        {
+          "units": 1,
+          "unit": "image",
+          "unit_amount": 200,
+          "amount": 200,
+          "basis": "upstream_usage",
+          "operation": "image.reference"
+        },
+        {
+          "units": 1,
+          "unit": "image",
+          "unit_amount": 200,
+          "amount": 200,
+          "basis": "upstream_usage",
+          "operation": "image.reference"
+        },
+        {
+          "units": 1,
+          "unit": "image",
+          "unit_amount": 200,
+          "amount": 200,
+          "basis": "upstream_usage",
+          "operation": "image.generate"
+        }
+      ],
+      "shotNo": 4,
+      "shotTitle": "塔灯初亮"
+    },
+    {
+      "label": "shot05-keyframe-i2i",
+      "operation": "image.reference",
+      "prompt": "参考图是同一部动画的场景与画风基准。请生成第 5 镜「跨越吊桥」首帧：远景，年轻女性，黑色短发，清瘦身形，穿橙色连帽风衣、橙红围巾、黑色双肩背包，左肩背包带清晰（阿遥）跑上横跨海崖的铁索木吊桥，木板桥索清晰，镜头平行跟拍侧面视角，背景中亮着暖黄色灯光的红白条纹灯塔位于画面右侧，暮色海雾翻涌。严格保持参考图的画风、灯塔红白条纹与亮灯状态，16:9 宽幅构图，无文字。",
+      "params": {
+        "size": "1536x1024"
+      },
+      "referenceCount": 1,
+      "elapsedMs": 36238,
+      "generationId": "b508544f-809a-42c6-b999-140f87560926",
+      "status": "succeeded",
+      "candidates": [
+        {
+          "candidateId": "b8bdac37-e8d5-4217-b09c-1d8e9aa7f206",
+          "status": "ready",
+          "checksum": "45ee2f828d85a271762a050690f59a8e609638628686f02a46cab15fe892d0ec",
+          "contentType": "image/png",
+          "byteSize": 1898956,
+          "localFile": "D:\\projects\\AcmeAiStudio\\docs\\evidence\\p0-04\\media\\shot05-keyframe.png"
+        }
+      ],
+      "jobHandles": [
+        {
+          "id": "df7aa88b-6ec6-4927-8a64-8743b023206e",
+          "remoteId": "syncimg:df7aa88b-6ec6-4927-8a64-8743b023206e",
+          "state": "succeeded",
+          "errorCode": null,
+          "channelBound": true
+        }
+      ],
+      "chargesSample": [
+        {
+          "units": 1,
+          "unit": "image",
+          "unit_amount": 200,
+          "amount": 200,
+          "basis": "upstream_usage",
+          "operation": "image.reference"
+        },
+        {
+          "units": 1,
+          "unit": "image",
+          "unit_amount": 200,
+          "amount": 200,
+          "basis": "upstream_usage",
+          "operation": "image.reference"
+        },
+        {
+          "units": 1,
+          "unit": "image",
+          "unit_amount": 200,
+          "amount": 200,
+          "basis": "upstream_usage",
+          "operation": "image.reference"
+        },
+        {
+          "units": 1,
+          "unit": "image",
+          "unit_amount": 200,
+          "amount": 200,
+          "basis": "upstream_usage",
+          "operation": "image.reference"
+        },
+        {
+          "units": 1,
+          "unit": "image",
+          "unit_amount": 200,
+          "amount": 200,
+          "basis": "upstream_usage",
+          "operation": "image.generate"
+        }
+      ],
+      "shotNo": 5,
+      "shotTitle": "跨越吊桥"
+    },
+    {
+      "label": "shot06-keyframe-i2i",
+      "operation": "image.reference",
+      "prompt": "参考图是同一部动画的场景与画风基准。请生成第 6 镜「暮色回信」大全景首帧：高空俯瞰大远景，傍晚深蓝天色下，红白条纹灯塔顶部灯室明亮并发出温暖光束扫过海面，悬崖小径上有一个穿橙色连帽风衣的小小身影（阿遥），人与灯塔分别停留在海岬两端，暮色深蓝与暖橙对比强烈。严格保持参考图的画风与灯塔造型，16:9 宽幅构图，无文字。",
+      "params": {
+        "size": "1536x1024"
+      },
+      "referenceCount": 1,
+      "elapsedMs": 49226,
+      "generationId": "cf6f6bf3-e741-4359-bd51-a61290a13582",
+      "status": "succeeded",
+      "candidates": [
+        {
+          "candidateId": "84f27063-39ba-4e8e-b6c3-fb31c16bef2b",
+          "status": "ready",
+          "checksum": "fca869e3715a2f39f81599660286e17b7154a3adec539ba2701095c0593a180b",
+          "contentType": "image/png",
+          "byteSize": 1999309,
+          "localFile": "D:\\projects\\AcmeAiStudio\\docs\\evidence\\p0-04\\media\\shot06-keyframe.png"
+        }
+      ],
+      "jobHandles": [
+        {
+          "id": "3f4ead4f-72e9-4a44-931d-b054c6080c17",
+          "remoteId": "syncimg:3f4ead4f-72e9-4a44-931d-b054c6080c17",
+          "state": "succeeded",
+          "errorCode": null,
+          "channelBound": true
+        }
+      ],
+      "chargesSample": [
+        {
+          "units": 1,
+          "unit": "image",
+          "unit_amount": 200,
+          "amount": 200,
+          "basis": "upstream_usage",
+          "operation": "image.reference"
+        },
+        {
+          "units": 1,
+          "unit": "image",
+          "unit_amount": 200,
+          "amount": 200,
+          "basis": "upstream_usage",
+          "operation": "image.reference"
+        },
+        {
+          "units": 1,
+          "unit": "image",
+          "unit_amount": 200,
+          "amount": 200,
+          "basis": "upstream_usage",
+          "operation": "image.reference"
+        },
+        {
+          "units": 1,
+          "unit": "image",
+          "unit_amount": 200,
+          "amount": 200,
+          "basis": "upstream_usage",
+          "operation": "image.reference"
+        },
+        {
+          "units": 1,
+          "unit": "image",
+          "unit_amount": 200,
+          "amount": 200,
+          "basis": "upstream_usage",
+          "operation": "image.reference"
+        }
+      ],
+      "shotNo": 6,
+      "shotTitle": "暮色回信"
+    }
+  ],
+  "guardChecks": [
+    {
+      "check": "internal_only blocks external image.generate",
+      "httpStatus": 403,
+      "bodyCode": "FORBIDDEN"
+    }
+  ],
+  "keyframes": [
+    {
+      "shotNo": 1,
+      "title": "雾中海岬",
+      "file": "D:\\projects\\AcmeAiStudio\\docs\\evidence\\p0-04\\media\\shot01-keyframe.png",
+      "checksum": "797f02c3d91e3bcb8b59aacb1ce40faed84f63dcb8ec7958e3481ab9710188ec",
+      "byteSize": 1949797
+    },
+    {
+      "shotNo": 2,
+      "title": "穿过松林",
+      "file": "D:\\projects\\AcmeAiStudio\\docs\\evidence\\p0-04\\media\\shot02-keyframe.png",
+      "checksum": "26f5833d17d5ec8383232dc33f5cfb3fc24272997d577a07d3adb6736e14e98a",
+      "byteSize": 2162911
+    },
+    {
+      "shotNo": 3,
+      "title": "崖边停步",
+      "file": "D:\\projects\\AcmeAiStudio\\docs\\evidence\\p0-04\\media\\shot03-keyframe.png",
+      "checksum": "cfa577615580cd42a347ed3ea2442a8631ffa9fa758084c47ba3436077d715f9",
+      "byteSize": 1932118
+    },
+    {
+      "shotNo": 4,
+      "title": "塔灯初亮",
+      "file": "D:\\projects\\AcmeAiStudio\\docs\\evidence\\p0-04\\media\\shot04-keyframe.png",
+      "checksum": "196bd825a61c1dd3a37217edfc4e6e8bb42209e683a2069320ecc8c58fdfe57d",
+      "byteSize": 1865586
+    },
+    {
+      "shotNo": 5,
+      "title": "跨越吊桥",
+      "file": "D:\\projects\\AcmeAiStudio\\docs\\evidence\\p0-04\\media\\shot05-keyframe.png",
+      "checksum": "45ee2f828d85a271762a050690f59a8e609638628686f02a46cab15fe892d0ec",
+      "byteSize": 1898956
+    },
+    {
+      "shotNo": 6,
+      "title": "暮色回信",
+      "file": "D:\\projects\\AcmeAiStudio\\docs\\evidence\\p0-04\\media\\shot06-keyframe.png",
+      "checksum": "fca869e3715a2f39f81599660286e17b7154a3adec539ba2701095c0593a180b",
+      "byteSize": 1999309
+    }
+  ],
+  "finishedAt": "2026-12-30T07:13:41.688Z"
+}

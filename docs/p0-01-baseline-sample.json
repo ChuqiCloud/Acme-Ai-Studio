@@ -1,0 +1,117 @@
+{
+  "id": "P0-01-MUXIN-SIGNAL-V1",
+  "version": "1.0.0",
+  "title": "暮色信号",
+  "source": "prototype/studio.js shots 数组（6 镜 × 5 秒 = 30 秒），docs/development-plan.md P0-01 交付标准",
+  "logline": "海岬灯塔熄灭七年之后，穿橙色风衣的阿遥在暮色里独自上山，只为让远方的人知道有人还在等。",
+  "totalDurationSeconds": 30,
+  "fps": 25,
+  "aspectStandards": {
+    "landscape": { "aspect": "16:9", "width": 1920, "height": 1080 },
+    "portrait": { "aspect": "9:16", "width": 1080, "height": 1920 }
+  },
+  "visualStyle": "海岬暮色、写实电影感动画、冷蓝雾气与暖橙灯塔光对比、统一橙色连帽风衣与橙红围巾",
+  "characters": [
+    {
+      "id": "ayao",
+      "name": "阿遥",
+      "appearance": "年轻女性，黑色短发，清瘦身形，穿橙色连帽风衣、橙红围巾、黑色双肩背包，左肩背包带清晰",
+      "voiceProfile": "女声，安静克制、略带疲惫但坚定"
+    },
+    {
+      "id": "keeper-voice",
+      "name": "旧录音里的守塔人（画外音/无线电）",
+      "appearance": null,
+      "voiceProfile": "男声，低沉沙哑、带无线电轻微杂音的远程回应"
+    }
+  ],
+  "sceneAsset": {
+    "id": "nanjia-lighthouse",
+    "name": "南岬灯塔与铁索吊桥",
+    "description": "海边悬崖上的红白条纹灯塔、松林山脊、铁索吊桥与石阶，暮色冷蓝海雾"
+  },
+  "shots": [
+    {
+      "shotNo": 1,
+      "title": "雾中海岬",
+      "shotSize": "wide",
+      "shotSizeLabel": "远景",
+      "cameraMove": "truck",
+      "cameraMoveLabel": "缓慢横移",
+      "durationSeconds": 5,
+      "subtitle": "那座灯塔，已经熄灭七年了。",
+      "speaker": "ayao",
+      "visualPrompt": "暮色海岬远景，薄雾掠过山脊，远处红白条纹灯塔隐在松林后，海鸟从右向左掠过，镜头缓慢横移，冷蓝暮色，电影质感，16:9",
+      "hasCharacter": false
+    },
+    {
+      "shotNo": 2,
+      "title": "穿过松林",
+      "shotSize": "medium",
+      "shotSizeLabel": "中景",
+      "cameraMove": "tracking",
+      "cameraMoveLabel": "跟拍",
+      "durationSeconds": 5,
+      "subtitle": "今天，我又走上了那条路。",
+      "speaker": "ayao",
+      "visualPrompt": "跟随穿橙色连帽风衣与橙红围巾、背黑色双肩包的黑短发年轻女性阿遥穿过暮色松林，左肩背包带清晰，林间漏出斑驳余晖，写实电影动画质感，16:9",
+      "hasCharacter": true
+    },
+    {
+      "shotNo": 3,
+      "title": "崖边停步",
+      "shotSize": "full",
+      "shotSizeLabel": "全景",
+      "cameraMove": "dolly",
+      "cameraMoveLabel": "缓慢推进",
+      "durationSeconds": 5,
+      "subtitle": "如果你听见了，就亮一次灯。",
+      "speaker": "ayao",
+      "visualPrompt": "阿遥穿橙色连帽风衣停在悬崖边，橙色围巾向左飘起，镜头从身后缓慢推进越过肩头望向远处熄灭的灯塔，落日余晖与飞鸟，电影感，16:9",
+      "hasCharacter": true
+    },
+    {
+      "shotNo": 4,
+      "title": "塔灯初亮",
+      "shotSize": "close",
+      "shotSizeLabel": "近景",
+      "cameraMove": "static",
+      "cameraMoveLabel": "固定机位",
+      "durationSeconds": 5,
+      "subtitle": "风停了。",
+      "speaker": "keeper-voice",
+      "visualPrompt": "固定机位近景，红白条纹灯塔顶部灯室先泛起一线暖光，随后一道暖黄色光束穿过冷蓝雾气扫过海面，红白条纹清晰，电影级光影，16:9",
+      "hasCharacter": false
+    },
+    {
+      "shotNo": 5,
+      "title": "跨越吊桥",
+      "shotSize": "wide",
+      "shotSizeLabel": "远景",
+      "cameraMove": "tracking",
+      "cameraMoveLabel": "平行跟拍",
+      "durationSeconds": 5,
+      "subtitle": "我以为自己看错了。",
+      "speaker": "ayao",
+      "visualPrompt": "穿橙色连帽风衣、橙红围巾的阿遥跑上横跨海崖的铁索吊桥，木板轻微起伏，镜头沿运动方向平行跟拍，背景红白灯塔亮着暖光且位于画面右侧，16:9",
+      "hasCharacter": true
+    },
+    {
+      "shotNo": 6,
+      "title": "暮色回信",
+      "shotSize": "extreme_wide",
+      "shotSizeLabel": "大全景",
+      "cameraMove": "pull",
+      "cameraMoveLabel": "拉远",
+      "durationSeconds": 5,
+      "subtitle": "然后，它又亮了一次。",
+      "speaker": "ayao",
+      "visualPrompt": "傍晚大全景，灯塔第二次亮起温暖光束，镜头缓慢拉远升高，穿橙色风衣的小小身影与灯光分别停留在海岬两端，暮色深蓝与暖橙对比，电影感收尾，16:9",
+      "hasCharacter": true
+    }
+  ],
+  "egressNotes": {
+    "externalAllowed": "角色外观描述文本、南岬灯塔场景描述、各镜首帧图（不含未公开设定底稿）",
+    "internalOnlyExamples": "未公开的原始设定草图与项目密钥绝不外发；限外发模式下所有外部图像/文本/视频调用必须被 guard 拒绝"
+  }
+}
