@@ -17,6 +17,7 @@ import {
 import { drainOutbox, type OutboxMessage } from './outbox.js';
 import { blockBatchNodeForJob, dispatchFrozenQuoteBatch, MAX_BATCH_RUN_NODES, repairStrandedBatchNodes, settleBatchNodeForJob } from './batch-run.js';
 import { readFrozenQuoteRecord } from './frozen-quote.js';
+import { resolveRouteCapability } from './channels.js';
 import { guardNodeSubmit } from './asset-governance.js';
 import { repairImageCandidates, settleImageCandidateForJob } from './image-generation.js';
 import { registerSkillArtifact } from './artifact-lineage.js';
@@ -327,6 +328,41 @@ export class JobWorker {
     }
   }
 
+  /**
+   * Direct (non-batch) channel-bound jobs carry no frozen quote, so the worker checks the live
+   * route classification and project egress policy itself: an external route on an internal_only
+   * project, an unclassified route, or an unknown/disabled channel is rejected locally without
+   * calling the vendor.
+   */
+  private async checkDirectJobEgress(job: { id: string; projectId: string; channelId: string | null; kind: string; payload: Record<string, unknown> }): Promise<{ code: string; message: string } | null> {
+    const projectRows = await this.db.query<{ egress_policy: string }>('SELECT egress_policy FROM project WHERE id = ?', [job.projectId]);
+    const egress = projectRows.rows[0]?.egress_policy ?? 'external_allowed';
+    if (job.channelId !== null) {
+      const chRows = await this.db.query<{ id: string; status: string; zone: string }>(
+        'SELECT id, status, zone FROM provider_channel WHERE id = ?', [job.channelId],
+      );
+      const ch = chRows.rows[0];
+      if (ch === undefined || ch.status !== 'active') {
+        return { code: 'ROUTE_NOT_ALLOWED', message: 'channel is missing or disabled' };
+      }
+      if (egress === 'internal_only') {
+        const cls = await this.db.query<{ zone: string }>(
+          'SELECT zone FROM route_classification WHERE channel_id = ? LIMIT 1', [job.channelId],
+        );
+        const zone = cls.rows[0]?.zone ?? ch.zone;
+        if (zone !== 'internal') {
+          return { code: 'EGRESS_BLOCKED', message: 'project is internal_only; external routes are blocked' };
+        }
+      }
+      return null;
+    }
+    // Unbound vendor jobs (channel_id NULL) on an internal_only project are refused; local skill jobs run locally.
+    if (egress === 'internal_only' && job.payload.kind !== 'local') {
+      return { code: 'EGRESS_BLOCKED', message: 'project is internal_only; unbound vendor routes are blocked' };
+    }
+    return null;
+  }
+
   private async drive(claimed: { job: import('./jobs.js').JobRecord; leaseToken: string }): Promise<string> {
     const { job, leaseToken } = claimed;
     const now = this.now();
@@ -342,8 +378,25 @@ export class JobWorker {
             jobId: job.id, leaseToken, code: blocked.code,
             message: blocked.code + ':' + blocked.field + ':' + String(blocked.live), now: this.now(),
           });
+          // Record the zero-unit audit charge row for rejected channel-bound jobs (idempotent), just
+          // like every other rejection path, before mirroring the block onto the batch node.
+          await this.settleBilling(job.id, this.now());
           await blockBatchNodeForJob(this.db, { jobId: job.id, code: blocked.code, now: this.now() });
           return 'blocked:' + blocked.code;
+        }
+      }
+      // Channel-bound jobs outside a confirmed batch (for example enqueued directly through
+      // POST /v1/projects/:projectId/jobs) must still pass live route capability and project
+      // egress policy checks before touching the vendor. Refusal is a local rejection: zero units
+      // and zero billed amount are recorded, and the vendor is never called.
+      if (!(typeof batchRef.batchId === 'string' && typeof batchRef.nodeKey === 'string' && typeof batchRef.quoteId === 'string')) {
+        if (job.channelId !== null || job.payload.kind !== 'local') {
+          const blocked = await this.checkDirectJobEgress(job);
+          if (blocked !== null) {
+            await markJobRejected(this.db, { jobId: job.id, leaseToken, code: blocked.code, message: blocked.message, now: this.now() });
+            await this.settleBilling(job.id, this.now());
+            return 'blocked:' + blocked.code;
+          }
         }
       }
       let outcome: SubmitOutcome;

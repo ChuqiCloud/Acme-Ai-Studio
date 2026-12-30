@@ -649,6 +649,11 @@ export async function postLedgerEntry(
   if (!/^[A-Za-z]{3}$/.test(currency)) {
     throw new DomainError('VALIDATION_FAILED', 'currency must be a 3-letter code');
   }
+  // P5-03: a manual budget adjustment/dispute/refund must carry a human-readable audit note so
+  // every budget change has traceable justification (no unaudited spend/credit).
+  if (typeof input.note !== 'string' || input.note.trim().length === 0 || input.note.length > 500) {
+    throw new DomainError('VALIDATION_FAILED', 'note is required for a manual ledger entry (1-500 characters)', { field: 'note' });
+  }
   return db.transaction(async (tx) => {
     await requireProject(tx, input.projectId);
     const mixed = await tx.query<{ currency: string }>('SELECT DISTINCT currency FROM ledger_entry WHERE project_id = ?', [input.projectId]);

@@ -287,6 +287,11 @@ export const SUBMIT_BLOCK_CODES = [
   'ASSET_LICENSE_REVOKED',
   'ASSET_LICENSE_EXTERNAL_BLOCKED',
   'PERMISSION_REVOKED',
+  'EGRESS_BLOCKED',
+  'SKILL_RELEASE_DISABLED',
+  'SKILL_NOT_GRANTED',
+  'SKILL_VERSION_CHANGED',
+  'ROUTE_NOT_ALLOWED',
 ] as const;
 
 export interface SubmitGuardBlock {
@@ -299,13 +304,17 @@ export interface SubmitGuardBlock {
 
 /**
  * Live check run by the worker right before it submits one batch node's job. The quote's
- * confirming actor must still be able to write to the project, and every asset revision frozen
+ * confirming actor must still be able to write to the project, every asset revision frozen
  * on the node must still carry a licence that allows the node's route (revoked always blocks;
- * internal_only blocks external routes).
+ * internal_only blocks external routes), the project's current egress policy must still allow
+ * the route's classification, the frozen Skill release must still be published and granted to
+ * this project, and the channel capability must still be enabled (not paused/disabled/unclassified).
+ * A confirmed batch keeps its frozen pricing (ttl/rate changes do not cancel reserved work), but
+ * safety bindings (egress, licence, permission, grant/release, route enablement) are re-read here.
  */
 export async function guardNodeSubmit(
   db: DbExecutor,
-  input: { projectId: string; quoteId: string; nodeKey: string },
+  input: { projectId: string; quoteId: string; nodeKey: string; now?: Date },
 ): Promise<SubmitGuardBlock | null> {
   const quoteRow = await db.query<{ actor_user_id: string | null }>(
     'SELECT actor_user_id FROM quote WHERE id = ? AND project_id = ?', [input.quoteId, input.projectId],
@@ -323,9 +332,118 @@ export async function guardNodeSubmit(
       };
     }
   }
-  const items = await db.query<{ zone: string }>(
-    'SELECT zone FROM quote_item WHERE quote_id = ? AND node_key = ?', [input.quoteId, input.nodeKey],
+  const items = await db.query<{
+    zone: string; channel_id: string | null; model_id: string | null; model_version: string | null;
+    operation: string | null; region: string | null; skill_release_id: string | null;
+    skill_version: string | null; route: string | null;
+  }>(
+    'SELECT zone, channel_id, model_id, model_version, operation, region, skill_release_id, skill_version, route ' +
+      'FROM quote_item WHERE quote_id = ? AND node_key = ?',
+    [input.quoteId, input.nodeKey],
   );
+
+  // Project egress policy: tightening to internal_only after confirmation must stop external nodes
+  // that have not been submitted yet, even if they are already queued as jobs.
+  const policyRows = await db.query<{ egress_policy: string }>(
+    'SELECT egress_policy FROM project WHERE id = ?', [input.projectId],
+  );
+  const liveEgress = policyRows.rows[0]?.egress_policy ?? 'external_allowed';
+  const frozenEgressRow = await db.query<{ egress_policy: string | null }>(
+    'SELECT egress_policy FROM quote WHERE id = ?', [input.quoteId],
+  );
+  const frozenEgress = frozenEgressRow.rows[0]?.egress_policy ?? null;
+  if (liveEgress === 'internal_only' && (frozenEgress === 'external_allowed' || items.rows.some((row) => row.zone !== 'internal'))) {
+    const external = items.rows.filter((row) => row.zone !== 'internal');
+    for (const item of external) {
+      const cls = item.channel_id !== null && item.region !== null
+        ? await db.query<{ zone: string }>(
+            'SELECT rc.zone FROM route_classification rc WHERE rc.channel_id = ? AND rc.region = ? LIMIT 1',
+            [item.channel_id, item.region],
+          )
+        : { rows: [] as Array<{ zone: string }> };
+      // Classified internal channels remain allowed; external channels and unclassified external
+      // zone items are blocked.
+      const zone = cls.rows[0]?.zone ?? item.zone;
+      if (zone !== 'internal') {
+        return {
+          code: 'EGRESS_BLOCKED', field: 'egressPolicy', frozen: frozenEgress ?? item.zone, live: liveEgress,
+          remedy: '项目外发策略已收紧为 internal_only，未提交的外部路由节点已停止；改用内部通道后重新报价',
+        };
+      }
+    }
+  }
+
+  // Skill release / grant: a disabled release, removed release, unpinned version change or a
+  // revoked project grant must stop unsubmitted nodes (P2-12).
+  for (const item of items.rows) {
+    if (item.skill_release_id === null) continue;
+    const releaseRows = await db.query<{ version: string; status: string; origin: string }>(
+      'SELECT version, status, origin FROM skill_release WHERE id = ?', [item.skill_release_id],
+    );
+    const release = releaseRows.rows[0];
+    if (release === undefined || release.status !== 'published') {
+      return {
+        code: 'SKILL_RELEASE_DISABLED', field: 'skillReleaseId', frozen: 'published',
+        live: release === undefined ? null : release.status,
+        remedy: 'Skill 发布版本已停用或被移除，未提交节点已停止；恢复发布或重新报价',
+      };
+    }
+    if (item.skill_version !== null && release.version !== item.skill_version) {
+      return {
+        code: 'SKILL_VERSION_CHANGED', field: 'skillVersion', frozen: item.skill_version, live: release.version,
+        remedy: 'Skill 版本已切换，未提交节点已停止；确认新版本后重新报价',
+      };
+    }
+    if (release.origin !== 'builtin') {
+      const grantRows = await db.query<{ id: string }>(
+        "SELECT id FROM skill_grant WHERE release_id = ? AND project_id = ? AND status = 'active' LIMIT 1",
+        [item.skill_release_id, input.projectId],
+      );
+      if (grantRows.rows.length === 0) {
+        return {
+          code: 'SKILL_NOT_GRANTED', field: 'grant', frozen: 'granted', live: 'revoked',
+          remedy: '项目已失去该 Skill 的授权，未提交节点已停止；恢复授权后重新报价',
+        };
+      }
+    }
+  }
+
+  // Route capability: the channel and its (model, version, operation, region) capability must
+  // still be enabled right now, not paused/disabled/unclassified. Trial routes additionally
+  // require the project to remain on the trial allow-list.
+  for (const item of items.rows) {
+    if (item.channel_id === null || item.model_id === null || item.region === null || item.operation === null) continue;
+    const capRows = await db.query<{ id: string; status: string }>(
+      'SELECT id, status FROM route_capability WHERE channel_id = ? AND model_id = ? AND model_version = ? AND operation = ? AND region = ?',
+      [item.channel_id, item.model_id, item.model_version ?? '', item.operation, item.region],
+    );
+    const cap = capRows.rows[0];
+    const chRows = await db.query<{ status: string; zone: string }>(
+      'SELECT status, zone FROM provider_channel WHERE id = ?', [item.channel_id],
+    );
+    const ch = chRows.rows[0];
+    let trialAllowed = true;
+    if (cap !== undefined && cap.status === 'trial') {
+      const tRows = await db.query<{ project_id: string }>(
+        'SELECT project_id FROM route_capability_trial_project WHERE capability_id = ? AND project_id = ? LIMIT 1',
+        [cap.id, input.projectId],
+      );
+      trialAllowed = tRows.rows.length > 0;
+    }
+    const clsRows = await db.query<{ zone: string }>(
+      'SELECT zone FROM route_classification WHERE channel_id = ? AND region = ? AND route_id = ?',
+      [item.channel_id, item.region, (item.model_id ?? '') + ':' + (item.model_version ?? '') + ':' + item.operation],
+    );
+    const clsOk = clsRows.rows[0] !== undefined && clsRows.rows[0].zone === (ch?.zone ?? '');
+    if (cap === undefined || (cap.status !== 'enabled' && cap.status !== 'trial') || !trialAllowed || ch === undefined || ch.status !== 'active' || !clsOk) {
+      return {
+        code: 'ROUTE_NOT_ALLOWED', field: 'route', frozen: item.route,
+        live: cap?.status ?? ch?.status ?? 'unavailable',
+        remedy: '该节点绑定的模型路由已暂停、停用或未分类，未提交节点已停止；恢复路由或重新报价',
+      };
+    }
+  }
+
   const routeIsExternal = items.rows.some((row) => row.zone !== 'internal');
   const inputs = await db.query<{ asset_revision_id: string }>(
     "SELECT asset_revision_id FROM quote_input WHERE quote_id = ? AND node_key = ? AND source = 'asset' AND asset_revision_id IS NOT NULL",

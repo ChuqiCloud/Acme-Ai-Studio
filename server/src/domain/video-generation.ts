@@ -240,8 +240,15 @@ export async function settleVideoJobBilling(
     unitAmount = rate.unitAmount;
     minimumCharge = rate.minimumCharge;
     currency = rate.currency;
-    amount = Math.max(units * unitAmount, units > 0 || basis !== 'upstream_evidence' ? minimumCharge : 0);
-    if (basis === 'upstream_evidence' && units === 0) amount = 0;
+    if (basis === 'pending_review' || finalBasis === 'pending_review') {
+      // P5-03 no unaudited charge: work whose upstream usage is unknown stays held for human review.
+      // Its amount is recorded as 0 (not booked as payable) and `units` + `evidence` carry the review context.
+      amount = 0;
+      finalBasis = 'pending_review';
+    } else {
+      amount = Math.max(units * unitAmount, units > 0 || basis !== 'upstream_evidence' ? minimumCharge : 0);
+      if (basis === 'upstream_evidence' && units === 0) amount = 0;
+    }
   }
   const evidence: Record<string, unknown> = {
     jobState: job.state,

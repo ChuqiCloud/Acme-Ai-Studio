@@ -132,7 +132,7 @@ export function buildOpenApi(version: string) {
         },
         post: {
           operationId: 'postLedgerEntry',
-          summary: 'Append a manual refund (negative), dispute (positive) or adjust (non-zero) entry.',
+          summary: 'Append a manual refund (negative), dispute (positive) or adjust (non-zero) entry; audit note is required.',
           parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
           requestBody: { required: true, content: json('ManualLedgerEntry') },
           responses: {
@@ -3270,11 +3270,11 @@ export function buildOpenApi(version: string) {
         ManualLedgerEntry: {
           type: 'object',
           additionalProperties: false,
-          required: ['entryType', 'amount'],
+          required: ['entryType', 'amount', 'note'],
           properties: {
             entryType: { enum: ['refund', 'dispute', 'adjust'] },
             amount: { type: 'integer' },
-            note: { type: 'string' },
+            note: { type: 'string', minLength: 1, maxLength: 500, description: 'Audit justification required for every manual ledger entry' },
             reservationId: { type: ['string', 'null'] },
             quoteId: { type: ['string', 'null'] },
             currency: { type: 'string' },

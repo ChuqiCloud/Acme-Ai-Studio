@@ -141,11 +141,20 @@ export function createHttpVendorAdapter(options: HttpVendorAdapterOptions): Vend
           return { kind: 'failed', code: 'RESULT_MISSING', message: 'vendor reported done without a media URL' };
         }
         doneUrls.set(remoteId, { url: mediaUrl, checksum: typeof checksum === 'string' ? checksum : null });
-        return { kind: 'done', downloadUrl: mediaUrl };
+        const usage = parsed.usage;
+        return {
+          kind: 'done',
+          downloadUrl: mediaUrl,
+          ...(usage && typeof usage === 'object' && !Array.isArray(usage) ? { usage: usage as Record<string, unknown> } : {}),
+        };
       }
       if (status === 'failed') {
         const text = errorText(parsed);
-        return { kind: 'failed', code: text.code, message: text.message };
+        const usage = parsed.usage;
+        return {
+          kind: 'failed', code: text.code, message: text.message,
+          ...(usage && typeof usage === 'object' && !Array.isArray(usage) ? { usage: usage as Record<string, unknown> } : {}),
+        };
       }
       if (status === 'cancelled') return { kind: 'cancelled' };
       if (status === 'expired') return { kind: 'expired' };
