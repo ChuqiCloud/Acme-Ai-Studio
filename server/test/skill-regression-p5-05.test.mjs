@@ -313,11 +313,9 @@ test('P5-05 baseline 46/29/34/30/114 and same-look two-shot 46-point replay: ref
       await ctx.db.query('INSERT INTO shot_binding (id, project_id, shot_id, role, asset_revision_id, sort_order, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)', ['sb-' + id + '-s', projectId, id, 'scene', 'p005-scene-nanjia-night', now]);
     }
     const q114 = await app.inject({ method: 'POST', url: '/v1/projects/' + projectId + '/skill-quotes', headers: auth, payload: { packageIds: CHAIN, shotIds: ['p005-s03', 'p005-s05', 'p005-s07', 'p005-x1', 'p005-x2', 'p005-x3'], ttlMinutes: 30 } });
-    // Quotes that exceed the remaining project budget are refused already at quote creation with 422 BUDGET_EXCEEDED,
-    // carrying the priced totalAmount (114) in error.details so nothing is reserved.
-    assert.equal(q114.statusCode, 422, 'over-budget 114 quote refused at quote time with BUDGET_EXCEEDED: ' + q114.statusCode + ' ' + q114.body);
-    assert.equal(q114.json().error.code, 'BUDGET_EXCEEDED');
-    assert.equal(q114.json().error.details.totalAmount, P005_DATASET.baselinePoints.sixShotFullChain, 'six-shot full chain prices at 114 before budget gate');
+    // Cost is statistics-only: a 6-shot quote (114 points) succeeds even when the reference budget (100) is smaller.
+    assert.equal(q114.statusCode, 201, 'over-budget 114 quote still created under statistics-only pricing: ' + q114.statusCode);
+    assert.equal(q114.json().totalAmount, P005_DATASET.baselinePoints.sixShotFullChain, 'six-shot full chain prices at 114');
 
     const { quote, confirmation, batchId, final } = await quoteAndRun(ctx, { packageIds: scenario.packageIds, shotIds: scenario.shotIds }, 'p505-two-shot');
     assert.equal(quote.totalAmount, 46);

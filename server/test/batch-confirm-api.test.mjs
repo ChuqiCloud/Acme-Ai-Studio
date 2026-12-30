@@ -323,8 +323,9 @@ test('P2-05 API: expired, cancelled, rate-changed, policy-changed and short-budg
     });
     assert.equal(published.statusCode, 201, published.body);
     const rate = await confirm(app, ownerAuth.token, projectId, rateQuote.id, 'rate-1');
-    assert.equal(rate.statusCode, 409, rate.body);
-    assert.ok(rate.json().error.details.differences.some((d) => d.code === 'RATE_CHANGED'));
+    // Cost is statistics-only: publishing a new rate card never blocks a frozen quote; it runs at the frozen price.
+    assert.equal(rate.statusCode, 201, rate.body);
+    assert.equal(rate.json().amount, rateQuote.reserveCeiling);
 
     // Project policy change moves policyVersion, egressPolicy, permissionVersion and routes.
     const policyQuote = await createQuote(app, ownerAuth.token, projectId);
@@ -342,8 +343,8 @@ test('P2-05 API: expired, cancelled, rate-changed, policy-changed and short-budg
     assert.ok(polCodes.includes('PERMISSION_CHANGED'));
     assert.ok(polCodes.includes('ROUTE_CHANGED'));
 
-    // Short budget: a manual adjustment eats the remaining budget, the quote is blocked with
-    // BUDGET_CHANGED (expected = reserveCeiling, actual = available) and nothing is reserved.
+    // Short budget: cost is statistics-only, so a manual adjustment eating the remaining budget
+    // does NOT block confirmation; the batch confirms and reserves against its frozen ceiling.
     const budgetCtx = await setup(5000);
     try {
       await seedShots(budgetCtx.db, budgetCtx.projectId, 'b-');
@@ -359,20 +360,15 @@ test('P2-05 API: expired, cancelled, rate-changed, policy-changed and short-budg
       });
       assert.equal(adjust.statusCode, 201, adjust.body);
       const short = await confirm(budgetCtx.app, budgetCtx.ownerAuth.token, budgetCtx.projectId, quote.id, 'short-1');
-      assert.equal(short.statusCode, 409, short.body);
-      assert.equal(short.json().error.code, 'REQUOTE_REQUIRED');
-      const diff = short.json().error.details.differences.find((d) => d.code === 'BUDGET_CHANGED');
-      assert.ok(diff, JSON.stringify(short.json().error.details));
-      assert.equal(diff.expected, quote.reserveCeiling);
+      assert.equal(short.statusCode, 201, short.body);
       const nowBudget = await budgetCtx.inject({
         method: 'GET', url: '/v1/projects/' + budgetCtx.projectId + '/budget',
         headers: { authorization: 'Bearer ' + budgetCtx.ownerAuth.token },
       });
       assert.equal(nowBudget.statusCode, 200, nowBudget.body);
-      assert.equal(diff.actual, nowBudget.json().available);
-      assert.ok(nowBudget.json().available < quote.reserveCeiling);
+      assert.ok(nowBudget.json().available < 0, 'available budget may go negative when actual work exceeds reference budget: ' + JSON.stringify(nowBudget.json()));
       const rows = await budgetCtx.db.query('SELECT COUNT(*) AS n FROM budget_reservation WHERE project_id = ?', [budgetCtx.projectId]);
-      assert.equal(Number(rows.rows[0].n), 0);
+      assert.equal(Number(rows.rows[0].n), 1);
     } finally {
       await budgetCtx.cleanup();
     }

@@ -971,6 +971,8 @@ export interface CutClip {
   revisionId: string;
   shotId: string;
   candidateId: string | null;
+  mediaObjectId?: string | null;
+  sourceKind?: 'image' | 'video' | null;
   shotNo: number;
   title: string;
   clipOrder: number;
@@ -1031,6 +1033,7 @@ export interface CutClipInput {
   key?: string;
   shotId: string;
   candidateId?: string | null;
+  mediaObjectId?: string | null;
   inFrame?: number;
   outFrame?: number;
   durationFrames?: number;
@@ -1840,4 +1843,47 @@ export interface OperationsOverview {
     unclosedUnknownAcceptance: number;
   };
   alerts: OperationsAlert[];
+}
+export interface MediaObjectItem {
+  id: string;
+  projectId: string;
+  fileId: string;
+  mediaKind: string;
+  kind: 'image' | 'video' | 'audio' | 'document';
+  contentType: string;
+  byteSize: number;
+  checksum: string;
+  width: number | null;
+  height: number | null;
+  durationMs: number | null;
+  frameRate: { num: number; den: number } | null;
+  createdAt: string;
+}
+
+export interface RateItemInput {
+  operation: string;
+  unit: 'token' | 'image' | 'second' | 'request' | 'minute';
+  variant?: string;
+  unitAmount: number;
+  minimumCharge?: number;
+  spec?: Record<string, unknown>;
+}
+
+export interface RateVersionItemView {
+  id: string;
+  operation: string;
+  unit: string;
+  variant: string;
+  unitAmount: number;
+  minimumCharge: number;
+  spec: Record<string, unknown>;
+}
+
+export interface RateVersionView {
+  id: string;
+  channelId: string;
+  version: string;
+  currency: string;
+  note: string;
+  items: RateVersionItemView[];
 }

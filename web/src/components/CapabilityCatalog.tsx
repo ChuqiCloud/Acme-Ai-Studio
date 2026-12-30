@@ -4,7 +4,7 @@ import { api, ApiError } from '../lib/api';
 import { shortTime } from '../lib/format';
 import {
   CAPABILITY_STATUS_LABEL, CAPABILITY_STATUS_TONE, caseCounts, comboStatusLabel, contractSummary,
-  fullyVerified, protocolLabel,
+  fullyVerified, mergeModelRateItems, protocolLabel, yuanToMinor,
 } from '../lib/catalog';
 import type {
   Capability, CapabilityStatus, Channel, ContractComboStatus, ContractMatrixRow, ContractOperationDefinition,
@@ -58,6 +58,27 @@ export function CapabilityCatalog(): JSX.Element {
   const rows: ContractMatrixRow[] = matrix.data?.rows ?? [];
   const operations: ContractOperationDefinition[] = definitions.data?.operations ?? [];
   const runList: ContractRun[] = runs.data?.runs ?? [];
+
+  // Model price entry (cost is statistics-only; rate card entries are frozen per quote/job).
+  const [priceChannelId, setPriceChannelId] = useState('');
+  const [priceModelId, setPriceModelId] = useState('');
+  const [priceOperation, setPriceOperation] = useState('image.generate');
+  const [priceUnit, setPriceUnit] = useState<'token' | 'image' | 'second' | 'request'>('image');
+  const [priceYuan, setPriceYuan] = useState('0.20');
+  const [priceMinYuan, setPriceMinYuan] = useState('0');
+  const effectivePriceChannel = priceChannelId !== '' ? priceChannelId : (channelList[0]?.id ?? '');
+  const channelRatesQuery = useQuery({
+    queryKey: ['channel-rates', effectivePriceChannel],
+    queryFn: async () => api.channelRates(effectivePriceChannel),
+    enabled: effectivePriceChannel !== '',
+  });
+  const modelIdsForPriceChannel = useMemo(() => {
+    const ids = new Set<string>();
+    for (const row of rows) if (row.channelId === effectivePriceChannel) ids.add(row.modelId);
+    for (const cap of capabilities.data?.capabilities ?? []) if (cap.channelId === effectivePriceChannel) ids.add(cap.modelId);
+    return [...ids];
+  }, [rows, capabilities.data, effectivePriceChannel]);
+
 
   const effectiveCapChannel = capChannelId !== '' ? capChannelId : (channelList[0]?.id ?? '');
   const operationCombos = useMemo(
@@ -148,6 +169,54 @@ export function CapabilityCatalog(): JSX.Element {
       const updated = await api.patchCapability(capability.id, { status });
       setNotice(capability.modelId + ' / ' + capability.operation + ' 状态已设为' + CAPABILITY_STATUS_LABEL[updated.status]);
       await refresh();
+    } catch (caught) {
+      setError(errorText(caught));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function saveModelPrice(): Promise<void> {
+    if (effectivePriceChannel === '') {
+      setError('请先选择价格所属的渠道');
+      return;
+    }
+    if (priceModelId.trim() === '') {
+      setError('请填写模型 ID');
+      return;
+    }
+    const unitAmount = yuanToMinor(priceYuan);
+    const minimumCharge = yuanToMinor(priceMinYuan);
+    if (unitAmount === null || minimumCharge === null) {
+      setError('单价和最低收费需为最多两位小数的非负金额（元），例如 0.20');
+      return;
+    }
+    setBusy('price');
+    setError(null);
+    setNotice(null);
+    try {
+      const latest = channelRatesQuery.data?.versions[0];
+      const stamp = new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 14);
+      const version = 'model-' + stamp + '-' + String(Math.floor(Math.random() * 1000)).padStart(3, '0');
+      const merged = mergeModelRateItems(
+        latest?.items ?? [],
+        { modelId: priceModelId, operation: priceOperation.trim(), unit: priceUnit, unitAmount, minimumCharge },
+      );
+      await api.publishChannelRates(effectivePriceChannel, {
+        version: version.length <= 64 ? version : version.slice(0, 64),
+        currency: latest?.currency ?? 'CNY',
+        note: '模型价格录入：' + priceModelId.trim() + ' / ' + priceOperation.trim(),
+        items: merged.map((item) => ({
+          operation: item.operation,
+          unit: item.unit as 'token' | 'image' | 'second' | 'request' | 'minute',
+          variant: item.variant,
+          unitAmount: item.unitAmount,
+          minimumCharge: item.minimumCharge,
+          ...(item.spec !== undefined ? { spec: item.spec } : {}),
+        })),
+      });
+      setNotice('模型 ' + priceModelId.trim() + ' 的价格已发布（仅用于费用预估与统计，不会拦截生成）');
+      await queryClient.invalidateQueries({ queryKey: ['channel-rates', effectivePriceChannel] });
     } catch (caught) {
       setError(errorText(caught));
     } finally {
@@ -279,6 +348,64 @@ export function CapabilityCatalog(): JSX.Element {
           {busy === 'capability' ? '登记中…' : '登记能力'}
         </button>
         {operationCombos.length > 0 ? <small className="muted">组合：{operationCombos.join(' / ')}</small> : null}
+      </section>
+
+      <section className="alnew alprice" aria-label="模型价格录入" data-testid="model-price-form">
+        <div className="alpricehead">
+          <b>模型价格（仅统计费用，不限制生成）</b>
+          <small className="muted">软件无法读取上游真实余额；在对接模型时填写价格即可。报价与实际记账按配置价格计算，修改价格不影响已确认的任务。</small>
+        </div>
+        <label>
+          所属渠道
+          <select value={effectivePriceChannel} onChange={(e) => setPriceChannelId(e.target.value)}>
+            {channelList.length === 0 ? <option value="">（先新建渠道）</option> : null}
+            {channelList.map((channel) => <option key={channel.id} value={channel.id}>{channel.name}</option>)}
+          </select>
+        </label>
+        <label>
+          模型 ID
+          <input list="price-model-options" value={priceModelId} onChange={(e) => setPriceModelId(e.target.value)} placeholder="如：gpt-image-2.6" maxLength={120} />
+          <datalist id="price-model-options">
+            {modelIdsForPriceChannel.map((id) => <option key={id} value={id}>{id}</option>)}
+          </datalist>
+        </label>
+        <label>
+          操作
+          <select value={priceOperation} onChange={(e) => {
+            const op = e.target.value;
+            setPriceOperation(op);
+            setPriceUnit(op.startsWith('video.') ? 'second' : op.startsWith('image.') ? 'image' : op.startsWith('text.') ? 'token' : 'request');
+          }}>
+            {['image.generate', 'image.reference', 'video.generate', 'video.firstFrame', 'text.generate', 'derive.local'].map((op) => (
+              <option key={op} value={op}>{op}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          计费单位
+          <select value={priceUnit} onChange={(e) => setPriceUnit(e.target.value as 'token' | 'image' | 'second' | 'request')}>
+            <option value="image">每张图片</option>
+            <option value="second">每秒视频</option>
+            <option value="token">每千 token</option>
+            <option value="request">每次请求</option>
+          </select>
+        </label>
+        <label>
+          单价（元）
+          <input value={priceYuan} onChange={(e) => setPriceYuan(e.target.value)} inputMode="decimal" placeholder="0.20" />
+        </label>
+        <label>
+          最低收费（元）
+          <input value={priceMinYuan} onChange={(e) => setPriceMinYuan(e.target.value)} inputMode="decimal" placeholder="0" />
+        </label>
+        <button type="button" className="solid" disabled={busy !== null || effectivePriceChannel === ''} onClick={() => void saveModelPrice()}>
+          {busy === 'price' ? '发布中…' : '保存模型价格'}
+        </button>
+        {effectivePriceChannel !== '' && channelRatesQuery.data?.versions[0] ? (
+          <small className="muted alpricemeta">
+            当前版本 {channelRatesQuery.data.versions[0].version} · {channelRatesQuery.data.versions[0].items.length} 条费率项（保存时保留其他模型与操作的价格）
+          </small>
+        ) : null}
       </section>
 
       {loading ? (

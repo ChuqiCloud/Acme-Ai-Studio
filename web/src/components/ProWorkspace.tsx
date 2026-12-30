@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../lib/api';
 import { shortTime } from '../lib/format';
 import { onTablistKeyDown } from '../lib/tablist';
-import { useMediaUrl } from './MediaThumb';
+import { MediaThumb, useMediaUrl } from './MediaThumb';
 import {
   adoptBlockReason, adoptionHistoryRows, candidateChipLabel, candidateOf, candidateStateTone,
   candidateVersionLabel, filterProShots, framesToSeconds, hasPendingGenerations, inCutLabel, previewTitle, proSummary,
@@ -11,6 +11,7 @@ import {
   type ProFilter,
 } from '../lib/pro';
 import { useStudio } from '../state/store';
+import { canSubmitImageOperation, moveReferenceId, referencePayloadFor, toggleReferenceId } from '../lib/previewLogic';
 import { SkillPanel } from './SkillPanel';
 import type { ImageOperation, ProShotState, Shot, ShotCandidate, VerifiedImageRoute } from '../lib/types';
 
@@ -138,6 +139,16 @@ function HistoryList({ shot }: { shot: ProShotState }): JSX.Element {
   );
 }
 
+async function fileToBase64(file: File): Promise<string> {
+  const buffer = new Uint8Array(await file.arrayBuffer());
+  let binary = '';
+  const step = 0x8000;
+  for (let i = 0; i < buffer.length; i += step) {
+    binary += String.fromCharCode(...buffer.subarray(i, i + step));
+  }
+  return btoa(binary);
+}
+
 function ParamPanel({ projectId, shot, onDone }: { projectId: string; shot: ProShotState; onDone: () => Promise<void> }): JSX.Element {
   const setNotice = useStudio((state) => state.setNotice);
   const routes = useQuery({ queryKey: ['image-capabilities', projectId], queryFn: async () => api.imageCapabilities(projectId) });
@@ -146,19 +157,97 @@ function ParamPanel({ projectId, shot, onDone }: { projectId: string; shot: ProS
   const [routeKey, setRouteKey] = useState('');
   const [prompt, setPrompt] = useState('');
   const [candidates, setCandidates] = useState(1);
+  const [referenceIds, setReferenceIds] = useState<string[]>([]);
+  const [uploading, setUploading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const mediaQuery = useQuery({
+    queryKey: ['project-media-objects', projectId],
+    queryFn: async () => api.mediaObjects(projectId),
+    enabled: operation === 'image.reference',
+  });
+  const projectQuery = useQuery({
+    queryKey: ['projects'],
+    queryFn: async () => api.projects(),
+    enabled: operation === 'image.reference',
+  });
+  const imageMediaObjects = useMemo(() => {
+    const list = (mediaQuery.data?.mediaObjects ?? []).filter((m) => m.kind === 'image');
+    const byFile = new Map<string, typeof list>();
+    for (const m of list) {
+      const arr = byFile.get(m.fileId) ?? [];
+      arr.push(m);
+      byFile.set(m.fileId, arr);
+    }
+    // Keep latest media object per file to avoid duplicate cards for proxies.
+    return [...byFile.values()].map((arr) => arr[arr.length - 1]!).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }, [mediaQuery.data]);
+  const mediaById = useMemo(() => new Map((mediaQuery.data?.mediaObjects ?? []).filter((m) => m.kind === 'image').map((m) => [m.id, m])), [mediaQuery.data]);
+  const filesQuery = useQuery({
+    queryKey: ['project-files', projectId],
+    queryFn: async () => api.projectFiles(projectId),
+    enabled: operation === 'image.reference',
+  });
+  const fileNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const f of filesQuery.data?.files ?? []) map.set(f.id, f.name);
+    return map;
+  }, [filesQuery.data]);
+  async function uploadReferenceFile(file: File): Promise<void> {
+    setUploading(true);
+    setError(null);
+    try {
+      const contentBase64 = await fileToBase64(file);
+      const uploaded = await api.uploadFile(projectId, {
+        name: file.name || 'reference.png',
+        contentType: file.type || 'image/png',
+        contentBase64,
+        mediaKind: 'original',
+      });
+      const mo = await api.createMediaObject(projectId, {
+        fileId: uploaded.id, kind: 'image', mediaKind: 'original',
+      });
+      await Promise.all([mediaQuery.refetch(), filesQuery.refetch()]);
+      setReferenceIds((prev) => (prev.includes(mo.id) || prev.length >= maxReferences ? prev : [...prev, mo.id]));
+    } catch (caught) {
+      setError(errText(caught));
+    } finally {
+      setUploading(false);
+    }
+  }
 
   const matching = useMemo(() => routeList.filter((route) => route.operation === operation), [routeList, operation]);
   const selected: VerifiedImageRoute | undefined = matching.find((route) => route.routeId === routeKey) ?? matching[0];
   const variantsAllowed = selected !== undefined && selected.parameters.supported.includes('variants') && selected.parameters.maxVariants > 0;
   const maxVariants = variantsAllowed && selected !== undefined ? Math.min(4, selected.parameters.maxVariants) : 1;
+  const maxReferences = selected !== undefined ? Math.max(1, selected.parameters.maxReferences || 8) : 8;
+
+  // When switching to image-to-image, prefill with this shot's ready candidates (in view order).
+  useEffect(() => {
+    if (operation !== 'image.reference') return;
+    setReferenceIds((prev) => {
+      if (prev.length > 0) return prev;
+      const shotRefs: string[] = [];
+      for (const c of sortCandidates(shot.candidates)) {
+        if (c.status === 'ready' && c.mediaObjectId && !shotRefs.includes(c.mediaObjectId)) shotRefs.push(c.mediaObjectId);
+      }
+      return shotRefs.slice(0, maxReferences);
+    });
+  }, [operation, shot.shotId, shot.candidates, maxReferences]);
+
 
   useEffect(() => {
     if (candidates > maxVariants) setCandidates(maxVariants);
   }, [candidates, maxVariants]);
 
-  const canSubmit = selected !== undefined && prompt.trim().length > 0 && !busy;
+  const canSubmit = canSubmitImageOperation({
+    operation,
+    prompt,
+    hasRoute: selected !== undefined,
+    referenceIds,
+    maxReferences,
+    routeSupportsReferences: selected?.parameters.supported.includes('references') ?? false,
+  }) && !busy && !uploading;
 
   async function submit(): Promise<void> {
     if (selected === undefined || prompt.trim().length === 0) return;
@@ -168,6 +257,7 @@ function ParamPanel({ projectId, shot, onDone }: { projectId: string; shot: ProS
       await api.createImageGeneration(projectId, {
         operation,
         prompt: prompt.trim(),
+        ...referencePayloadFor(operation, referenceIds),
         ...(candidates > 1 ? { candidates } : {}),
         shotId: shot.shotId,
         route: { channelId: selected.channelId, modelId: selected.modelId, modelVersion: selected.modelVersion, region: selected.region },
@@ -213,8 +303,77 @@ function ParamPanel({ projectId, shot, onDone }: { projectId: string; shot: ProS
               {Array.from({ length: maxVariants }, (_, index) => index + 1).map((n) => <option key={n} value={n}>{n}</option>)}
             </select>
           </label>
-          {operation === 'image.reference' && !(selected?.parameters.supported.includes('references') ?? false) ? (
-            <p className="hint">该图生图路由尚未登记参考图能力。</p>
+          {operation === 'image.reference' ? (
+            <div className="profield" data-testid="reference-picker">
+              <b>参考图（{referenceIds.length} / {maxReferences}，按顺序参与生成）</b>
+              {!(selected?.parameters.supported.includes('references') ?? false) ? (
+                <p className="error" role="alert">该图生图路由尚未验证参考图能力，请先换路由或在能力目录通过参考图契约。</p>
+              ) : referenceIds.length === 0 ? (
+                <p className="hint">请至少选择一张参考图（可选本镜头候选、项目图片素材，或上传本地图片）。</p>
+              ) : null}
+              {referenceIds.length > 0 ? (
+                <ul className="prereflist">
+                  {referenceIds.map((id, index) => {
+                    const mo = mediaById.get(id);
+                    const fileName = mo ? (fileNameById.get(mo.fileId) ?? mo.contentType) : id.slice(0, 12);
+                    return (
+                      <li key={id} className="prerefitem" data-reference-id={id}>
+                        <span className="prerefthumb">
+                          {mo ? <MediaThumb projectId={projectId} fileId={mo.fileId} alt={'参考图 ' + (index + 1)} /> : null}
+                        </span>
+                        <span className="prerefname" title={fileName}>
+                          <b>{index + 1}</b> {fileName}
+                          {index === 0 ? <small className="muted"> · 主参考图</small> : null}
+                        </span>
+                        <span className="prerefbtns">
+                          <button type="button" className="flat" aria-label="上移参考图" disabled={index === 0} onClick={() => setReferenceIds((prev) => moveReferenceId(prev, index, -1))}>上移</button>
+                          <button type="button" className="flat" aria-label="下移参考图" disabled={index === referenceIds.length - 1} onClick={() => setReferenceIds((prev) => moveReferenceId(prev, index, 1))}>下移</button>
+                          <button type="button" className="flat" onClick={() => setReferenceIds((prev) => prev.filter((item) => item !== id))}>移除</button>
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : null}
+              <label className="profield">
+                <span>选择项目图片素材</span>
+                <select
+                  value=""
+                  disabled={uploading || referenceIds.length >= maxReferences}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    if (v) setReferenceIds((prev) => toggleReferenceId(prev, v, maxReferences));
+                  }}
+                >
+                  <option value="">{referenceIds.length >= maxReferences ? '已达最大参考图数量' : '＋ 添加项目图片（可多次选择）'}</option>
+                  {imageMediaObjects.filter((m) => !referenceIds.includes(m.id)).map((m) => (
+                    <option key={m.id} value={m.id}>{m.contentType} · {m.id.slice(0, 8)}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="flat" style={{ display: 'inline-block', cursor: 'pointer' }}>
+                {uploading ? '正在上传参考图…' : '上传本地参考图'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  style={{ display: 'none' }}
+                  disabled={uploading || referenceIds.length >= maxReferences}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (file) void uploadReferenceFile(file);
+                  }}
+                />
+              </label>
+              <small className="muted">
+                外发范围：当前模型路由为{selected?.zone === 'internal' ? '「内网路由」' : '「外发路由」'}（{selected?.channelName ?? ''}）
+                {(projectQuery.data?.projects.find((p) => p.id === projectId)?.egressPolicy ?? '') === 'internal_only'
+                  ? '，项目策略为仅限内部（internal_only），不会向外部渠道发送参考图字节。'
+                  : selected?.zone === 'external'
+                    ? '，所选参考图字节会发送到该外部模型供应商处理。'
+                    : '，参考图字节仅发往内网渠道。'}
+              </small>
+            </div>
           ) : null}
           {error === null ? null : <p className="error" role="alert">{error}</p>}
           <button type="button" className="solid" disabled={!canSubmit} onClick={() => void submit()}>

@@ -91,13 +91,15 @@ test('budget API: quote -> confirm (idempotent) -> settle -> release -> ledger w
     assert.equal(unknown.statusCode, 404);
     assert.equal(unknown.json().error.code, 'NOT_FOUND');
 
-    // Over-budget confirmation -> 422 BUDGET_EXCEEDED with available/required details.
+    // Over-budget confirmation is statistics-only: it succeeds and books the reserve into committed, making available negative.
     const big = (await inject({ method: 'POST', url: '/v1/projects/p-api/quotes', payload: quoteBody({ digest: 'digest-big', items: [{ skillId: 'motion', operation: 'video.firstFrame', route: 'vid', zone: 'external', quantity: 1, unitAmount: 60 }] }) })).json();
     const exceeded = await inject({ method: 'POST', url: '/v1/projects/p-api/budget/confirm', headers: { 'idempotency-key': 'api-big' }, payload: { quoteId: big.id } });
-    assert.equal(exceeded.statusCode, 422);
-    assert.equal(exceeded.json().error.code, 'BUDGET_EXCEEDED');
-    assert.equal(exceeded.json().error.details.required, 60);
-    assert.equal(exceeded.json().error.details.available, 54);
+    assert.equal(exceeded.statusCode, 201, exceeded.body);
+    assert.equal(exceeded.json().reservation.amount, 60);
+    const afterBigBudget = (await inject({ method: 'GET', url: '/v1/projects/p-api/budget' })).json();
+    assert.ok(afterBigBudget.available < 0);
+    const releaseBig = await inject({ method: 'POST', url: '/v1/projects/p-api/reservations/' + exceeded.json().reservation.id + '/release', payload: {} });
+    assert.equal(releaseBig.statusCode, 200, releaseBig.body);
 
     // Settle: actual 39 retires the 46 hold and books 39 spent; replay is 200.
     const settled = await inject({ method: 'POST', url: `/v1/projects/p-api/reservations/${reservation.id}/settle`, payload: { actualAmount: 39, note: 'actual bill' } });
@@ -144,9 +146,9 @@ test('budget API: quote -> confirm (idempotent) -> settle -> release -> ledger w
     const page3 = (await inject({ method: 'GET', url: `/v1/projects/p-api/ledger?limit=200&after=${page2.nextCursor}` })).json();
     assert.equal(page3.nextCursor, null);
     const all = [...page1.entries, ...page2.entries, ...page3.entries];
-    assert.equal(all.length, 6);
+    assert.equal(all.length, 8);
     const counts = all.reduce((acc, e) => ({ ...acc, [e.entryType]: (acc[e.entryType] ?? 0) + 1 }), {});
-    assert.deepEqual(counts, { reserve: 2, release: 2, settle: 1, refund: 1 });
+    assert.deepEqual(counts, { reserve: 3, release: 3, settle: 1, refund: 1 });
     assert.equal(all.reduce((s, e) => s + e.amount, 0), 35);
     assert.equal((await inject({ method: 'GET', url: '/v1/projects/p-api/ledger?after=not-a-cursor' })).statusCode, 400);
 

@@ -77,7 +77,7 @@ export interface BatchPlanNode {
 export interface BatchConfirmation {
   /** Version of the confirmation contract, so a worker can refuse an unknown shape. */
   version: string;
-  reservationId: string;
+  reservationId: string | null;
   projectId: string;
   quoteId: string;
   idempotencyKey: string;
@@ -221,7 +221,52 @@ export function buildBatchNodes(quote: FrozenQuote): BatchPlanNode[] {
  * caller sees exactly which field moved.
  */
 function blockingDifferences(report: FreshnessReport): FreshnessReport['differences'] {
-  return report.differences;
+  // Cost is statistics-only: budget changes and rate-card publishes do NOT block a confirmed price.
+  return report.differences.filter((d) => d.code !== 'BUDGET_CHANGED' && d.code !== 'RATE_CHANGED');
+}
+
+interface ConfirmationReceipt {
+  id: string;
+  project_id: string;
+  quote_id: string;
+  idempotency_key: string;
+  amount: number | string;
+  status: string;
+  created_at: string | Date;
+}
+
+async function findZeroCostConfirmation(db: DbExecutor, projectId: string, idempotencyKey: string): Promise<{ quoteId: string; reservation: ConfirmationReceipt; outboxId: string } | null> {
+  const rows = await db.query<{ id: string | number; payload: unknown; created_at: string | Date }>(
+    "SELECT id, payload, created_at FROM outbox WHERE topic = 'batch.confirm' AND dedupe_key = ?",
+    ['batch.confirm:' + projectId + ':' + idempotencyKey + ':' + BATCH_CONFIRM_VERSION],
+  );
+  const row = rows.rows[0];
+  if (!row) return null;
+  let payload: Record<string, unknown> = {};
+  if (typeof row.payload === 'string') { try { payload = JSON.parse(row.payload) as Record<string, unknown>; } catch { payload = {}; } }
+  else if (row.payload !== null && typeof row.payload === 'object') payload = row.payload as Record<string, unknown>;
+  const quoteId = typeof payload.quoteId === 'string' ? payload.quoteId : '';
+  if (!quoteId) return null;
+  return { quoteId, reservation: { id: '', project_id: projectId, quote_id: quoteId, idempotency_key: idempotencyKey, amount: 0, status: 'settled', created_at: row.created_at }, outboxId: String(row.id) };
+}
+
+async function toZeroConfirmation(input: {
+  quote: FrozenQuote; key: string; receipt: ConfirmationReceipt; outboxIds: string[]; replayed: boolean; nodes: BatchPlanNode[]; budget: BudgetSummary;
+}): Promise<BatchConfirmation> {
+  return {
+    ...toConfirmation({
+      quote: input.quote,
+      reservation: input.receipt as unknown as ReservationRow,
+      nodes: input.nodes,
+      outboxIds: input.outboxIds,
+      replayed: input.replayed,
+      budget: input.budget,
+    }),
+    reservationId: null,
+    status: 'confirmed',
+    amount: 0,
+    idempotencyKey: input.key,
+  };
 }
 
 /**
@@ -315,6 +360,19 @@ export async function confirmFrozenQuoteBatch(db: Database, actor: Actor, input:
       budget: quote.budget,
     });
   }
+  const zeroReplay = await findZeroCostConfirmation(db, input.projectId, input.idempotencyKey);
+  if (zeroReplay !== null) {
+    if (zeroReplay.quoteId !== input.quoteId) {
+      throw new DomainError('CONFLICT', 'idempotency key was already used for another quote', {
+        code: 'IDEMPOTENCY_KEY_REUSED', idempotencyKey: input.idempotencyKey, quoteId: zeroReplay.quoteId,
+      });
+    }
+    const zq = await readFrozenQuote(db, actor, input.quoteId);
+    return toZeroConfirmation({
+      quote: zq, key: input.idempotencyKey, receipt: zeroReplay.reservation,
+      outboxIds: [zeroReplay.outboxId], replayed: true, nodes: buildBatchNodes(zq), budget: zq.budget,
+    });
+  }
 
   const quote = await readFrozenQuote(db, actor, input.quoteId);
   if (quote.projectId !== input.projectId) {
@@ -386,27 +444,44 @@ export async function confirmFrozenQuoteBatch(db: Database, actor: Actor, input:
         code: 'PLAN_TOO_LARGE', nodeCount: nodes.length, maxNodes: MAX_BATCH_NODES,
       });
     }
-    if (quote.totalAmount <= 0 || quote.reserveCeiling <= 0) {
-      // budget_reservation.amount must be positive: a zero-cost batch needs no hold, and confirming
-      // it here would have to invent one.
-      throw new DomainError('VALIDATION_FAILED', 'the quote needs no reservation', {
-        code: 'QUOTE_ZERO_COST', quoteId: quote.id, totalAmount: quote.totalAmount,
-      });
-    }
-
-    const before = await getBudgetSummary(tx, input.projectId);
-    if (quote.reserveCeiling > before.available) {
-      throw new DomainError('BUDGET_EXCEEDED', 'reserve exceeds available project budget', {
-        code: 'BUDGET_EXCEEDED',
-        quoteId: quote.id,
-        required: quote.reserveCeiling,
-        available: before.available,
-        budgetLimit: before.budgetLimit,
-        committed: before.committed,
-      });
-    }
 
     const submitDigest = batchSubmitDigest(quote, { idempotencyKey: input.idempotencyKey, actorUserId: actor.userId });
+    if (quote.reserveCeiling <= 0) {
+      // Zero-cost batch: budget_reservation requires amount > 0, so confirm the quote directly,
+      // record a zero reservation receipt in the outbox payload and enqueue jobs with reservation_id NULL.
+      await tx.query("UPDATE quote SET status = 'confirmed', reserved_amount = 0 WHERE id = ? AND status = 'open'", [quote.id]);
+      const zDispatch = await appendOutbox(tx, {
+        topic: 'batch.confirm',
+        payload: {
+          version: BATCH_CONFIRM_VERSION,
+          projectId: input.projectId,
+          quoteId: quote.id,
+          reservationId: null,
+          submitDigest,
+          quoteDigest: quote.digest,
+          skillPlanDigest: quote.skillPlanDigest,
+          skillCompileVersion: quote.skillCompileVersion,
+          policyVersion: quote.policyVersion,
+          permissionVersion: quote.permissionVersion,
+          egressPolicy: quote.egressPolicy,
+          nodeCount: nodes.length,
+          shotIds: quote.shotIds,
+          nodeKeys: nodes.map((node) => node.nodeKey),
+        },
+        dedupeKey: 'batch.confirm:' + input.projectId + ':' + input.idempotencyKey + ':' + BATCH_CONFIRM_VERSION,
+        now,
+      });
+      const zr = await tx.query<{ created_at: string | Date }>('SELECT created_at FROM quote WHERE id = ?', [quote.id]);
+      return toZeroConfirmation({
+        quote: { ...quote, status: 'confirmed' },
+        key: input.idempotencyKey,
+        receipt: { id: '', project_id: input.projectId, quote_id: quote.id, idempotency_key: input.idempotencyKey, amount: 0, status: 'settled', created_at: zr.rows[0]?.created_at ?? nowIso },
+        outboxIds: [zDispatch.id],
+        replayed: false,
+        nodes,
+        budget: await getBudgetSummary(tx, input.projectId),
+      });
+    }
     const reservationId = randomUUID();
     await tx.query(
       'INSERT INTO budget_reservation (id, project_id, quote_id, idempotency_key, amount, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
@@ -463,6 +538,14 @@ export async function confirmFrozenQuoteBatch(db: Database, actor: Actor, input:
 /** Reads one batch confirmation by its reservation, for a client that reconnected with a key. */
 export async function readBatchConfirmation(db: Database, actor: Actor, projectId: string, idempotencyKey: string): Promise<BatchConfirmation> {
   await requireProjectPermission(db, actor, projectId, 'budget_view');
+  const zeroHit = await findZeroCostConfirmation(db, projectId, idempotencyKey);
+  if (zeroHit !== null) {
+    const zq = await readFrozenQuote(db, actor, zeroHit.quoteId);
+    return toZeroConfirmation({
+      quote: zq, key: idempotencyKey, receipt: zeroHit.reservation,
+      outboxIds: [zeroHit.outboxId], replayed: true, nodes: buildBatchNodes(zq), budget: zq.budget,
+    });
+  }
   const rows = await db.query<ReservationRow>(
     'SELECT * FROM budget_reservation WHERE project_id = ? AND idempotency_key = ?', [projectId, idempotencyKey],
   );

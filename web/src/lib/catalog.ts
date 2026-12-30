@@ -87,3 +87,42 @@ export function caseCounts(run: Pick<ContractRun, 'cases'>): RunCaseGroup {
 export function runKey(run: Pick<ContractRun, 'id'>): string {
   return run.id;
 }
+
+/**
+ * Merges one model-specific price row into a channel rate card version without dropping other
+ * models' or operations' rows. Model-specific rows use variant = modelId and spec.modelId = modelId.
+ */
+export function mergeModelRateItems(
+  existing: Array<{ operation: string; unit: string; variant?: string; unitAmount: number; minimumCharge?: number; spec?: Record<string, unknown> }>,
+  next: { modelId: string; operation: string; unit: 'token' | 'image' | 'second' | 'request' | 'minute'; unitAmount: number; minimumCharge: number },
+): Array<{ operation: string; unit: string; variant: string; unitAmount: number; minimumCharge: number; spec?: Record<string, unknown> }> {
+  const modelId = next.modelId.trim();
+  const kept = existing
+    .filter((item) => {
+      if (item.operation !== next.operation || item.unit !== next.unit) return true;
+      const pinnedModel = typeof item.spec?.modelId === 'string' ? item.spec.modelId : null;
+      if (pinnedModel !== null) return pinnedModel !== modelId;
+      return item.variant !== modelId;
+    })
+    .map((item) => ({
+      operation: item.operation,
+      unit: item.unit,
+      variant: item.variant ?? 'default',
+      unitAmount: item.unitAmount,
+      minimumCharge: item.minimumCharge ?? 0,
+      ...(item.spec !== undefined && Object.keys(item.spec).length > 0 ? { spec: item.spec } : {}),
+    }));
+  return [
+    ...kept,
+    { operation: next.operation, unit: next.unit, variant: modelId, unitAmount: next.unitAmount, minimumCharge: next.minimumCharge, spec: { modelId } },
+  ];
+}
+
+/** Converts a decimal yuan string (e.g. "0.04") to integer minor units (fen). */
+export function yuanToMinor(text: string): number | null {
+  const trimmed = text.trim();
+  if (!/^\d+(\.\d{1,2})?$/.test(trimmed)) return null;
+  const [whole, frac = ''] = trimmed.split('.');
+  const cents = Number(whole) * 100 + Number(frac.padEnd(2, '0'));
+  return Number.isSafeInteger(cents) ? cents : null;
+}

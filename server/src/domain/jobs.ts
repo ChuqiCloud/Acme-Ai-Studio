@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Database, DbExecutor } from '../db/database.js';
 import { DomainError } from './errors.js';
 import { appendOutbox, pruneOutbox } from './outbox.js';
+import { freezeJobPricingAtEnqueue, type RateSpec } from './pricing.js';
 
 /**
  * P1-08 durable job queue.
@@ -233,6 +234,8 @@ export interface EnqueueJobInput {
   reservationId?: string | null;
   channelId?: string | null;
   jobId?: string;
+  /** Pre-frozen rate from quote_node_pricing (bypasses live lookup). Null = known unpriced. */
+  pricingSpec?: RateSpec | null;
   now?: Date;
 }
 
@@ -308,6 +311,17 @@ export async function enqueueJobWithin(db: DbExecutor, input: EnqueueJobInput): 
         nowIso,
       ],
     );
+    if (input.channelId !== undefined && input.channelId !== null) {
+      const operation = typeof input.payload.operation === 'string' && input.payload.operation.length > 0
+        ? input.payload.operation
+        : input.kind;
+      const modelId = typeof input.payload.model === 'string' ? input.payload.model : '';
+      await freezeJobPricingAtEnqueue(tx, {
+        jobId, projectId: input.projectId, channelId: input.channelId, operation, modelId,
+        ...(input.pricingSpec !== undefined ? { spec: input.pricingSpec } : {}),
+        nowIso,
+      });
+    }
     const outbox = await appendOutbox(tx, {
       topic: 'job.enqueue',
       payload: { jobId, kind: input.kind, projectId: input.projectId },

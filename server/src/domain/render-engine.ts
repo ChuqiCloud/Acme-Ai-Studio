@@ -46,6 +46,13 @@ export interface RenderClipPlan {
   targetOutFrame: number;
   /** True when bytes for this clip were loaded from the media store; false = placeholder card. */
   hasSource: boolean;
+  /** 'image' for still-image clips (legacy behavior), 'video' for motion clips with optional audio. */
+  sourceKind?: 'image' | 'video';
+  /** For video clips: whether the source file contains an audio stream (probed by renderMp4). */
+  sourceHasAudio?: boolean;
+  /** Source video stream frame rate (probed by renderMp4); sourceInFrame/sourceOutFrame are in this timebase. */
+  sourceFpsNum?: number;
+  sourceFpsDen?: number;
 }
 
 export interface RenderPlan {
@@ -158,6 +165,7 @@ export function buildRenderPlan(input: {
   height: number;
   burnSubtitles: boolean;
   availableSources: Set<number>;
+  videoClipOrders?: Set<number>;
 }): RenderPlan {
   const { revision } = input;
   return {
@@ -173,6 +181,7 @@ export function buildRenderPlan(input: {
       sourceInFrame: clip.inFrame, sourceOutFrame: clip.outFrame, holdFrames: clip.holdFrames,
       durationFrames: clip.durationFrames, targetInFrame: clip.targetInFrame, targetOutFrame: clip.targetOutFrame,
       hasSource: input.availableSources.has(clip.clipOrder),
+      sourceKind: input.videoClipOrders?.has(clip.clipOrder) ? 'video' : 'image',
     })),
   };
 }
@@ -190,34 +199,92 @@ function fpsExpr(num: number, den: number): string {
  * yuv420p with faststart.
  */
 export function buildFfmpegArgs(plan: RenderPlan, inputFiles: string[], outputFile: string, srtFile: string | null): string[] {
-  // All file names are relative to the child's working directory (the render temp dir), which
-  // avoids escaping drive letters and colons inside filter arguments.
+  const hasVideoClip = plan.clips.some((c) => c.sourceKind === 'video');
   const args: string[] = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y'];
   const width = plan.width;
   const height = plan.height;
-  for (const inputFile of inputFiles) {
-    args.push('-loop', '1', '-framerate', fpsExpr(plan.fpsNum, plan.fpsDen), '-i', inputFile);
+  if (!hasVideoClip) {
+    // Legacy static-image timeline: identical ffmpeg invocation (silent image slideshow).
+    for (const inputFile of inputFiles) {
+      args.push('-loop', '1', '-framerate', fpsExpr(plan.fpsNum, plan.fpsDen), '-i', inputFile);
+    }
+    const segments: string[] = [];
+    for (let i = 0; i < plan.clips.length; i += 1) {
+      const clip = plan.clips[i]!;
+      segments.push(
+        '[' + i + ':v]scale=' + width + ':' + height + ':force_original_aspect_ratio=decrease,' +
+          'pad=' + width + ':' + height + ':(ow-iw)/2:(oh-ih)/2:color=0x101014,setsar=1,' +
+          'fps=' + fpsExpr(plan.fpsNum, plan.fpsDen) + ',format=yuv420p,' +
+          'trim=end_frame=' + clip.durationFrames + ',setpts=PTS-STARTPTS[v' + i + ']',
+      );
+    }
+    const concatInputs = plan.clips.map((_, i) => '[v' + i + ']').join('');
+    let chain = concatInputs + 'concat=n=' + plan.clips.length + ':v=1:a=0[vcat]';
+    let lastLabel = '[vcat]';
+    if (plan.burnSubtitles && srtFile !== null) {
+      chain += ';' + lastLabel + 'subtitles=filename=' + srtFile + '[vsub]';
+      lastLabel = '[vsub]';
+    }
+    args.push('-filter_complex', segments.join(';') + ';' + chain, '-map', lastLabel,
+      '-frames:v', String(plan.totalFrames), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '28',
+      '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-an', outputFile);
+    return args;
   }
+
+  // Mixed timeline with video takes: image clips loop, video clips keep motion from inFrame..outFrame
+  // (or tpad freeze when holdFrames > 0), audio keeps each video's original sound (or silence when the
+  // source has no audio stream or the clip is a still/placeholder), then concatenates A+V and muxes AAC.
+  const sampleRate = 48000;
+  for (const inputFile of inputFiles) {
+    args.push('-i', inputFile);
+  }
+  // Shared infinite stereo silence source for still segments / silent videos.
+  const anullIndex = inputFiles.length;
+  args.push('-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=' + String(sampleRate));
+
   const segments: string[] = [];
   for (let i = 0; i < plan.clips.length; i += 1) {
     const clip = plan.clips[i]!;
-    segments.push(
-      '[' + i + ':v]scale=' + width + ':' + height + ':force_original_aspect_ratio=decrease,' +
-        'pad=' + width + ':' + height + ':(ow-iw)/2:(oh-ih)/2:color=0x101014,setsar=1,' +
-        'fps=' + fpsExpr(plan.fpsNum, plan.fpsDen) + ',format=yuv420p,' +
-        'trim=end_frame=' + clip.durationFrames + ',setpts=PTS-STARTPTS[v' + i + ']',
-    );
+    const isVideo = clip.sourceKind === 'video';
+    const durSamples = Math.max(1, Math.round((clip.durationFrames * sampleRate * plan.fpsDen) / plan.fpsNum));
+    // Trim source motion to [inFrame, outFrame) (start_frame=0 for still images), convert to target fps,
+    // clone the last frame via tpad to cover any shortfall/hold, then trim to exact durationFrames.
+    const trimExpr = isVideo
+      ? 'trim=start_frame=' + String(clip.sourceInFrame) + ':end_frame=' + String(clip.sourceOutFrame) + ','
+      : '';
+    const vf = '[' + String(i) + ':v]scale=' + String(width) + ':' + String(height) + ':force_original_aspect_ratio=decrease,' +
+      'pad=' + String(width) + ':' + String(height) + ':(ow-iw)/2:(oh-ih)/2:color=0x101014,setsar=1,' +
+      trimExpr + 'fps=' + fpsExpr(plan.fpsNum, plan.fpsDen) + ',' +
+      'tpad=stop_mode=clone:stop=' + String(clip.durationFrames + 5) + ',trim=end_frame=' + String(clip.durationFrames) + ',' +
+      'format=yuv420p,setpts=PTS-STARTPTS[v' + String(i) + ']';
+    segments.push(vf);
+
+    const aSrc = isVideo && clip.sourceHasAudio !== false ? '[' + String(i) + ':a]' : '[' + String(anullIndex) + ':a]';
+    // Source frames are in the source video's fps timebase, not the timeline fps; hold frames keep
+    // silence (audio stops at sourceOutFrame) instead of playing past the selected out-point.
+    const srcFpsNum = clip.sourceFpsNum && clip.sourceFpsNum > 0 ? clip.sourceFpsNum : plan.fpsNum;
+    const srcFpsDen = clip.sourceFpsDen && clip.sourceFpsDen > 0 ? clip.sourceFpsDen : plan.fpsDen;
+    const skipSamples = isVideo ? Math.round((clip.sourceInFrame * sampleRate * srcFpsDen) / srcFpsNum) : 0;
+    const endSamples = isVideo
+      ? Math.max(skipSamples + 1, Math.round((clip.sourceOutFrame * sampleRate * srcFpsDen) / srcFpsNum))
+      : durSamples;
+    segments.push(aSrc + 'aresample=' + String(sampleRate) + ',aformat=sample_fmts=fltp:channel_layouts=stereo,' +
+      'atrim=start_sample=' + String(skipSamples) + ':end_sample=' + String(endSamples) + ',asetpts=PTS-STARTPTS,' +
+      'apad=whole_len=' + String(durSamples) + ',atrim=end_sample=' + String(durSamples) + ',asetpts=PTS-STARTPTS[a' + String(i) + ']');
   }
-  const concatInputs = plan.clips.map((_, i) => '[v' + i + ']').join('');
-  let chain = concatInputs + 'concat=n=' + plan.clips.length + ':v=1:a=0[vcat]';
+  const concatPairs = plan.clips.map((_, i) => '[v' + String(i) + '][a' + String(i) + ']').join('');
+  let chain = concatPairs + 'concat=n=' + String(plan.clips.length) + ':v=1:a=1[vcat][acat]';
   let lastLabel = '[vcat]';
   if (plan.burnSubtitles && srtFile !== null) {
     chain += ';' + lastLabel + 'subtitles=filename=' + srtFile + '[vsub]';
     lastLabel = '[vsub]';
   }
-  args.push('-filter_complex', segments.join(';') + ';' + chain, '-map', lastLabel,
-    '-frames:v', String(plan.totalFrames), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '28',
-    '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-an', outputFile);
+  args.push('-filter_complex', segments.join(';') + ';' + chain,
+    '-map', lastLabel, '-map', '[acat]',
+    '-frames:v', String(plan.totalFrames),
+    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p',
+    '-c:a', 'aac', '-b:a', '128k', '-ar', String(sampleRate), '-ac', '2',
+    '-shortest', '-movflags', '+faststart', outputFile);
   return args;
 }
 
@@ -364,7 +431,7 @@ export async function renderMp4(input: RenderMp4Input, options: RenderEngineOpti
     for (const clip of input.plan.clips) {
       const bytes = input.clipFiles?.get(clip.clipOrder) ?? null;
       if (bytes !== null) {
-        const name = 'clip-' + String(clip.clipOrder).padStart(3, '0') + sourceExtension(bytes);
+        const name = 'clip-' + String(clip.clipOrder).padStart(3, '0') + (clip.sourceKind === 'video' ? '.mp4' : sourceExtension(bytes));
         await writeFile(join(dir, name), bytes);
         inputFiles.push(name);
       } else if (!clip.hasSource) {
@@ -384,6 +451,21 @@ export async function renderMp4(input: RenderMp4Input, options: RenderEngineOpti
       ], { timeoutMs, cwd: dir });
       if (made.code !== 0) throw new RenderEngineError('RENDER_PLACEHOLDER_FAILED', 'placeholder card could not be generated: ' + made.stderr.trim().slice(0, 300), { exitCode: made.code });
       for (let i = 0; i < inputFiles.length; i += 1) if (inputFiles[i] === '') inputFiles[i] = slate;
+    }
+    // Probe each video clip's audio presence so filter_complex never references a nonexistent [i:a] stream.
+    for (const clip of input.plan.clips) {
+      if (clip.sourceKind !== 'video' || !clip.hasSource) continue;
+      const idx = input.plan.clips.indexOf(clip);
+      const f = inputFiles[idx];
+      if (!f) continue;
+      const p = await probeMedia(run, ffprobePath, join(dir, f), timeoutMs);
+      clip.sourceHasAudio = p.streams.some((s) => s.codecType === 'audio');
+      const vs = p.streams.find((s) => s.codecType === 'video');
+      const rate = (vs?.avgFrameRate ?? vs?.rFrameRate ?? '').split('/');
+      if (rate.length === 2 && Number(rate[0]) > 0 && Number(rate[1]) > 0) {
+        clip.sourceFpsNum = Number(rate[0]);
+        clip.sourceFpsDen = Number(rate[1]);
+      }
     }
     await writeFile(join(dir, 'subtitles.srt'), input.plan.srt, 'utf8');
     const burn = input.plan.burnSubtitles && input.plan.srt.length > 0;

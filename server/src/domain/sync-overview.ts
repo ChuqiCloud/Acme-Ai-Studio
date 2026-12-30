@@ -225,7 +225,6 @@ async function buildApprovalScope(
   else if (quote.status !== 'open') blockingReasons.push('QUOTE_NOT_OPEN');
   if (!report.fresh) blockingReasons.push('QUOTE_STALE');
   if (quote.nodes.length === 0) blockingReasons.push('QUOTE_EMPTY');
-  if (quote.totalAmount <= 0 || quote.reserveCeiling <= 0) blockingReasons.push('QUOTE_ZERO_COST');
 
   return {
     quoteId: quote.id,

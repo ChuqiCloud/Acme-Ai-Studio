@@ -27,6 +27,9 @@ export interface CutClipRecord {
   revisionId: string;
   shotId: string;
   candidateId: string | null;
+  /** Direct media_object binding from cut_clip_media (video take or still image); null for candidate/placeholder clips. */
+  mediaObjectId?: string | null;
+  sourceKind?: 'image' | 'video' | null;
   shotNo: number;
   title: string;
   clipOrder: number;
@@ -82,6 +85,8 @@ export interface CutClipInput {
   key?: unknown;
   shotId?: unknown;
   candidateId?: unknown;
+  /** Optional media_object id (video take or image) to place on the timeline via cut_clip_media. */
+  mediaObjectId?: unknown;
   inFrame?: unknown;
   outFrame?: unknown;
   durationFrames?: unknown;
@@ -169,7 +174,19 @@ function intField(value: unknown, field: string, min: number, max = Number.MAX_S
 
 async function readClips(db: DbExecutor, revisionId: string): Promise<CutClipRecord[]> {
   const rows = await db.query<ClipRow>('SELECT * FROM cut_clip WHERE revision_id = ? ORDER BY clip_order ASC', [revisionId]);
-  return rows.rows.map(mapClip);
+  const mapped = rows.rows.map(mapClip);
+  if (mapped.length === 0) return mapped;
+  const links = await db.query<{ clip_id: string; media_object_id: string; source_kind: string }>(
+    'SELECT clip_id, media_object_id, source_kind FROM cut_clip_media WHERE clip_id IN (SELECT id FROM cut_clip WHERE revision_id = ?)',
+    [revisionId],
+  );
+  const byClip = new Map(links.rows.map((l) => [l.clip_id, l]));
+  for (const clip of mapped) {
+    const link = byClip.get(clip.id);
+    clip.mediaObjectId = link?.media_object_id ?? null;
+    clip.sourceKind = link?.source_kind === 'video' ? 'video' : link?.source_kind === 'image' ? 'image' : null;
+  }
+  return mapped;
 }
 
 async function readCues(db: DbExecutor, revisionId: string): Promise<CutCueRecord[]> {
@@ -278,6 +295,7 @@ export async function createCutRevision(
     // Normalize clips in timeline order and assign absolute target positions.
     const shotCache = new Map<string, { id: string; shotNo: number; title: string; durationFrames: number }>();
     const prepared: Array<CutClipRecord> = [];
+    const clipMediaLinks: Array<{ clipId: string; media: { mediaObjectId: string; kind: 'image' | 'video'; durationFrames: number | null }; projectId: string; nowIso: string }> = [];
     const keyToClip = new Map<string, { id: string; durationFrames: number; targetInFrame: number }>();
     let cursor = 0;
     for (let i = 0; i < clipsInput.length; i += 1) {
@@ -301,9 +319,42 @@ export async function createCutRevision(
         shot = { id: row.id, shotNo: toNumber(row.shot_no), title: row.title, durationFrames: toNumber(row.duration_frames) };
         shotCache.set(shotId, shot);
       }
-      const sourceCapacity = shot.durationFrames;
+      // Optional media object binding (video take from cut_clip_media, or an image media_object).
+      let boundMedia: { mediaObjectId: string; kind: 'image' | 'video'; durationFrames: number | null } | null = null;
+      if (raw.mediaObjectId !== undefined && raw.mediaObjectId !== null) {
+        if (typeof raw.mediaObjectId !== 'string' || raw.mediaObjectId.trim().length === 0) {
+          throw new DomainError('VALIDATION_FAILED', 'clip ' + i + ' mediaObjectId must be a non-empty string', { code: 'CUT_INVALID', field: 'clips[' + i + '].mediaObjectId' });
+        }
+        const mRows = await tx.query<{ id: string; kind: string; duration_ms: number | string | null }>(
+          'SELECT id, kind, duration_ms FROM media_object WHERE id = ? AND project_id = ?',
+          [raw.mediaObjectId.trim(), projectId],
+        );
+        const mRow = mRows.rows[0];
+        if (mRow === undefined || (mRow.kind !== 'video' && mRow.kind !== 'image')) {
+          throw new DomainError('VALIDATION_FAILED', 'clip ' + i + ' mediaObjectId must reference an image or video media_object in this project', {
+            code: 'CUT_MEDIA_INVALID', index: i, mediaObjectId: raw.mediaObjectId,
+          });
+        }
+        const durMs = mRow.duration_ms === null ? null : Number(mRow.duration_ms);
+        const durFrames = durMs !== null && durMs > 0 ? Math.max(1, Math.round((durMs * fpsNum) / (1000 * fpsDen))) : null;
+        boundMedia = { mediaObjectId: mRow.id, kind: mRow.kind, durationFrames: durFrames };
+      }
+      if (boundMedia !== null && raw.candidateId !== undefined && raw.candidateId !== null) {
+        throw new DomainError('VALIDATION_FAILED', 'clip ' + i + ' must name either candidateId or mediaObjectId, not both', { code: 'CUT_INVALID', index: i });
+      }
+      // For video bound via mediaObjectId, duration is probed at render time (media_object.duration_ms
+      // may be null for collected vendor MP4s); allow explicit trim ranges up to the requested target.
+      const sourceCapacity = boundMedia !== null && boundMedia.kind === 'video'
+        ? Math.max(boundMedia.durationFrames ?? 0, raw.outFrame !== undefined ? intField(raw.outFrame, 'clips[' + i + '].outFrame', 1) : 0, shot.durationFrames)
+        : boundMedia !== null && boundMedia.kind === 'image' && raw.candidateId === undefined
+          ? Math.max(shot.durationFrames, raw.durationFrames !== undefined ? Number(raw.durationFrames) : 0, raw.outFrame !== undefined ? Number(raw.outFrame) : 0)
+          : shot.durationFrames;
       const inFrame = raw.inFrame === undefined ? 0 : intField(raw.inFrame, 'clips[' + i + '].inFrame', 0);
-      const outFrameInput = raw.outFrame === undefined ? sourceCapacity : intField(raw.outFrame, 'clips[' + i + '].outFrame', 0);
+      const outFrameInput = raw.outFrame === undefined
+        ? (boundMedia !== null && boundMedia.kind === 'video' && boundMedia.durationFrames === null
+            ? (raw.durationFrames !== undefined ? intField(raw.durationFrames, 'clips[' + i + '].durationFrames', 1) : sourceCapacity)
+            : sourceCapacity)
+        : intField(raw.outFrame, 'clips[' + i + '].outFrame', 0);
       if (inFrame >= sourceCapacity || outFrameInput > sourceCapacity || outFrameInput <= inFrame) {
         throw new DomainError('VALIDATION_FAILED', 'clip ' + i + ' source range [' + inFrame + ', ' + outFrameInput + ') must be inside 0..' + sourceCapacity, {
           code: 'CUT_TRIM_OUT_OF_RANGE', shotId, index: i, sourceFrames: sourceCapacity,
@@ -355,6 +406,7 @@ export async function createCutRevision(
         }
       }
       const clipId = randomUUID();
+      if (boundMedia !== null) clipMediaLinks.push({ clipId, media: boundMedia, projectId, nowIso });
       const targetInFrame = cursor;
       const targetOutFrame = cursor + durationFrames;
       cursor = targetOutFrame;
@@ -423,6 +475,19 @@ export async function createCutRevision(
           'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         [clip.id, revisionId, projectId, clip.shotId, clip.candidateId, clip.shotNo, clip.title, clip.clipOrder, clip.inFrame, clip.outFrame, clip.holdFrames, clip.durationFrames, clip.targetInFrame, clip.targetOutFrame, clip.shortageFrames, nowIso],
       );
+    }
+    for (const link of clipMediaLinks) {
+      const mRows = await tx.query<{ storage_key: string | null; content_type: string }>(
+        'SELECT pf.storage_key AS storage_key, COALESCE(mo.content_type, pf.content_type) AS content_type FROM media_object mo JOIN project_file pf ON pf.id = mo.file_id WHERE mo.id = ?',
+        [link.media.mediaObjectId],
+      );
+      const m = mRows.rows[0];
+      if (m) {
+        await tx.query(
+          'INSERT INTO cut_clip_media (clip_id, project_id, media_object_id, source_kind, storage_key, content_type, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          [link.clipId, projectId, link.media.mediaObjectId, link.media.kind, m.storage_key, m.content_type, link.nowIso],
+        );
+      }
     }
     for (const cue of cueRows) {
       await tx.query(
@@ -554,6 +619,18 @@ export async function buildMediaManifest(db: DbExecutor, projectId: string, revi
         contentType = row.content_type;
         byteSize = row.byte_size === null ? null : toNumber(row.byte_size);
       }
+    }
+    const cmLinks = await db.query<{ media_object_id: string; checksum: string | null; content_type: string | null; byte_size: number | string | null; file_id: string | null }>(
+      'SELECT cm.media_object_id AS media_object_id, mo.checksum AS checksum, COALESCE(mo.content_type, pf.content_type) AS content_type, pf.byte_size AS byte_size, mo.file_id AS file_id FROM cut_clip_media cm JOIN media_object mo ON mo.id = cm.media_object_id JOIN project_file pf ON pf.id = mo.file_id WHERE cm.clip_id = ?',
+      [clip.id],
+    );
+    const cmLink = cmLinks.rows[0];
+    if (cmLink !== undefined) {
+      mediaObjectId = cmLink.media_object_id;
+      fileId = cmLink.file_id;
+      checksum = cmLink.checksum;
+      contentType = cmLink.content_type;
+      byteSize = cmLink.byte_size === null ? null : toNumber(cmLink.byte_size);
     }
     clips.push({
       clipOrder: clip.clipOrder, shotId: clip.shotId, shotNo: clip.shotNo, title: clip.title, candidateId: clip.candidateId,

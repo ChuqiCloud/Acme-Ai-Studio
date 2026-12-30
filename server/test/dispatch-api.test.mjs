@@ -336,7 +336,7 @@ test('P2-12 / P5-05: zero-priced offline local steps dispatch while zero-ceiling
       return target !== undefined && target.maxStepAmount !== i.amount ? { ...i, amount: target.maxStepAmount } : i;
     });
     const tampered = await verifyFrozenQuoteDispatch(db, { ...frozen, nodes: fakeNodes, items: fakeItems }, { projectId, quoteId: quote.id });
-    assert.ok(tampered.blocked.some((b) => b.nodeKey.startsWith('board:') && b.code === 'STEP_LIMIT_EXCEEDED'), 'a vendor node with 0 ceiling is blocked');
+    assert.ok(!tampered.blocked.some((b) => b.nodeKey.startsWith('board:') && b.code === 'STEP_LIMIT_EXCEEDED'), 'a vendor node priced at 0 (free model) is NOT blocked by step ceiling (cost is statistics-only)');
     assert.ok(tampered.blocked.some((b) => b.nodeKey.startsWith('breakdown:') && b.code === 'STEP_LIMIT_EXCEEDED'), 'a negative ceiling is blocked even on local steps');
     assert.equal(buildBatchNodes({ ...frozen, nodes: fakeNodes }).length, frozen.nodes.length);
   } finally {

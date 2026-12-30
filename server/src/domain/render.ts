@@ -271,9 +271,29 @@ interface ClipMediaRow {
   file_id: string | null; storage_key: string | null; content_type: string | null; checksum: string | null;
 }
 
-async function resolveClipMedia(db: DbExecutor, projectId: string, revision: CutRevisionRecord): Promise<Map<number, { fileId: string; storageKey: string; checksum: string; contentType: string }>> {
-  const out = new Map<number, { fileId: string; storageKey: string; checksum: string; contentType: string }>();
+async function resolveClipMedia(db: DbExecutor, projectId: string, revision: CutRevisionRecord): Promise<Map<number, { fileId: string; storageKey: string; checksum: string; contentType: string; sourceKind: 'image' | 'video' }>> {
+  const out = new Map<number, { fileId: string; storageKey: string; checksum: string; contentType: string; sourceKind: 'image' | 'video' }>();
   for (const clip of revision.clips) {
+    // 1) cut_clip_media binding (video take or image media_object) takes precedence.
+    const cmRows = await db.query<{ media_object_id: string; source_kind: string; storage_key: string; content_type: string }>(
+      'SELECT media_object_id, source_kind, storage_key, content_type FROM cut_clip_media WHERE clip_id = ? AND project_id = ?',
+      [clip.id, projectId],
+    );
+    const cm = cmRows.rows[0];
+    if (cm !== undefined) {
+      const moRows = await db.query<{ file_id: string; checksum: string; content_type: string }>(
+        'SELECT mo.file_id AS file_id, COALESCE(pf.checksum, mo.checksum) AS checksum, mo.content_type AS content_type FROM media_object mo JOIN project_file pf ON pf.id = mo.file_id WHERE mo.id = ?',
+        [cm.media_object_id],
+      );
+      const mo = moRows.rows[0];
+      if (mo !== undefined) {
+        out.set(clip.clipOrder, {
+          fileId: mo.file_id, storageKey: cm.storage_key ?? '', checksum: mo.checksum,
+          contentType: cm.content_type, sourceKind: cm.source_kind === 'video' ? 'video' : 'image',
+        });
+        continue;
+      }
+    }
     if (clip.candidateId === null) continue;
     const rows = await db.query<ClipMediaRow>(
       "SELECT ic.file_id, pf.storage_key, ic.content_type, ic.checksum FROM image_candidate ic " +
@@ -282,7 +302,7 @@ async function resolveClipMedia(db: DbExecutor, projectId: string, revision: Cut
     );
     const row = rows.rows[0];
     if (row !== undefined && row.storage_key !== null && row.file_id !== null && row.checksum !== null && row.content_type !== null) {
-      out.set(clip.clipOrder, { fileId: row.file_id, storageKey: row.storage_key, checksum: row.checksum, contentType: row.content_type });
+      out.set(clip.clipOrder, { fileId: row.file_id, storageKey: row.storage_key, checksum: row.checksum, contentType: row.content_type, sourceKind: 'image' });
     }
   }
   return out;
@@ -384,15 +404,24 @@ export async function createRender(ctx: CreateRenderContext): Promise<RenderReco
     const clipFiles = new Map<number, Uint8Array>();
     const availableSources = new Set<number>();
     for (const [order, info] of media) {
-      if (mediaStore === undefined) break;
-      const bytes = await mediaStore.get(info.storageKey).catch(() => null);
+      let bytes: Uint8Array | null = info.storageKey !== '' && mediaStore !== undefined
+        ? await mediaStore.get(info.storageKey).catch(() => null)
+        : null;
+      if (bytes === null) {
+        // Inline-uploaded files (and uploaded media whose storage key was not persisted) store bytes in project_file.content.
+        const pfRows = await db.query<{ content: Uint8Array | null }>('SELECT content FROM project_file WHERE id = ? AND project_id = ?', [info.fileId, projectId]);
+        const content = pfRows.rows[0]?.content;
+        if (content !== undefined && content !== null) bytes = new Uint8Array(content);
+      }
       if (bytes !== null) {
         clipFiles.set(order, bytes);
         availableSources.add(order);
       }
     }
     if (parsed.format === 'mp4') {
-      const plan = buildRenderPlan({ revision, width: parsed.width, height: parsed.height, burnSubtitles: parsed.burnSubtitles, availableSources });
+      const videoClipOrders = new Set<number>();
+      for (const [order, info] of media) if (info.sourceKind === 'video') videoClipOrders.add(order);
+      const plan = buildRenderPlan({ revision, width: parsed.width, height: parsed.height, burnSubtitles: parsed.burnSubtitles, availableSources, videoClipOrders });
       const runner = options?.mp4Runner ?? ((input: { plan: RenderPlan; clipFiles: Map<number, Uint8Array> }) => renderMp4(input, {
         mediaDir, ...(options?.ffmpegPath === undefined ? {} : { ffmpegPath: options.ffmpegPath }),
         ...(options?.ffprobePath === undefined ? {} : { ffprobePath: options.ffprobePath }),
@@ -415,7 +444,9 @@ export async function createRender(ctx: CreateRenderContext): Promise<RenderReco
       await persistObject(mediaStore, manifestKey, manifestBytes);
       await db.transaction(async (tx) => {
         await insertOutput(tx, renderId, projectId, 'mp4', 'render-' + revision.revisionNo + '.mp4', 'video/mp4', mp4Key, result.mp4, completedIso);
-        await insertOutput(tx, renderId, projectId, 'srt', 'render-' + revision.revisionNo + '.srt', 'application/x-subrip', srtKey, srtBytes, completedIso);
+        if (srtBytes.byteLength > 0) {
+          await insertOutput(tx, renderId, projectId, 'srt', 'render-' + revision.revisionNo + '.srt', 'application/x-subrip', srtKey, srtBytes, completedIso);
+        }
         await insertOutput(tx, renderId, projectId, 'manifest_json', 'manifest.json', 'application/json', manifestKey, manifestBytes, completedIso);
         await insertReport(tx, renderId, projectId, result.report, completedIso);
         await tx.query("UPDATE render_snapshot SET status = 'succeeded', completed_at = ? WHERE id = ?", [completedIso, renderId]);
@@ -433,7 +464,7 @@ export async function createRender(ctx: CreateRenderContext): Promise<RenderReco
         const info = media.get(clip.clipOrder);
         const bytes: Uint8Array | null = info === undefined ? null : (clipFiles.get(clip.clipOrder) ?? null);
         const lower = (info?.contentType ?? '').toLowerCase();
-        const ext = lower.includes('png') ? 'png' : lower.includes('jpeg') || lower.includes('jpg') ? 'jpg' : lower.includes('webp') ? 'webp' : 'bin';
+        const ext = lower.includes('mp4') || info?.sourceKind === 'video' ? 'mp4' : lower.includes('png') ? 'png' : lower.includes('jpeg') || lower.includes('jpg') ? 'jpg' : lower.includes('webp') ? 'webp' : 'bin';
         packageMedia.push({
           packagePath: 'media/clip-' + String(clip.clipOrder).padStart(3, '0') + '.' + ext,
           fileId: info?.fileId ?? null, clipOrder: clip.clipOrder, shotId: clip.shotId, shotNo: clip.shotNo, title: clip.title,
@@ -463,7 +494,7 @@ export async function createRender(ctx: CreateRenderContext): Promise<RenderReco
       const expectedMs = durationMs;
       // A clip without a candidate is an intentional placeholder; a clip referencing a candidate
       // whose bytes are gone is a genuine gap and downgrades the report to warning.
-      const missingMedia = packageMedia.filter((m, i) => m.bytes === null && revision.clips[i]?.candidateId !== null).length;
+      const missingMedia = packageMedia.filter((m, i) => m.bytes === null && (revision.clips[i]?.candidateId !== null || revision.clips[i]?.mediaObjectId != null)).length;
       const report: RenderReportInput = {
         status: missingMedia === 0 ? 'passed' : 'warning',
         probedFrames: expectedFrames,

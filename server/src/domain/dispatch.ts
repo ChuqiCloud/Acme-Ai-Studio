@@ -205,10 +205,10 @@ export async function verifyFrozenQuoteDispatch(
       continue;
     }
     // 2. Per-step ceiling: a priced step is never submitted above what was quoted for it.
-    // Offline local steps (derive.local / analyze.local) are legitimately priced at 0 and still run
-    // in-process; only non-local nodes without a positive ceiling, or negative ceilings, block.
-    const isLocalStep = (LOCAL_OPERATIONS as readonly string[]).includes(node.operation);
-    if (!Number.isFinite(node.maxStepAmount) || node.maxStepAmount < 0 || (!isLocalStep && node.maxStepAmount === 0)) {
+    // Cost is statistics-only: 0-cost (free/local) steps run normally; only malformed negative or
+    // non-finite ceilings block dispatch.
+    void LOCAL_OPERATIONS;
+    if (!Number.isFinite(node.maxStepAmount) || node.maxStepAmount < 0) {
       block(node, {
         code: 'STEP_LIMIT_EXCEEDED', field: 'maxStepAmount', frozen: String(node.maxStepAmount), live: '0',
         remedy: '该节点没有可用的单步额度，重新报价',

@@ -22,6 +22,7 @@ export interface VideoAdapterOptions {
   timeoutMs?: number;
   maxMediaBytes?: number;
   store?: (input: { jobId: string; remoteId: string; bytes: Uint8Array; checksum: string }) => Promise<{ ref: string }>;
+  mediaStore?: unknown;
 }
 
 async function readJson(response: Response): Promise<Record<string, unknown>> {
@@ -185,7 +186,12 @@ export function createGrokVideoAdapter(options: VideoAdapterOptions): VendorAdap
         model: String(payload.model ?? 'grok-imagine-video'),
         prompt: String(payload.prompt ?? ''),
         ...(payload.durationSeconds === undefined ? {} : { duration: payload.durationSeconds }),
-        ...(typeof payload.firstFrameRef === 'string' && payload.firstFrameRef.length > 0 ? { image: payload.firstFrameRef } : {}),
+        ...(function () {
+          const ff = (typeof payload.resolvedFirstFrameUrl === 'string' && payload.resolvedFirstFrameUrl.length > 0 ? payload.resolvedFirstFrameUrl : null)
+            ?? (typeof payload.firstFrameUrl === 'string' && payload.firstFrameUrl.length > 0 ? payload.firstFrameUrl : null)
+            ?? (typeof payload.firstFrameRef === 'string' && payload.firstFrameRef.length > 0 ? payload.firstFrameRef : null);
+          return ff !== null ? { image: ff } : {};
+        })(),
       };
       let response: Response;
       try {
@@ -298,11 +304,16 @@ export function createArkVideoAdapter(options: VideoAdapterOptions): VendorAdapt
       const payload = job.payload;
       const content: Array<Record<string, unknown>> = [];
       if (typeof payload.prompt === 'string' && payload.prompt.length > 0) content.push({ type: 'text', text: payload.prompt });
-      if (typeof payload.firstFrameRef === 'string' && payload.firstFrameRef.length > 0) {
-        content.push({ type: 'image_url', image_url: { url: payload.firstFrameRef }, role: 'first_frame' });
+      const ffUrl = (typeof payload.resolvedFirstFrameUrl === 'string' && payload.resolvedFirstFrameUrl.length > 0 ? payload.resolvedFirstFrameUrl : null)
+        ?? (typeof payload.firstFrameUrl === 'string' && payload.firstFrameUrl.length > 0 ? payload.firstFrameUrl : null)
+        ?? (typeof payload.firstFrameRef === 'string' && payload.firstFrameRef.length > 0 ? payload.firstFrameRef : null);
+      if (ffUrl !== null) {
+        content.push({ type: 'image_url', image_url: { url: ffUrl }, role: 'first_frame' });
       }
-      if (typeof payload.lastFrameRef === 'string' && payload.lastFrameRef.length > 0) {
-        content.push({ type: 'image_url', image_url: { url: payload.lastFrameRef }, role: 'last_frame' });
+      const lfUrl = (typeof payload.resolvedLastFrameUrl === 'string' && payload.resolvedLastFrameUrl.length > 0 ? payload.resolvedLastFrameUrl : null)
+        ?? (typeof payload.lastFrameRef === 'string' && payload.lastFrameRef.length > 0 ? payload.lastFrameRef : null);
+      if (lfUrl !== null) {
+        content.push({ type: 'image_url', image_url: { url: lfUrl }, role: 'last_frame' });
       }
       if (Array.isArray(payload.referenceRefs)) {
         for (const ref of payload.referenceRefs) {

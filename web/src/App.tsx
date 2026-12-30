@@ -322,14 +322,14 @@ export function App(): JSX.Element {
         {project === undefined ? null : (
           <span className="project">
             {project.name}
-            <small>{project.role} · 预算 {money(project.budgetLimit)}</small>
+            <small>{project.role} · 参考预算 {money(project.budgetLimit)}</small>
           </span>
         )}
         <span className="spacer" />
         {budget.data === undefined ? null : (
-          <span className="budgetchip" title="已用 / 上限">
-            可用 <b>{money(budget.data.available)}</b>
-            <small>上限 {money(budget.data.budgetLimit)}</small>
+          <span className="budgetchip" title="预算统计参考（仅统计费用，不限制生成）：剩余参考 / 预算参考">
+            剩余参考 <b>{money(budget.data.available)}</b>
+            <small>参考预算 {money(budget.data.budgetLimit)}</small>
           </span>
         )}
         <button className="flat" type="button" onClick={() => { setView('home'); setNotice(null); }}>项目首页</button>

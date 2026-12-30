@@ -4,7 +4,7 @@ import { api, ApiError } from '../lib/api';
 import {
   clipDraftProblem, clipHeadline, clipsInputFromDrafts, cueDraftProblem, cueDraftsFromRevision, cuesInputFromDrafts,
   cuesAtFrame, cutSeconds, cutTimecode, DEFAULT_FPS_DEN, DEFAULT_FPS_NUM, draftFromRevision,
-  draftFromShot, draftLayout, effectiveDuration, layoutTotalFrames, manifestSummary, moveClip, revisionRows, shortageOf,
+  draftFromMedia, draftFromShot, draftHeadline, draftLayout, effectiveDuration, layoutTotalFrames, manifestSummary, moveClip, revisionRows, shortageOf,
   type CueDraft, type CutClipDraft,
 } from '../lib/timeline';
 import { RenderPanel } from './RenderPanel';
@@ -30,13 +30,14 @@ function errText(error: unknown): string {
     if (d?.code === 'CUT_CUE_CLIP_NOT_FOUND') return '字幕引用的片段不在当前序列里。';
     if (d?.code === 'CUT_CUE_OUT_OF_RANGE') return '字幕超出了片段或序列的时长。';
     if (d?.code === 'CUT_SHOT_NOT_FOUND') return '剪辑引用了不在本项目的镜头。';
+    if (d?.code === 'CUT_MEDIA_INVALID') return '所选素材不是本项目可入剪的图片或视频素材。';
     return error.message;
   }
   return error instanceof Error ? error.message : '操作失败';
 }
 
-function initialDrafts(revision: CutRevision): CutClipDraft[] {
-  return draftFromRevision(revision);
+function initialDrafts(revision: CutRevision, shotDurations?: Map<string, number>): CutClipDraft[] {
+  return draftFromRevision(revision, shotDurations);
 }
 
 /**
@@ -50,6 +51,8 @@ export function CutWorkspace({ projectId }: { projectId: string }): JSX.Element 
 
   const cut = useQuery({ queryKey: ['cut', projectId], queryFn: async () => api.cutState(projectId) });
   const shots = useQuery({ queryKey: ['shots', projectId], queryFn: async () => api.shots(projectId) });
+  const shotDurationsRef = useRef<Map<string, number>>(new Map());
+  const mediaObjects = useQuery({ queryKey: ['cut-media-objects', projectId], queryFn: async () => api.mediaObjects(projectId) });
   const [drafts, setDrafts] = useState<CutClipDraft[]>([]);
   const [cues, setCues] = useState<CueDraft[]>([]);
   const [note, setNote] = useState('');
@@ -64,6 +67,7 @@ export function CutWorkspace({ projectId }: { projectId: string }): JSX.Element 
   const [cueEnd, setCueEnd] = useState(Math.min(50, 50));
   const [cueClipKey, setCueClipKey] = useState<string | null>(null);
   const [addShotKey, setAddShotKey] = useState('');
+  const [addMediaKey, setAddMediaKey] = useState('');
   const loadedRevisionNo = useRef<number | null>(null);
   const keySeed = useRef(0);
   const nextKey = () => 'k' + (keySeed.current += 1);
@@ -80,11 +84,14 @@ export function CutWorkspace({ projectId }: { projectId: string }): JSX.Element 
     }
     if (loadedRevisionNo.current === rev.revisionNo) return;
     loadedRevisionNo.current = rev.revisionNo;
-    setDrafts(initialDrafts(rev));
+    const sm = new Map<string, number>();
+    for (const s of shots.data?.shots ?? []) sm.set(s.id, s.durationFrames);
+    shotDurationsRef.current = sm;
+    setDrafts(initialDrafts(rev, sm.size > 0 ? sm : undefined));
     setCues(cueDraftsFromRevision(rev));
     setScrubFrame(0);
     setError(null);
-  }, [cut.data]);
+  }, [cut.data, shots.data]);
 
   const revision = useMemo<CutRevision | null>(() => latest, [latest]);
   const displayedRevision = revision;
@@ -136,6 +143,22 @@ export function CutWorkspace({ projectId }: { projectId: string }): JSX.Element 
     setDrafts((prev) => [...prev, draftFromShot(shot, key)]);
     setSelectedKey(key);
     setAddShotKey('');
+    setManifest(null);
+  }
+
+  function addMediaClip(): void {
+    const mo = (mediaObjects.data?.mediaObjects ?? []).find((m) => m.id === addMediaKey);
+    if (mo === undefined || (mo.kind !== 'video' && mo.kind !== 'image')) return;
+    const kind: 'video' | 'image' = mo.kind;
+    const shot = projectShots.find((s) => s.id === addShotKey) ?? projectShots[0];
+    if (shot === undefined) { setError('请先建立至少一个镜头，再把视频素材放入时间线。'); return; }
+    const key = nextKey();
+    setDrafts((prev) => [...prev, draftFromMedia(shot, {
+      id: mo.id, kind, durationMs: mo.durationMs,
+      label: (kind === 'video' ? '视频 ' : '图片 ') + mo.id.slice(0, 8),
+    }, key, fpsNum, fpsDen)]);
+    setSelectedKey(key);
+    setAddMediaKey('');
     setManifest(null);
   }
 
@@ -264,12 +287,12 @@ export function CutWorkspace({ projectId }: { projectId: string }): JSX.Element 
               return (
                 <li key={draft.key}>
                   <div className={'cutrow' + (selected !== null && selected.key === draft.key ? ' on' : '')}>
-                    <button type="button" className="cutpick" aria-pressed={selected?.key === draft.key} aria-label={'选择第 ' + (index + 1) + ' 段 ' + clipHeadline(draft)} onClick={() => setSelectedKey(draft.key)}>
+                    <button type="button" className="cutpick" aria-pressed={selected?.key === draft.key} aria-label={'选择第 ' + (index + 1) + ' 段 ' + draftHeadline(draft)} onClick={() => setSelectedKey(draft.key)}>
                       <span className="cuttag">#{index + 1}</span>
-                      <b>{clipHeadline(draft)}</b>
+                      <b>{draftHeadline(draft)}</b>
                       <small>
                         {'镜号 ' + String(draft.shotNo).padStart(2, '0') + ' · 源 ' + draft.inFrame + '–' + draft.outFrame + ' (' + (draft.outFrame - draft.inFrame) + 'f) → 目标 ' + effectiveDuration(draft) + 'f'}
-                        {draft.candidateId !== null ? ' · 已有候选' : ''}
+                        {draft.candidateId !== null ? ' · 已有候选' : draft.mediaObjectId != null ? ' · ' + (draft.sourceKind === 'video' ? '视频素材（保留原声）' : '图片素材') : ''}
                       </small>
                     </button>
                     <span className="cutrowctl">
@@ -300,6 +323,17 @@ export function CutWorkspace({ projectId }: { projectId: string }): JSX.Element 
               {projectShots.map((s) => <option key={s.id} value={s.id}>{String(s.shotNo).padStart(2, '0') + ' ' + s.title}</option>)}
             </select>
             <button type="button" className="flat" disabled={addShotKey === ''} onClick={addClip}>加入时间线</button>
+          </div>
+          <div className="cutadd" data-testid="cut-media-picker" style={{ marginTop: 6 }}>
+            <select aria-label="选择视频或图片素材加入" value={addMediaKey} onChange={(e) => setAddMediaKey(e.target.value)}>
+              <option value="">选择项目视频/图片素材（挂到{(projectShots.find((s) => s.id === addShotKey) ?? projectShots[0])?.title ?? '首个'}镜头）…</option>
+              {(mediaObjects.data?.mediaObjects ?? []).filter((m) => m.kind === 'video' || m.kind === 'image').map((m) => (
+                <option key={m.id} value={m.id}>
+                  {(m.kind === 'video' ? '视频' : '图片') + ' · ' + m.id.slice(0, 8) + ' · ' + (m.durationMs ? (m.durationMs / 1000).toFixed(1) + 's' : '时长由渲染探测')}
+                </option>
+              ))}
+            </select>
+            <button type="button" className="flat" disabled={addMediaKey === '' || projectShots.length === 0} onClick={addMediaClip}>素材入剪</button>
             {latest === null ? null : <button type="button" className="flat" onClick={() => { loadedRevisionNo.current = latest.revisionNo; setDrafts(initialDrafts(latest)); setCues(cueDraftsFromRevision(latest)); setManifest(null); }}>还原为 R{latest.revisionNo}</button>}
           </div>
         </section>

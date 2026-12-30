@@ -4515,9 +4515,10 @@ export function buildOpenApi(version: string) {
         },
         CutClip: {
           type: 'object', additionalProperties: false,
-          required: ['id', 'revisionId', 'shotId', 'candidateId', 'shotNo', 'title', 'clipOrder', 'inFrame', 'outFrame', 'holdFrames', 'durationFrames', 'targetInFrame', 'targetOutFrame', 'shortageFrames'],
+          required: ['id', 'revisionId', 'shotId', 'candidateId', 'shotNo', 'title', 'clipOrder', 'inFrame', 'outFrame', 'holdFrames', 'durationFrames', 'targetInFrame', 'targetOutFrame', 'shortageFrames', 'mediaObjectId', 'sourceKind'],
           properties: {
             id: { type: 'string' }, revisionId: { type: 'string' }, shotId: { type: 'string' }, candidateId: { type: ['string', 'null'] },
+            mediaObjectId: { type: ['string', 'null'] }, sourceKind: { type: ['string', 'null'], enum: ['image', 'video', null] },
             shotNo: { type: 'integer', minimum: 1 }, title: { type: 'string' }, clipOrder: { type: 'integer', minimum: 1 },
             inFrame: { type: 'integer', minimum: 0 }, outFrame: { type: 'integer', minimum: 1 }, holdFrames: { type: 'integer', minimum: 0 },
             durationFrames: { type: 'integer', minimum: 1 }, targetInFrame: { type: 'integer', minimum: 0 }, targetOutFrame: { type: 'integer', minimum: 1 },
@@ -4565,7 +4566,7 @@ export function buildOpenApi(version: string) {
           type: 'object', additionalProperties: false,
           required: ['shotId'],
           properties: {
-            key: { type: 'string' }, shotId: { type: 'string' }, candidateId: { type: ['string', 'null'] },
+            key: { type: 'string' }, shotId: { type: 'string' }, candidateId: { type: ['string', 'null'] }, mediaObjectId: { type: ['string', 'null'] },
             inFrame: { type: 'integer', minimum: 0 }, outFrame: { type: 'integer', minimum: 1 },
             durationFrames: { type: 'integer', minimum: 1 }, shortageAction: { type: 'string', enum: ['hold', 'shorten'] },
           },
@@ -5544,7 +5545,7 @@ export function buildOpenApi(version: string) {
             channelId: { type: ['string', 'null'] }, region: { type: ['string', 'null'] },
             modelId: { type: ['string', 'null'] }, modelVersion: { type: ['string', 'null'] },
             dependsOn: { type: 'array', items: { type: 'string' } },
-            maxStepAmount: { type: 'integer', description: 'Per-node ceiling: this node may never be dispatched for more than the amount it was quoted at.' },
+            maxStepAmount: { type: 'integer', description: 'Per-node quoted cost estimate in minor units (statistics only; non-negative).' },
             permissions: { type: 'array', items: { type: 'string' }, description: 'Skill permissions the node was priced under.' },
             limits: { type: 'object', additionalProperties: { type: 'integer' }, description: 'Declared per-step limits from the effective release.' },
             contentHash: { type: 'string', description: 'Hash of the compiled node; a worker proves it submits exactly the priced node.' },
@@ -5617,7 +5618,7 @@ export function buildOpenApi(version: string) {
           type: 'object', additionalProperties: false,
           required: ['version', 'reservationId', 'projectId', 'quoteId', 'idempotencyKey', 'status', 'amount', 'currency', 'replayed', 'quoteDigest', 'skillPlanDigest', 'skillCompileVersion', 'policyVersion', 'permissionVersion', 'egressPolicy', 'actorUserId', 'confirmedAt', 'expiresAt', 'nodeCount', 'shotIds', 'nodes', 'outboxIds', 'budget'],
           properties: {
-            version: { type: 'string' }, reservationId: { type: 'string' },
+            version: { type: 'string' }, reservationId: { type: ['string', 'null'], description: 'Null for a zero-cost confirmed batch with no positive budget hold.' },
             projectId: { type: 'string' }, quoteId: { type: 'string' }, idempotencyKey: { type: 'string' },
             status: { type: 'string' }, amount: { type: 'integer' }, currency: { type: 'string' },
             replayed: { type: 'boolean', description: 'True when the same key returned the existing reservation instead of creating one.' },

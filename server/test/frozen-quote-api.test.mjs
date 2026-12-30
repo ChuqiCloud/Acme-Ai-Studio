@@ -271,17 +271,15 @@ test('P2-04 API: a quote is never partial, never over budget and never over an u
     assert.equal(unresolved.json().error.details.code, 'PLAN_NOT_CONFIRMABLE');
     assert.ok(unresolved.json().error.details.issues.some((i) => i.code === 'INPUT_MISSING' && i.slot === 'shotNotes'));
 
-    // All routes priced, but a small budget cannot cover the ceiling: 422 with the amounts.
+    // All routes priced: a small reference budget does NOT block quoting (cost is statistics-only); budget.available is reported for information.
     const chainNoVideo = ['builtin.breakdown', 'builtin.style', 'builtin.character', 'builtin.scene', 'builtin.board'];
     const cheap = (await inject({ method: 'POST', url: '/v1/projects', payload: { name: '小预算', template: 'brand_film', budgetLimit: 50 } })).json();
     assert.equal((await inject({ method: 'PUT', url: '/v1/projects/' + cheap.id + '/members/' + owner.id, payload: { role: 'owner' } })).statusCode, 201);
     await seedShots(db, cheap.id, 'c');
     const over = await postQuote(app, cheap.id, ownerAuth.token, { packageIds: chainNoVideo });
-    assert.equal(over.statusCode, 422, over.body);
-    assert.equal(over.json().error.code, 'BUDGET_EXCEEDED');
-    assert.equal(over.json().error.details.reserveCeiling, 10 + 10 + 56 + 14 + 28);
-    assert.equal(over.json().error.details.available, 50);
-    assert.equal((await db.query('SELECT COUNT(*) AS n FROM quote WHERE project_id = ?', [cheap.id])).rows[0].n, 0);
+    assert.equal(over.statusCode, 201, over.body);
+    assert.equal(over.json().reserveCeiling, 10 + 10 + 56 + 14 + 28);
+    assert.equal(over.json().budget.available, 50);
 
     // A buffer raises the ceiling above the itemised total.
     const buffered = await postQuote(app, projectId, ownerAuth.token, { packageIds: chainNoVideo, bufferBps: 500 });
@@ -382,13 +380,13 @@ test('P2-04 API: freshness reports every bound field that moved', async () => {
     assert.equal(fresh.json().quoteId, quote.id);
     assert.equal((await app.inject({ method: 'GET', url: freshnessUrl })).statusCode, 401);
 
-    // Publishing a new rate card version changes the bound rate version.
+    // Publishing a new rate card version does NOT invalidate a frozen quote (settlement uses frozen rates).
     const channelId = deriveRoute.channel.id;
     const rates = await inject({ method: 'POST', url: '/v1/admin/channels/' + channelId + '/rates', payload: { version: 'v2', currency: 'CNY', items: [{ operation: 'derive.local', unit: 'request', unitAmount: 12 }] } });
     assert.equal(rates.statusCode, 201, rates.body);
     const rateMoved = (await app.inject({ method: 'GET', url: freshnessUrl, headers: { authorization: 'Bearer ' + ownerAuth.token } })).json();
-    assert.equal(rateMoved.fresh, false);
-    assert.ok(rateMoved.differences.some((d) => d.code === 'RATE_CHANGED' && d.expected === 'v1' && d.actual === 'v2'));
+    assert.equal(rateMoved.fresh, true, JSON.stringify(rateMoved.differences));
+    assert.ok(!rateMoved.differences.some((d) => d.code === 'RATE_CHANGED'));
 
     // Tightening the project egress policy changes the policy and egress binding; the external
     // derive route is no longer allowed, and the owner's permission version moves with it.
@@ -414,10 +412,7 @@ test('P2-04 API: freshness reports every bound field that moved', async () => {
     const adjust = await inject({ method: 'POST', url: '/v1/projects/' + tightBudget.id + '/ledger', headers: { authorization: 'Bearer ' + ownerAuth.token }, payload: { entryType: 'adjust', amount: 5, note: '占用' } });
     assert.equal(adjust.statusCode, 201, adjust.body);
     const budgetMoved = (await app.inject({ method: 'GET', url: '/v1/projects/' + tightBudget.id + '/skill-quotes/' + tightQuote.json().id + '/freshness', headers: { authorization: 'Bearer ' + ownerAuth.token } })).json();
-    const budgetDiff = budgetMoved.differences.find((d) => d.code === 'BUDGET_CHANGED');
-    assert.ok(budgetDiff, JSON.stringify(budgetMoved.differences));
-    assert.equal(budgetDiff.expected, tightQuote.json().reserveCeiling);
-    assert.equal(budgetDiff.actual, 12 - 5);
+    assert.ok(!budgetMoved.differences.some((d) => d.code === 'BUDGET_CHANGED'), 'budget change must not block confirmation: ' + JSON.stringify(budgetMoved.differences));
     assert.ok(tightQuote.json().reserveCeiling > 12 - 5);
 
     // An aged quote is reported expired.

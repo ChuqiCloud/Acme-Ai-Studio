@@ -1,8 +1,9 @@
 import { useMemo, useState, type JSX } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../lib/api';
-import { expiryLabel, money, percent, quoteBySkill, shortTime } from '../lib/format';
+import { expiryLabel, money, quoteBySkill, shortTime } from '../lib/format';
 import { suggestNarrowing } from '../lib/narrow';
+import { confirmKeyForQuote } from '../lib/previewLogic';
 import { costByShot, defaultShotIds, pricedShotIds, selectionKey, shotRangeParam, splitShotCost } from '../lib/skill-panel';
 import type { BudgetSummary, FrozenQuote, Shot, ShotOverrideInput, Skill, BuiltinSkillPreset, SkillPreset } from '../lib/types';
 import { useStudio } from '../state/store';
@@ -37,8 +38,6 @@ export function QuoteCard({ projectId, skills, presets, builtinPresets, shots, b
   const setQuote = useStudio((state) => state.setQuote);
   const pricedKey = useStudio((state) => state.pricedKey);
   const setPricedKey = useStudio((state) => state.setPricedKey);
-  const confirmKey = useStudio((state) => state.confirmKey);
-  const setConfirmKey = useStudio((state) => state.setConfirmKey);
   const setBatch = useStudio((state) => state.setBatch);
   const setNotice = useStudio((state) => state.setNotice);
   const [narrowing, setNarrowing] = useState(false);
@@ -96,8 +95,7 @@ export function QuoteCard({ projectId, skills, presets, builtinPresets, shots, b
   const confirm = useMutation({
     mutationFn: async (target: FrozenQuote) => {
       // One key per quote: a retried click returns the same reservation instead of a second one.
-      const key = confirmKey ?? 'web-confirm-' + target.id;
-      setConfirmKey(key);
+      const key = confirmKeyForQuote(target.id);
       const confirmation = await api.confirm(projectId, target.id, key);
       const batch = await api.dispatchBatch(projectId, target.id);
       return { confirmation, batch };
@@ -307,8 +305,8 @@ export function QuoteCard({ projectId, skills, presets, builtinPresets, shots, b
             </tfoot>
           </table>
           <p className="muted small">
-            报价时预算：上限 {money(quote.budget.budgetLimit, quote.currency)} · 已用 {money(quote.budget.committed, quote.currency)}
-            {' '}· 可用 {money(quote.budget.available, quote.currency)} · 使用率 {percent(quote.budget.budgetLimit === 0 ? 0 : quote.budget.committed / quote.budget.budgetLimit)}
+            报价时预算统计（仅统计不拦截）：参考预算 {money(quote.budget.budgetLimit, quote.currency)} · 已记账 {money(quote.budget.committed, quote.currency)}
+            {' '}· 剩余参考 {money(quote.budget.available, quote.currency)}
             {' '}（顶栏显示的是当前余额）
           </p>
           <footer className="confirmbar">

@@ -53,6 +53,7 @@ export function registerJobRoutes(app: FastifyInstance, database: Database): voi
       payload,
       ...(body.inputDigest === undefined ? {} : { inputDigest: body.inputDigest as string }),
       ...(body.reservationId === undefined ? {} : { reservationId: body.reservationId as string | null }),
+      ...(body.channelId === undefined ? {} : { channelId: body.channelId as string | null }),
     });
     reply.code(result.replayed ? 200 : 201);
     return result;

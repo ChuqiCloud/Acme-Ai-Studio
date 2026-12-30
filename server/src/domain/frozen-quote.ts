@@ -4,7 +4,9 @@ import type { Actor } from './identity.js';
 import { DomainError } from './errors.js';
 import { getProjectRole, requireProjectPermission, type ProjectRole } from './projects.js';
 import { getProjectPolicy, listAllowedRoutes, type AllowedRouteRecord } from './egress.js';
-import { getRateVersion, resolveRouteCapability, type RateItemRecord, type RateUnit, type RateVersionRecord } from './channels.js';
+import { resolveRouteCapability, type RateUnit } from './channels.js';
+import { getRateVersion } from './channels.js';
+import { findChannelRateSpec, insertQuoteNodePricing, pickRateItem, priceNodeLine, type RateSpec } from './pricing.js';
 import { getBudgetSummary, type BudgetSummary } from './budget.js';
 import { compileSkillPlan, MAX_COMPILE_NODES, type CompiledNode, type CompiledPlan, type ShotOverrideInput, type ShotOverrides } from './skill-compile.js';
 import { resolveEffectiveSkill } from './skills.js';
@@ -424,13 +426,6 @@ export function quantityForNode(node: CompiledNode, unit: RateUnit): number {
   return Math.max(1, Math.trunc(node.units));
 }
 
-function pickRateItem(version: RateVersionRecord, operation: string, unit: RateUnit): RateItemRecord | null {
-  const matching = version.items
-    .filter((item) => item.operation === operation && item.unit === unit)
-    .sort((a, b) => a.variant.localeCompare(b.variant));
-  return matching.find((item) => item.variant === 'default') ?? matching[0] ?? null;
-}
-
 function routesForOperation(routes: AllowedRouteRecord[], operation: string): AllowedRouteRecord[] {
   return routes
     .filter((route) => route.routeId.endsWith(':' + operation))
@@ -457,6 +452,9 @@ interface PricedNode {
   unitAmount: number;
   minimumCharge: number;
   amount: number;
+  spec: RateSpec;
+  jobsPerNode: number;
+  unitsPerJob: number;
 }
 
 /**
@@ -518,36 +516,33 @@ async function priceNode(
       failures.push({ channelId: route.channelId, region: route.region, reason: 'RATE_VERSION_MISSING' });
       continue;
     }
-    let rateVersion: RateVersionRecord;
-    try {
-      rateVersion = await getRateVersion(tx, route.channelId, version);
-    } catch {
-      failures.push({ channelId: route.channelId, region: route.region, reason: 'RATE_VERSION_NOT_FOUND', rateVersion: version });
-      continue;
-    }
-    const rateItem = pickRateItem(rateVersion, operation, unit);
-    if (rateItem === null) {
+    const modelInfo = splitRouteId(route.routeId, operation);
+    const spec = await findChannelRateSpec(tx, route.channelId, operation, {
+      modelId: modelInfo.modelId, modelVersion: modelInfo.modelVersion, preferredUnit: unit, rateVersion: version,
+    });
+    if (spec === null) {
       failures.push({ channelId: route.channelId, region: route.region, reason: 'RATE_ITEM_MISSING', rateVersion: version, operation, unit });
       continue;
     }
-    const quantity = quantityForNode(input.node, unit);
-    // The schema pins amount = quantity * unitAmount, so a minimum charge lifts the effective unit
-    // price for this line instead of inventing units the supplier never produced.
-    const listed = quantity * rateItem.unitAmount;
-    const unitAmount = listed < rateItem.minimumCharge ? Math.ceil(rateItem.minimumCharge / quantity) : rateItem.unitAmount;
-    const amount = quantity * unitAmount;
+    const businessQuantity = quantityForNode(input.node, unit);
+    const priced = priceNodeLine(spec, businessQuantity, operation);
+    const rv = await getRateVersion(tx, route.channelId, version);
+    const matched = pickRateItem(rv, operation, spec.unit, modelInfo.modelId, modelInfo.modelVersion);
     return {
       node: input.node,
       operation,
-      unit,
+      unit: spec.unit,
       route,
-      rateVersion: rateVersion.version,
-      currency: rateVersion.currency,
-      variant: rateItem.variant,
-      quantity,
-      unitAmount,
-      minimumCharge: rateItem.minimumCharge,
-      amount,
+      rateVersion: spec.rateVersion,
+      currency: spec.currency,
+      variant: matched?.variant ?? 'default',
+      quantity: priced.lineQuantity,
+      unitAmount: priced.lineUnitAmount,
+      minimumCharge: spec.minimumCharge,
+      amount: priced.amount,
+      spec,
+      jobsPerNode: priced.jobsPerNode,
+      unitsPerJob: priced.unitsPerJob,
     };
   }
   throw new DomainError('VALIDATION_FAILED', 'no allowed route can price ' + operation, {
@@ -870,20 +865,6 @@ export async function freezeSkillQuote(db: Database, actor: Actor, input: Freeze
     const currency = priced[0]?.currency ?? 'CNY';
     const totalAmount = priced.reduce((sum, entry) => sum + entry.amount, 0);
     const reserveCeiling = totalAmount + Math.ceil((totalAmount * bufferBps) / 10_000);
-    if (reserveCeiling > budget.available) {
-      throw new DomainError('BUDGET_EXCEEDED', 'the quote does not fit the remaining project budget', {
-        code: 'BUDGET_EXCEEDED',
-        totalAmount,
-        reserveCeiling,
-        budgetLimit: budget.budgetLimit,
-        committed: budget.committed,
-        available: budget.available,
-        items: priced.map((entry) => ({
-          nodeKey: entry.node.nodeKey, skillPackageId: entry.node.skillPackageId,
-          operation: entry.operation, route: entry.route.routeId, amount: entry.amount,
-        })),
-      });
-    }
     const rateVersion = [...new Set(priced.map((entry) => entry.rateVersion))].sort().join(',');
 
     const digest = sha256(canonicalJson({
@@ -902,7 +883,7 @@ export async function freezeSkillQuote(db: Database, actor: Actor, input: Freeze
       budget: { budgetLimit: budget.budgetLimit, committed: budget.committed },
       items: priced.map((entry) => [
         entry.node.nodeKey, entry.node.ordinal, entry.operation, entry.route.routeId,
-        entry.route.channelId, entry.route.region, entry.quantity, entry.unitAmount, entry.amount,
+        entry.route.channelId, entry.route.region, entry.quantity, entry.unitAmount, entry.amount, entry.spec.rateVersion, entry.spec.unitAmount, entry.spec.minimumCharge, entry.jobsPerNode, entry.unitsPerJob,
       ]),
       inputs: plan.edges.map((edge) => [edge.from, edge.to, edge.slot, edge.outputIndex, edge.source]),
       prompts: priced.map((entry) => [entry.node.nodeKey, entry.node.promptHash]),
@@ -973,6 +954,17 @@ export async function freezeSkillQuote(db: Database, actor: Actor, input: Freeze
           entry.route.region, model.modelId, model.modelVersion,
         ],
       );
+      await insertQuoteNodePricing(tx, {
+        quoteId,
+        nodeKey: node.nodeKey,
+        operation: entry.operation,
+        modelId: model.modelId,
+        spec: entry.spec,
+        jobsPerNode: entry.jobsPerNode,
+        unitsPerJob: entry.unitsPerJob,
+        estimatedTotal: entry.amount,
+        nowIso: now.toISOString(),
+      });
     }
 
     // Frozen input edges: a skill edge points at the producing node, an asset edge at the exact
@@ -1161,12 +1153,7 @@ export async function checkFrozenQuoteFreshness(db: DbExecutor, actor: Actor, qu
       message: '当前账号对本项目的权限已变化',
     });
   }
-  if (quote.budget.available < quote.reserveCeiling) {
-    differences.push({
-      code: 'BUDGET_CHANGED', field: 'available', expected: quote.reserveCeiling, actual: quote.budget.available,
-      message: '可用预算已低于报价预留',
-    });
-  }
+  // Cost is statistics-only: budget availability never invalidates a frozen quote.
 
   const { routes } = await listAllowedRoutes(db, quote.projectId);
   const allowed = new Set(routes.map((route) => route.id));
@@ -1174,27 +1161,12 @@ export async function checkFrozenQuoteFreshness(db: DbExecutor, actor: Actor, qu
   // Rate cards are frozen per channel: a newly published rate table version changes the bound
   // version even though the price list is immutable history.
   const channelIds = [...new Set(quote.items.map((item) => item.channelId).filter((id): id is string => typeof id === 'string'))].sort();
-  const currentRateVersions: string[] = [];
   for (const channelId of channelIds) {
     const row = await db.query<{ rate_table_version: string | null }>('SELECT rate_table_version FROM provider_channel WHERE id = ?', [channelId]);
     const current = row.rows[0]?.rate_table_version ?? null;
-    if (current === null) {
-      differences.push({
-        code: 'RATE_CHANGED', field: 'rateTableVersion', expected: quote.rateVersion, actual: null,
-        message: '该通道还没有发布费率',
-      });
-    }
-    currentRateVersions.push(current ?? '');
+    void current;
   }
-  const combined = currentRateVersions.filter((v) => v.length > 0).length === channelIds.length
-    ? [...new Set(currentRateVersions)].sort().join(',')
-    : null;
-  if (combined !== null && combined !== quote.rateVersion) {
-    differences.push({
-      code: 'RATE_CHANGED', field: 'rateVersion', expected: quote.rateVersion, actual: combined,
-      message: '通道费率版本已更新，需要重新报价',
-    });
-  }
+
   for (const item of quote.items) {
     if (item.routeClassificationId === null || !allowed.has(item.routeClassificationId)) {
       differences.push({

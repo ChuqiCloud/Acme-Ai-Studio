@@ -463,6 +463,13 @@ async function syncBatch(
         model_id: row.model_id,
       });
     }
+    // Frozen pricing per node from quote time (never re-reads the live rate card).
+    const nodePricing = new Map<string, { unit: string; unit_amount: number | string; minimum_charge: number | string; rate_version: string; currency: string; units_per_job: number | string; model_id: string }>();
+    const npRows = await tx.query<{ node_key: string; unit: string; unit_amount: number | string; minimum_charge: number | string; rate_version: string; currency: string; units_per_job: number | string; model_id: string }>(
+      'SELECT node_key, unit, unit_amount, minimum_charge, rate_version, currency, units_per_job, model_id FROM quote_node_pricing WHERE quote_id = ?',
+      [batch.quote_id],
+    );
+    for (const np of npRows.rows) nodePricing.set(np.node_key, np);
     for (const node of derived.nodes) {
       if (node.state !== 'ready' || node.job_id !== null) continue;
       const item = itemByNode.get(node.node_key);
@@ -505,7 +512,7 @@ async function syncBatch(
             kind: isImage ? 'image' : isVideo ? 'video' : 'local',
             shotId: node.shot_id,
             maxStepAmount: Number(node.max_step_amount),
-            ...(isVideo ? { durationSeconds: Math.max(1, Math.trunc(quantity)) } : {}),
+            ...(isVideo ? { durationSeconds: Math.max(1, Math.trunc(Number(nodePricing.get(node.node_key)?.units_per_job ?? quantity))) } : {}),
             // The first frame is the only image a video route receives, and it is fixed to the
             // artifact the frozen board node produced.
             ...(firstFrame === null ? {} : { firstFrameRef: firstFrame.ref, firstFrameChecksum: firstFrame.checksum, firstFrameArtifactId: firstFrame.artifactId }),
@@ -519,6 +526,16 @@ async function syncBatch(
           },
           ...(item?.channel_id === null || item?.channel_id === undefined ? {} : { channelId: item.channel_id }),
           ...(batch.reservation_id === null ? {} : { reservationId: batch.reservation_id }),
+          ...(() => {
+            const np = nodePricing.get(node.node_key);
+            if (!np || np.rate_version === '') return { pricingSpec: null };
+            return {
+              pricingSpec: {
+                rateVersion: np.rate_version, unit: np.unit as import('./channels.js').RateUnit,
+                unitAmount: Number(np.unit_amount), minimumCharge: Number(np.minimum_charge), currency: np.currency,
+              },
+            };
+          })(),
           now: options.now,
         });
         await tx.query(
@@ -551,6 +568,15 @@ async function settleCompletedBatchReservationWithin(
   input: { projectId: string; batchId: string; reservationId: string | null; nowIso: string; dialect?: Database['kind'] | undefined },
 ): Promise<void> {
   if (input.reservationId === null) return;
+  // Never settle a batch hold before every channel-bound job in this batch has been billed.
+  // Crash recovery may settle nodes before backfillVideoCharges runs; this guard blocks early
+  // reservation settlement until job_charge rows exist for all channel jobs (non-charged local jobs excluded).
+  const unbilled = await tx.query<{ n: number | string }>(
+    "SELECT COUNT(*) AS n FROM job j LEFT JOIN job_charge c ON c.job_id = j.id " +
+      "WHERE j.reservation_id = ? AND j.channel_id IS NOT NULL AND j.state IN ('succeeded', 'failed', 'rejected', 'cancelled', 'expired') AND c.id IS NULL",
+    [input.reservationId],
+  );
+  if (Number(unbilled.rows[0]?.n ?? 0) > 0) return;
   const pending = await tx.query<{ n: number | string }>(
     "SELECT COUNT(*) AS n FROM job_charge WHERE reservation_id = ? AND basis = 'pending_review'",
     [input.reservationId],
@@ -583,6 +609,36 @@ async function settleCompletedBatchReservationWithin(
       randomUUID(), input.projectId, input.reservationId, row.quote_id, 'settle', actual, currency, 'batch completed: actual job_charge total ' + String(actual),
     ]);
   }
+}
+
+/**
+ * Crash-recovery finalization: completed batches whose reservation is still 'held' are re-checked.
+ * If all channel jobs now have job_charge rows and no pending_review items, the hold is retired and
+ * actual spend is booked. Safe to call repeatedly and concurrently (reservation row lock + status CAS).
+ */
+export async function reconcileCompletedBatchReservations(
+  db: Database,
+  input: { now?: Date; limit?: number } = {},
+): Promise<{ settled: string[] }> {
+  const nowIso = (input.now ?? new Date()).toISOString();
+  const limit = input.limit ?? 100;
+  const rows = await db.query<{ batch_id: string; project_id: string; reservation_id: string }>(
+    "SELECT b.id AS batch_id, b.project_id AS project_id, b.reservation_id AS reservation_id FROM batch b " +
+      "JOIN budget_reservation r ON r.id = b.reservation_id " +
+      "WHERE b.status = 'completed' AND r.status = 'held' ORDER BY b.updated_at ASC LIMIT ?",
+    [limit],
+  );
+  const settled: string[] = [];
+  for (const row of rows.rows) {
+    await db.transaction(async (tx) => {
+      await settleCompletedBatchReservationWithin(tx, {
+        projectId: row.project_id, batchId: row.batch_id, reservationId: row.reservation_id, nowIso, dialect: db.kind,
+      });
+    });
+    const check = await db.query<{ status: string }>('SELECT status FROM budget_reservation WHERE id = ?', [row.reservation_id]);
+    if (check.rows[0]?.status === 'settled') settled.push(row.reservation_id);
+  }
+  return { settled };
 }
 
 /** Reads one batch as a progress view. Read-only and safe to poll (the Web layer reconnects to it). */

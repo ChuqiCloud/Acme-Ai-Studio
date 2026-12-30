@@ -233,6 +233,8 @@ test('server image builds TypeScript, prunes dev dependencies, keeps migrations 
   assert.match(dockerfile, /^USER node$/m);
   assert.match(dockerfile, /^EXPOSE 8787$/m);
   assert.match(dockerfile, /^CMD \["node", "dist\/main\.js"\]$/m);
+  assert.match(dockerfile, /apk add --no-cache ffmpeg/);
+  assert.match(dockerfile, /WORKER_ENABLED=1/);
 });
 
 test('web image builds the Vite app and serves it through Caddy', () => {

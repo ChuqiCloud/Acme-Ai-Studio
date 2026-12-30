@@ -117,6 +117,24 @@ jobs:
           node-version: '24'
       - name: Run deploy tests (static + fake-docker behavior)
         run: node --test tests/deploy.test.mjs
+      - name: Build server Docker image and verify runtime (Worker + FFmpeg + readiness)
+        run: |
+          docker build -f deploy/Dockerfile -t acme-studio-server:ci .
+          cid=$(docker run -d -e SQLITE_PATH=/tmp/acme-ci.sqlite -e WORKER_ENABLED=1 -e PORT=8787 -e MEDIA_STORAGE_DIR=/data/media -v acme-ci-media:/data/media acme-studio-server:ci)
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true; docker volume rm acme-ci-media >/dev/null 2>&1 || true' EXIT
+          ready=0
+          for i in $(seq 1 30); do
+            if body=$(docker exec "$cid" node -e "fetch('http://127.0.0.1:8787/health/ready').then(r=>r.text()).then(t=>{console.log(t);process.exit(0)}).catch(()=>process.exit(1))" 2>/dev/null); then
+              echo "$body"
+              if echo "$body" | grep -q '"database":"ok"'; then ready=1; break; fi
+            fi
+            sleep 1
+          done
+          if [ "$ready" != "1" ]; then echo "Container API never became ready"; docker logs "$cid"; exit 1; fi
+          docker exec "$cid" sh -c 'test "$WORKER_ENABLED" = "1" && ffmpeg -version >/dev/null && ffprobe -version >/dev/null'
+          # Prove ffmpeg in the image can render a real video with audio + subtitles filter libraries.
+          docker exec "$cid" ffmpeg -v error -f lavfi -i color=c=black:s=320x180:d=1 -f lavfi -i sine=frequency=440:d=1 -c:v libx264 -c:a aac -shortest -y /tmp/clip.mp4
+          docker exec "$cid" ffprobe -v error -show_entries stream=codec_type -of csv=p=0 /tmp/clip.mp4 | tr '\r' '\n' | grep -q audio
 
   mobile:
     name: Mobile app (Expo, typecheck + unit tests)

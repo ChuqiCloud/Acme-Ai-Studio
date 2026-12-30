@@ -31,6 +31,10 @@ export interface CutClipDraft {
   title: string;
   sourceFrames: number;
   candidateId: string | null;
+  /** Bound media_object (video take or image file) when placed via mediaObjectId instead of candidateId. */
+  mediaObjectId?: string | null;
+  sourceKind?: 'image' | 'video' | null;
+  label?: string;
   /** Source in/out points in frames (half-open). */
   inFrame: number;
   outFrame: number;
@@ -48,15 +52,36 @@ export function draftFromShot(shot: { shotId?: string; id?: string; shotNo: numb
   };
 }
 
+/** Builds a draft row for a concrete media_object (e.g. a generated video take) linked to a shot. */
+export function draftFromMedia(shot: { id?: string; shotId?: string; shotNo: number; title: string; durationFrames: number }, media: { id: string; kind: 'image' | 'video'; durationMs?: number | null; label?: string }, key: string, fpsNum = DEFAULT_FPS_NUM, fpsDen = DEFAULT_FPS_DEN): CutClipDraft {
+  const base = draftFromShot(shot, key);
+  const durationFrames = media.kind === 'video' && media.durationMs != null && media.durationMs > 0
+    ? Math.max(1, Math.round((media.durationMs * fpsNum) / (1000 * fpsDen)))
+    : base.sourceFrames;
+  return {
+    ...base, candidateId: null, mediaObjectId: media.id, sourceKind: media.kind,
+    sourceFrames: durationFrames, inFrame: 0, outFrame: durationFrames, durationFrames,
+    label: media.label ?? (media.kind === 'video' ? '视频素材' : '图片素材'),
+  };
+}
+
 /** Rebuilds editable drafts from a saved revision (using its stored trim and target length). */
-export function draftFromRevision(revision: CutRevision): CutClipDraft[] {
-  return revision.clips.map((clip) => ({
-    key: clip.shotId + ':' + clip.clipOrder, shotId: clip.shotId, shotNo: clip.shotNo, title: clip.title,
-    // The saved out point is post-shortage; the original source capacity is larger when hold was used.
-    sourceFrames: Math.max(clip.outFrame, clip.inFrame + clip.durationFrames),
-    candidateId: clip.candidateId, inFrame: clip.inFrame, outFrame: clip.outFrame,
-    durationFrames: clip.durationFrames, shortageAction: clip.shortageFrames > 0 ? (clip.holdFrames > 0 ? 'hold' : 'shorten') : null,
-  }));
+export function draftFromRevision(revision: CutRevision, shotDurations?: Map<string, number>): CutClipDraft[] {
+  return revision.clips.map((clip) => {
+    const boundVideo = clip.mediaObjectId != null && clip.sourceKind === 'video';
+    const capacity = shotDurations?.get(clip.shotId) ?? (boundVideo ? Math.max(clip.outFrame, clip.inFrame + clip.durationFrames) : Math.max(clip.outFrame, clip.inFrame + clip.durationFrames));
+    return {
+      key: clip.shotId + ':' + clip.clipOrder, shotId: clip.shotId, shotNo: clip.shotNo, title: clip.title,
+      sourceFrames: capacity,
+      candidateId: clip.candidateId,
+      mediaObjectId: clip.mediaObjectId ?? null,
+      sourceKind: clip.sourceKind ?? null,
+      inFrame: clip.inFrame, outFrame: clip.outFrame,
+      durationFrames: clip.durationFrames,
+      // Restore hold only when the saved revision actually held frames; do not re-mark a shortened range.
+      shortageAction: clip.holdFrames > 0 ? 'hold' : null,
+    };
+  });
 }
 
 /** Moves the clip at index by delta, keeping every other clip's relative order. */
@@ -71,8 +96,13 @@ export function moveClip<T>(items: readonly T[], index: number, delta: number): 
 }
 
 /** Number of missing frames for a draft, and whether the choice is still unresolved. */
-export function shortageOf(draft: Pick<CutClipDraft, 'sourceFrames' | 'durationFrames'>): number {
-  return Math.max(0, draft.durationFrames - draft.sourceFrames);
+export function selectedSourceFrames(draft: Pick<CutClipDraft, 'inFrame' | 'outFrame' | 'sourceFrames'>): number {
+  const range = draft.outFrame - draft.inFrame;
+  return Number.isInteger(range) && range > 0 ? range : Math.max(0, draft.sourceFrames);
+}
+
+export function shortageOf(draft: Pick<CutClipDraft, 'sourceFrames' | 'durationFrames' | 'inFrame' | 'outFrame'>): number {
+  return Math.max(0, draft.durationFrames - selectedSourceFrames(draft));
 }
 
 /** True when the draft cannot be saved yet: trim out of range or an unresolved shortage. */
@@ -80,7 +110,9 @@ export function clipDraftProblem(draft: CutClipDraft): string | null {
   if (!Number.isInteger(draft.inFrame) || !Number.isInteger(draft.outFrame)) return '源入出点必须是整数帧';
   if (draft.inFrame < 0) return '源入点不能小于 0';
   if (draft.outFrame <= draft.inFrame) return '源出点必须大于源入点';
-  if (draft.outFrame > draft.sourceFrames) return '源出点不能超过镜头时长（' + draft.sourceFrames + ' 帧）';
+  if (draft.mediaObjectId != null && draft.sourceKind === 'video') {
+    // Video source duration is verified by ffprobe at render time (duration_ms may be null on vendor MP4s).
+  } else if (draft.outFrame > draft.sourceFrames) return '源出点不能超过镜头时长（' + draft.sourceFrames + ' 帧）';
   if (!Number.isInteger(draft.durationFrames) || draft.durationFrames <= 0) return '目标时长必须是正整数帧';
   if (shortageOf(draft) > 0 && draft.shortageAction === null) return '素材短缺 ' + shortageOf(draft) + ' 帧，请选择定帧补足或缩短';
   return null;
@@ -89,7 +121,7 @@ export function clipDraftProblem(draft: CutClipDraft): string | null {
 /** Resulting duration on the timeline after the shortage choice. */
 export function effectiveDuration(draft: CutClipDraft): number {
   const shortage = shortageOf(draft);
-  if (shortage > 0 && draft.shortageAction === 'shorten') return draft.sourceFrames;
+  if (shortage > 0 && draft.shortageAction === 'shorten') return selectedSourceFrames(draft);
   return draft.durationFrames;
 }
 
@@ -99,7 +131,8 @@ export function clipsInputFromDrafts(drafts: CutClipDraft[]): CutClipInput[] {
     const outage = shortageOf(draft) > 0 && draft.shortageAction !== null;
     return {
       key: draft.key, shotId: draft.shotId,
-      ...(draft.candidateId === null ? {} : { candidateId: draft.candidateId }),
+      ...(draft.candidateId !== null ? { candidateId: draft.candidateId } : {}),
+      ...(draft.candidateId === null && draft.mediaObjectId != null ? { mediaObjectId: draft.mediaObjectId } : {}),
       inFrame: draft.inFrame, outFrame: draft.outFrame, durationFrames: draft.durationFrames,
       ...(outage ? { shortageAction: draft.shortageAction as 'hold' | 'shorten' } : {}),
     };
@@ -124,6 +157,14 @@ export function layoutTotalFrames(drafts: CutClipDraft[]): number {
 /** Label for a clip in the timeline: "01 雾中海岬" (shot number is the stable script number, not the position). */
 export function clipHeadline(clip: Pick<CutClip, 'shotNo' | 'title'>): string {
   return String(clip.shotNo).padStart(2, '0') + ' ' + clip.title;
+}
+
+/** Draft label showing a direct media binding when present. */
+export function draftHeadline(draft: Pick<CutClipDraft, 'shotNo' | 'title' | 'mediaObjectId' | 'sourceKind' | 'label'>): string {
+  const base = String(draft.shotNo).padStart(2, '0') + ' ' + draft.title;
+  if (draft.mediaObjectId == null) return base;
+  const tag = draft.sourceKind === 'video' ? '视频素材' : '图片素材';
+  return base + '（' + tag + '）';
 }
 
 export interface DisplayCue {

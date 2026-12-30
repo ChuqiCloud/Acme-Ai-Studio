@@ -415,3 +415,50 @@ export async function getArtifactImpact(
   }
   return out;
 }
+
+/**
+ * Registers an immutable project_file + media_object for a succeeded non-batch media job (e.g.
+ * direct video.generate channel job) so it can be placed on the cut timeline. Idempotent per job
+ * (project_file.created_by is null and storage_key is unique per project via deterministic key).
+ */
+export async function registerDirectVideoArtifact(
+  db: Database,
+  input: { projectId: string; jobId: string; resultRef: string; resultChecksum: string; mediaStore?: MediaStore; nowIso: string },
+): Promise<{ mediaObjectId: string; fileId: string } | null> {
+  if (!input.resultRef.startsWith('private://')) return null;
+  const storageKey = input.resultRef.slice('private://'.length);
+  // Prefer exact file match by storage_key so two identical-content videos from different jobs stay distinct objects.
+  const exact = await db.query<{ id: string; file_id: string }>(
+    'SELECT mo.id AS id, mo.file_id AS file_id FROM media_object mo JOIN project_file pf ON pf.id = mo.file_id WHERE mo.project_id = ? AND pf.storage_key = ?',
+    [input.projectId, storageKey],
+  );
+  if (exact.rows[0]) return { mediaObjectId: exact.rows[0].id, fileId: exact.rows[0].file_id };
+  let bytes: Uint8Array | null = null;
+  if (input.mediaStore !== undefined) bytes = await input.mediaStore.get(storageKey).catch(() => null);
+  const contentType = sniffContentType(bytes, 'video/mp4');
+  if (!contentType.startsWith('video/')) return null;
+  const kind = contentType.startsWith('image/') ? 'image' : 'video';
+  const fileId = randomUUID();
+  const mediaObjectId = randomUUID();
+  const byteSize = bytes === null ? 0 : bytes.byteLength;
+  try {
+    await db.transaction(async (tx) => {
+      await tx.query(
+        'INSERT INTO project_file (id, project_id, name, media_kind, content_type, storage_key, byte_size, checksum, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [fileId, input.projectId, 'take-' + input.jobId.slice(0, 8) + '.mp4', 'original', contentType, storageKey, byteSize, input.resultChecksum, null, input.nowIso],
+      );
+      await tx.query(
+        'INSERT INTO media_object (id, project_id, file_id, media_kind, kind, content_type, byte_size, checksum, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [mediaObjectId, input.projectId, fileId, 'original', kind, contentType, byteSize, input.resultChecksum, null, input.nowIso],
+      );
+    });
+  } catch (error) {
+    const again = await db.query<{ id: string; file_id: string }>(
+      'SELECT mo.id AS id, mo.file_id AS file_id FROM media_object mo JOIN project_file pf ON pf.id = mo.file_id WHERE mo.project_id = ? AND pf.storage_key = ?',
+      [input.projectId, storageKey],
+    );
+    if (again.rows[0]) return { mediaObjectId: again.rows[0].id, fileId: again.rows[0].file_id };
+    throw error;
+  }
+  return { mediaObjectId, fileId };
+}

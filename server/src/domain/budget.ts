@@ -108,7 +108,8 @@ export interface BudgetSummary {
 }
 
 export interface ConfirmResult {
-  reservation: ReservationRecord;
+  /** Null only when a zero-cost quote is confirmed without a positive budget_reservation hold. */
+  reservation: ReservationRecord | null;
   /** True when an existing reservation with the same idempotency key was returned instead of creating one. */
   replayed: boolean;
 }
@@ -392,6 +393,7 @@ export async function confirmQuote(
       throw new DomainError('VALIDATION_FAILED', 'quote belongs to another project', { quoteId: quote.id });
     }
     if (quote.status === 'confirmed') {
+      if (quote.reserveCeiling <= 0) return { reservation: null, replayed: true };
       throw new DomainError('CONFLICT', 'quote was already consumed', { quoteId: quote.id });
     }
     if (quote.status !== 'open') {
@@ -437,23 +439,12 @@ export async function confirmQuote(
         });
       }
     }
-    const budgetLimit = toNumber(project.rows[0]?.budget_limit ?? 0);
-    const committed = await committedBudget(tx, input.projectId);
-    const available = budgetLimit - committed;
-    if (quote.reserveCeiling > available) {
-      throw new DomainError('BUDGET_EXCEEDED', 'reserve exceeds available project budget', {
-        required: quote.reserveCeiling,
-        available,
-        budgetLimit,
-        committed,
-      });
-    }
 
-    const reservationId = randomUUID();
     if (quote.reserveCeiling <= 0) {
-      // budget_reservation.amount must be positive; a zero-cost quote needs no hold and cannot be confirmed here.
-      throw new DomainError('VALIDATION_FAILED', 'quote has a zero reserve ceiling and needs no reservation', { reserveCeiling: quote.reserveCeiling });
+      await tx.query("UPDATE quote SET status = 'confirmed', reserved_amount = 0 WHERE id = ? AND status = 'open'", [quote.id]);
+      return { reservation: null, replayed: false };
     }
+    const reservationId = randomUUID();
     await tx.query(
       'INSERT INTO budget_reservation (id, project_id, quote_id, idempotency_key, amount) VALUES (?, ?, ?, ?, ?)',
       [reservationId, input.projectId, input.quoteId, input.idempotencyKey, quote.reserveCeiling],

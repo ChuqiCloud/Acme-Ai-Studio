@@ -134,7 +134,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       vendorTimeoutMs: int(env.VENDOR_TIMEOUT_MS, 5000),
       tickMs: positiveInt(env.WORKER_TICK_MS, 1000),
       maxTicksPerCycle: positiveInt(env.WORKER_MAX_TICKS, 20),
-      leaseMs: positiveInt(env.WORKER_LEASE_MS, 30_000),
+      leaseMs: positiveInt(env.WORKER_LEASE_MS, 180_000),
     },
   };
 }

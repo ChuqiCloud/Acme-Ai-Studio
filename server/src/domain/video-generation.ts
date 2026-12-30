@@ -3,6 +3,8 @@ import type { Database, DbExecutor } from '../db/database.js';
 import type { Actor } from './identity.js';
 import { DomainError } from './errors.js';
 import { requireProjectPermission } from './projects.js';
+import { appendLedgerInternal } from './budget.js';
+import { readJobPricingFreeze } from './pricing.js';
 
 /**
  * P3-05 video job billing and channel throttling.
@@ -229,19 +231,39 @@ export async function settleVideoJobBilling(
     units = Math.ceil(usageRequested);
   } else if (job.state === 'succeeded' && requestedDuration === null) {
     basis = 'quoted_duration';
-    units = 0;
+    units = 1;
   } else {
     // Failed/cancelled/expired after acceptance without vendor usage: hold for review, no amount.
     basis = 'pending_review';
     units = requestedDuration === null ? 0 : Math.ceil(requestedDuration);
   }
 
-  const rate = await findRate(db, job.channel_id, operation);
+  const freeze = await readJobPricingFreeze(db, job.id);
+  let rate: RateLookup | null = null;
+  let frozenUnpriced = false;
+  if (freeze !== null) {
+    if (freeze.rate_version === '') {
+      // Enqueued with no rate: never retroactively priced from a later rate card.
+      frozenUnpriced = true;
+    } else {
+      rate = {
+        unit: freeze.unit,
+        unitAmount: toNumber(freeze.unit_amount),
+        minimumCharge: toNumber(freeze.minimum_charge),
+        currency: freeze.currency,
+        rateVersion: freeze.rate_version,
+      };
+    }
+  } else {
+    // Legacy job created before migration 0031 (no freeze record): fall back to live rate card.
+    rate = await findRate(db, job.channel_id, operation);
+  }
   // Non-second billing units (image / request / token): upstream video seconds are never image counts.
   // Each job produces at most one billable image (per-unit job) or one request unit; optional
   // upstream quantity fields (image_count / images / count) take precedence when explicitly reported.
-  if (rate !== null && (rate.unit === 'image' || rate.unit === 'request')) {
-    const reportedCount = usage === null ? null : numericField(usage, rate.unit === 'image' ? ['image_count', 'imageCount', 'images', 'count'] : ['request_count', 'requestCount', 'count']);
+  if (rate !== null && (rate.unit === 'image' || rate.unit === 'request' || rate.unit === 'token')) {
+    const countKeys = rate.unit === 'image' ? ['image_count', 'imageCount', 'images', 'count'] : rate.unit === 'token' ? ['total_tokens', 'totalTokens'] : ['request_count', 'requestCount', 'count'];
+    const reportedCount = usage === null ? null : numericField(usage, countKeys);
     const explicitQuantity = numericField(payload, rate.unit === 'image' ? ['imageCount', 'candidateCount'] : ['requestCount']);
     const nominal = reportedCount ?? explicitQuantity ?? 1;
     if (!accepted) {
@@ -257,6 +279,8 @@ export async function settleVideoJobBilling(
       basis = 'pending_review';
       units = Math.max(1, Math.ceil(nominal));
     }
+    // Token pricing is quoted in 1,000-token blocks (see quantityForNode); bill in the same blocks.
+    if (rate.unit === 'token') units = units > 0 ? Math.max(1, Math.ceil(units / 1000)) : 0;
   }
   let unitAmount = 0;
   let minimumCharge = 0;
@@ -275,8 +299,7 @@ export async function settleVideoJobBilling(
       amount = 0;
       finalBasis = 'pending_review';
     } else {
-      amount = Math.max(units * unitAmount, units > 0 || basis !== 'upstream_evidence' ? minimumCharge : 0);
-      if (basis === 'upstream_evidence' && units === 0) amount = 0;
+      amount = units > 0 ? Math.max(units * unitAmount, minimumCharge) : (basis === 'upstream_evidence' ? 0 : minimumCharge);
     }
   }
   const evidence: Record<string, unknown> = {
@@ -284,7 +307,7 @@ export async function settleVideoJobBilling(
     accepted,
     ...(usage === null ? {} : { usage }),
     ...(requestedDuration === null ? {} : { requestedSeconds: requestedDuration }),
-    ...(rate === null ? { rateMissing: true } : { rateVersion: rate.rateVersion, unit: rate.unit }),
+    ...(rate === null ? { rateMissing: true } : { rateVersion: rate.rateVersion, unit: rate.unit, pricingFrozen: freeze !== null, ...(frozenUnpriced ? { unpricedAtEnqueue: true } : {}) }),
   };
   const chargeId = randomUUID();
   try {
@@ -302,8 +325,53 @@ export async function settleVideoJobBilling(
     if (again.rows[0]) return mapCharge(again.rows[0]);
     throw error;
   }
+  // Non-batch jobs (professional image generation, direct channel jobs) carry no reservation, so
+  // their actual cost is booked straight into ledger_entry (settle) and linked via job_cost_booking.
+  if (job.reservation_id === null) {
+    await bookDirectJobCost(db, job.id, nowIso);
+  }
   const stored = await db.query<ChargeRow>('SELECT * FROM job_charge WHERE id = ?', [chargeId]);
   return stored.rows[0] ? mapCharge(stored.rows[0]) : null;
+}
+
+/**
+ * Idempotently books a non-batch job_charge row into ledger_entry (entry_type='settle') for cost
+ * statistics. Uses the job_cost_booking primary key + RETURNING inside one transaction so concurrent
+ * workers / recovery passes can never write a duplicate ledger entry. A 0-amount job is recorded in
+ * job_cost_booking with a NULL ledger_entry_id (ledger amounts must be non-zero) so it is not retried.
+ */
+export async function bookDirectJobCost(db: Database, jobId: string, nowIso?: string): Promise<void> {
+  const isoNow = nowIso ?? new Date().toISOString();
+  await db.transaction(async (tx) => {
+    const charges = await tx.query<{ id: string; project_id: string; amount: number | string; currency: string; reservation_id: string | null }>(
+      'SELECT id, project_id, amount, currency, reservation_id FROM job_charge WHERE job_id = ?', [jobId],
+    );
+    const charge = charges.rows[0];
+    if (!charge || charge.reservation_id !== null) return;
+    const already = await tx.query<{ job_id: string }>('SELECT job_id FROM job_cost_booking WHERE job_id = ?', [jobId]);
+    if (already.rows.length > 0) return;
+    const amount = toNumber(charge.amount);
+    const ledgerId = amount > 0 ? randomUUID() : null;
+    // Pre-checked above; plain INSERT avoids BEFORE INSERT no-replace triggers on SQLite.
+    const claimed = await tx.query<{ job_id: string }>(
+      'INSERT INTO job_cost_booking (job_id, charge_id, ledger_entry_id, booked_amount, created_at) ' +
+        'VALUES (?, ?, ?, ?, ?) RETURNING job_id',
+      [jobId, charge.id, ledgerId, amount, isoNow],
+    );
+    if (claimed.rows.length === 0) return;
+    if (ledgerId !== null) {
+      await appendLedgerInternal(tx, {
+        id: ledgerId,
+        projectId: charge.project_id,
+        reservationId: null,
+        quoteId: null,
+        entryType: 'settle',
+        amount,
+        currency: charge.currency,
+        note: 'direct job cost booking job=' + jobId,
+      });
+    }
+  });
 }
 
 /** Crash recovery: terminal channel jobs that have no billing row yet are settled now. */
@@ -319,6 +387,16 @@ export async function backfillVideoCharges(db: Database, input: { now?: Date; li
   for (const row of rows.rows) {
     const charge = await settleVideoJobBilling(db, { jobId: row.id, now });
     if (charge !== null) settled.push(row.id);
+  }
+  // Non-batch jobs that crashed between job_charge insert and ledger booking.
+  const unbooked = await db.query<{ job_id: string }>(
+    "SELECT c.job_id AS job_id FROM job_charge c LEFT JOIN job_cost_booking b ON b.job_id = c.job_id " +
+      'WHERE c.reservation_id IS NULL AND b.job_id IS NULL ORDER BY c.created_at ASC LIMIT ?',
+    [limit],
+  );
+  for (const row of unbooked.rows) {
+    await bookDirectJobCost(db, row.job_id, now.toISOString());
+    if (!settled.includes(row.job_id)) settled.push(row.job_id);
   }
   return { settled };
 }

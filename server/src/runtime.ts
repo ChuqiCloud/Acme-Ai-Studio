@@ -1,7 +1,7 @@
 import type { Database } from './db/database.js';
 import type { MediaStore } from './media/store.js';
 import type { WorkerConfig } from './config.js';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { JobWorker, type AdapterJobContext, type CollectOutcome, type PollOutcome, type SubmitOutcome, type VendorAdapter } from './domain/worker.js';
 import { createHttpVendorAdapter } from './mock-vendor/adapter.js';
 import { createVideoAdapter } from './adapters/video.js';
@@ -107,6 +107,7 @@ export function createWorkerLoop(options: WorkerLoopOptions): WorkerLoop {
   const videoAdapter = options.secretBox === undefined
     ? httpAdapter
     : createVideoAdapter({
+      mediaStore: options.mediaStore,
         database: options.database,
         secretBox: options.secretBox,
         timeoutMs: options.config.vendorTimeoutMs,
@@ -177,7 +178,7 @@ export function createWorkerLoop(options: WorkerLoopOptions): WorkerLoop {
   const adapter = options.adapter ?? withLocalSkillAdapter(baseAdapter, createLocalSkillAdapter(options.mediaStore));
   const worker = new JobWorker({
     database: options.database,
-    workerId: 'worker-' + String(process.pid),
+    workerId: 'worker-' + String(process.pid) + '-' + randomUUID().slice(0, 8),
     adapter,
     leaseMs: options.config.leaseMs,
     pollDelayMs: 0,

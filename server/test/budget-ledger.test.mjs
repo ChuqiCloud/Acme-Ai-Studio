@@ -93,18 +93,26 @@ async function runBudgetContract(db, label) {
   await assert.rejects(() => confirmQuote(db, { projectId: 'pb1', quoteId: expired.id, idempotencyKey: 'exp-key', now }), (e) => e instanceof DomainError && e.code === 'CONFLICT');
   assert.equal((await getQuoteRecord(db, expired.id)).status, 'open');
 
-  // A zero-cost quote cannot create a reservation (amount must be positive): explicit 400, not a DB error.
+  // A zero-cost quote is confirmable without creating a positive budget_reservation hold.
   const free = await createQuote(db, { projectId: 'pb1', digest: 'digest-free', rateVersion: 'rates-v1', expiresAt: future, items: [{ skillId: 'style', operation: 'derive.local', route: 'local', zone: 'internal', quantity: 1, unitAmount: 0 }] });
   assert.equal(free.reserveCeiling, 0);
-  await assert.rejects(() => confirmQuote(db, { projectId: 'pb1', quoteId: free.id, idempotencyKey: 'free-key', now }), (e) => e instanceof DomainError && e.code === 'VALIDATION_FAILED');
-  assert.equal((await getQuoteRecord(db, free.id)).status, 'open');
+  const freeConfirm = await confirmQuote(db, { projectId: 'pb1', quoteId: free.id, idempotencyKey: 'free-key', now });
+  assert.equal(freeConfirm.reservation, null);
+  assert.equal(freeConfirm.replayed, false);
+  assert.equal((await confirmQuote(db, { projectId: 'pb1', quoteId: free.id, idempotencyKey: 'free-key', now })).replayed, true);
+  assert.equal((await getQuoteRecord(db, free.id)).status, 'confirmed');
   assert.equal((await getBudgetSummary(db, 'pb1')).committed, 46);
 
-  // Insufficient budget is BUDGET_EXCEEDED and leaves no reservation or ledger row.
+  // Insufficient budget does NOT block confirmation (cost is statistics-only); hold is recorded and available may go negative.
   const tooBig = await createQuote(db, { projectId: 'pb1', digest: 'digest-big', rateVersion: 'rates-v1', expiresAt: future, items: [{ skillId: 's', operation: 'o', route: 'vid', zone: 'external', quantity: 1, unitAmount: 55 }] });
-  await assert.rejects(() => confirmQuote(db, { projectId: 'pb1', quoteId: tooBig.id, idempotencyKey: 'big-key', now }), (e) => e instanceof DomainError && e.code === 'BUDGET_EXCEEDED' && e.details.available === 54);
-  assert.equal((await getQuoteRecord(db, tooBig.id)).status, 'open');
-  assert.equal((await getBudgetSummary(db, 'pb1')).committed, 46);
+  const bigConfirm = await confirmQuote(db, { projectId: 'pb1', quoteId: tooBig.id, idempotencyKey: 'big-key', now });
+  assert.equal(bigConfirm.reservation.amount, 55);
+  assert.equal(bigConfirm.replayed, false);
+  assert.equal((await getQuoteRecord(db, tooBig.id)).status, 'confirmed');
+  const overSummary = await getBudgetSummary(db, 'pb1');
+  assert.equal(overSummary.committed, 101);
+  assert.ok(overSummary.available < 0);
+  await releaseReservation(db, { reservationId: bigConfirm.reservation.id, projectId: 'pb1' });
 
   // Settle with actual < hold: hold retired, actual booked.
   const settled = await settleReservation(db, { projectId: 'pb1', reservationId: first.reservation.id, actualAmount: 39 });
@@ -174,9 +182,9 @@ async function runBudgetContract(db, label) {
   const rest = await listLedger(db, { projectId: 'pb1', limit: 50, after: ledger.nextCursor });
   assert.ok(rest.entries.length >= 5);
   const all = [...ledger.entries, ...rest.entries].map((e) => e.entryType);
-  assert.equal(all.length, 11, label + ': all ledger rows paged exactly once');
+  assert.equal(all.length, 13, label + ': all ledger rows paged exactly once');
   const counts = all.reduce((acc, type) => ({ ...acc, [type]: (acc[type] ?? 0) + 1 }), {});
-  assert.deepEqual(counts, { reserve: 3, release: 3, settle: 2, refund: 1, dispute: 1, adjust: 1 });
+  assert.deepEqual(counts, { reserve: 4, release: 4, settle: 2, refund: 1, dispute: 1, adjust: 1 });
   const signed = ledger.entries.concat(rest.entries).reduce((sum, e) => sum + e.amount, 0);
   assert.equal(signed, 43, label + ': ledger sum matches committed budget');
   await assert.rejects(() => db.query("UPDATE ledger_entry SET amount = 1 WHERE project_id = 'pb1'"), /append-only/i);
@@ -187,7 +195,7 @@ async function runBudgetContract(db, label) {
   const sums = await db.query("SELECT project_id, SUM(amount) AS total FROM ledger_entry GROUP BY project_id ORDER BY project_id");
   assert.deepEqual(sums.rows.map((r) => ({ projectId: r.project_id, total: Number(r.total) })), [{ projectId: 'pb1', total: 43 }]);
 
-  // Concurrent confirmations: two quotes each need 90 out of 100, only one can win.
+  // Concurrent confirmations: cost is statistics-only, all three 90-point quotes succeed and are booked (270 total).
   await confirmAndRace(db, label);
 }
 
@@ -201,17 +209,13 @@ async function confirmAndRace(db, label) {
     confirmQuote(db, { projectId: 'race1', quoteId: qc.id, idempotencyKey: 'race-c' }).then((r) => ({ ok: true, r }), (e) => ({ ok: false, e })),
   ]);
   const wins = attempts.filter((a) => a.ok);
-  const losses = attempts.filter((a) => !a.ok);
-  assert.equal(wins.length, 1, label + ': exactly one of three concurrent confirmations wins');
-  for (const loss of losses) {
-    assert.equal(loss.e.code, 'BUDGET_EXCEEDED');
-  }
+  assert.equal(wins.length, 3, label + ': all three concurrent confirmations succeed under statistics-only pricing');
   const raceSummary = await getBudgetSummary(db, 'race1');
-  assert.equal(raceSummary.committed, 90);
-  assert.equal(raceSummary.held, 90);
-  assert.equal(raceSummary.available, 10);
+  assert.equal(raceSummary.committed, 270);
+  assert.equal(raceSummary.held, 270);
+  assert.equal(raceSummary.available, 100 - 270);
   const rows = await db.query("SELECT COUNT(*) AS n FROM budget_reservation WHERE project_id = 'race1'");
-  assert.equal(Number(rows.rows[0].n), 1);
+  assert.equal(Number(rows.rows[0].n), 3);
 }
 
 test('sqlite: P1-07 budget, reservations and ledger contract (local default driver)', async () => {

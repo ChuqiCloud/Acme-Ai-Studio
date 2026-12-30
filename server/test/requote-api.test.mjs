@@ -312,7 +312,7 @@ test('P2-06 API: re-quote applies the same buffer, versions and external inputs,
     assert.equal(next.reserveCeiling, quote.reserveCeiling, 'same selection and rates price identically');
     assert.ok(Date.parse(next.expiresAt) - Date.parse(next.quotedAt) >= 119 * 60_000, 'the requested ttl is applied');
 
-    // Consume the budget, then a re-quote of an old quote is refused with BUDGET_EXCEEDED.
+    // Even after the project ledger exceeds the reference budget, re-quoting still succeeds (cost is statistics-only).
     const ledger = await app.inject({
       method: 'POST', url: '/v1/projects/' + projectId + '/ledger',
       headers: { authorization: 'Bearer ' + ownerAuth.token },
@@ -323,8 +323,8 @@ test('P2-06 API: re-quote applies the same buffer, versions and external inputs,
       method: 'POST', url: '/v1/projects/' + projectId + '/skill-quotes/' + next.id + '/requote',
       headers: { authorization: 'Bearer ' + ownerAuth.token }, payload: {},
     });
-    assert.ok([422, 400].includes(tooLate.statusCode), tooLate.body);
-    if (tooLate.statusCode === 422) assert.equal(tooLate.json().error.code, 'BUDGET_EXCEEDED');
+    assert.equal(tooLate.statusCode, 201, tooLate.body);
+    assert.ok(tooLate.json().budget.available < tooLate.json().reserveCeiling, 'available ' + tooLate.json().budget.available + ' is below reserveCeiling yet requote still succeeds');
   } finally {
     await cleanup();
   }

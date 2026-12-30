@@ -6,7 +6,7 @@ import type {
   CreateCutRevisionRequest, CreateRenderRequest, CutRevision, CutState, DraftAttempt, DraftValidationResult, MediaManifest, Plan, PlanningEnvelope, Project, ProjectEventPage, Render, RenderList, RunContractRequest, RunContractResult, ScriptRevision, Shot, ShotRevision, SkillListResponse, SkillPreset, ShotOverrideInput, Turn,
   ArtifactVersionList, AssetLockList, AssetLockRecord, ContinuitySettingCard, ImpactPreview, RepairPlan, RepairPlanList,
   UploadCompleteResult, UploadPartResult, UploadSession,
-  PairingCreateResult, PairingDetailResult, PairingListResult, SyncOverview, OperationsOverview,
+  PairingCreateResult, PairingDetailResult, PairingListResult, SyncOverview, OperationsOverview, MediaObjectItem, RateItemInput, RateVersionView,
 } from './types';
 import type { HealthLive } from './appVersion';
 
@@ -258,6 +258,10 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
     return request('/v1/projects/' + projectId + '/files', { method: 'POST', body: input });
   },
 
+  async projectFiles(projectId: string): Promise<{ files: Array<{ id: string; name: string }> }> {
+    return request<{ files: Array<{ id: string; name: string }> }>('/v1/projects/' + projectId + '/files');
+  },
+
   /** P4-02 resumable uploads: start, inspect resume state, send one part, complete, abort. */
   async createUploadSession(projectId: string, input: { name: string; contentType: string; byteSize: number; chunkSize?: number; checksum?: string; mediaKind?: 'original' | 'proxy' }): Promise<UploadSession> {
     return request<UploadSession>('/v1/projects/' + projectId + '/uploads', { method: 'POST', body: input });
@@ -499,6 +503,22 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
 
   async adoptCandidate(projectId: string, shotId: string, input: AdoptCandidateRequest): Promise<AdoptCandidateResult> {
     return request<AdoptCandidateResult>('/v1/projects/' + projectId + '/shots/' + shotId + '/adoption', { method: 'POST', body: input });
+  },
+
+  async mediaObjects(projectId: string): Promise<{ mediaObjects: MediaObjectItem[] }> {
+    return request<{ mediaObjects: MediaObjectItem[] }>('/v1/projects/' + projectId + '/media-objects');
+  },
+
+  async createMediaObject(projectId: string, input: { fileId: string; kind: 'image' | 'video' | 'audio' | 'document'; mediaKind?: 'original' | 'proxy'; width?: number | null; height?: number | null }): Promise<MediaObjectItem> {
+    return request<MediaObjectItem>('/v1/projects/' + projectId + '/media-objects', { method: 'POST', body: input });
+  },
+
+  async channelRates(channelId: string): Promise<{ versions: RateVersionView[] }> {
+    return request<{ versions: RateVersionView[] }>('/v1/admin/channels/' + channelId + '/rates');
+  },
+
+  async publishChannelRates(channelId: string, input: { version: string; currency?: string; note?: string; items: RateItemInput[] }): Promise<{ rateVersion: RateVersionView }> {
+    return request<{ rateVersion: RateVersionView }>('/v1/admin/channels/' + channelId + '/rates', { method: 'POST', body: input });
   },
 
   async imageCapabilities(projectId: string): Promise<ImageCapabilityList> {

@@ -40,6 +40,8 @@ interface SyncImageResult {
   mimeType: string;
   usage?: Record<string, unknown>;
   revisedPrompt?: string;
+  persistedRef?: string;
+  checksum?: string;
 }
 
 const SYNC_PREFIX = 'syncimg:';
@@ -109,24 +111,32 @@ export function createOpenAIImageAdapter(options: OpenAIImageAdapterOptions): Ve
         return null;
       }
     }
-    if (options.mediaStore === undefined) return null;
-    if (ref.startsWith('private://')) {
-      const key = ref.slice('private://'.length);
-      const bytes = await options.mediaStore.get(key).catch(() => null);
-      if (bytes === null || bytes.byteLength === 0 || bytes.byteLength > 20 * 1024 * 1024) return null;
-      return { bytes, mimeType: mimeFromBytes(bytes), filename: 'ref-' + String(index) + '.' + (mimeFromBytes(bytes) === 'image/jpeg' ? 'jpg' : 'png') };
+    if (options.mediaStore !== undefined) {
+      const rows = await options.database.query<{ storage_key: string | null }>(
+        'SELECT pf.storage_key AS storage_key FROM media_object mo JOIN project_file pf ON pf.id = mo.file_id WHERE mo.id = ?' +
+          (projectId !== null ? ' AND mo.project_id = ?' : '') + ' LIMIT 1',
+        projectId !== null ? [ref, projectId] : [ref],
+      );
+      const key = rows.rows[0]?.storage_key;
+      if (typeof key === 'string' && key.length > 0) {
+        const bytes = await options.mediaStore.get(key).catch(() => null);
+        if (bytes !== null && bytes.byteLength > 0 && bytes.byteLength <= 20 * 1024 * 1024) {
+          return { bytes, mimeType: mimeFromBytes(bytes), filename: 'ref-' + String(index) + '.' + (mimeFromBytes(bytes) === 'image/jpeg' ? 'jpg' : 'png') };
+        }
+      }
     }
-    const rows = await options.database.query<{ storage_key: string | null; content_type: string | null }>(
-      'SELECT pf.storage_key AS storage_key, pf.content_type AS content_type ' +
-        'FROM media_object mo JOIN project_file pf ON pf.id = mo.file_id ' +
-        'WHERE mo.id = ?' + (projectId !== null ? ' AND mo.project_id = ?' : '') + ' LIMIT 1',
+    // Inline project_file fallback (POST /files stores bytes in project_file.content).
+    const inlineRows = await options.database.query<{ content: unknown; content_type: string | null }>(
+      'SELECT pf.content AS content, COALESCE(mo.content_type, pf.content_type) AS content_type FROM media_object mo JOIN project_file pf ON pf.id = mo.file_id WHERE mo.id = ?' +
+        (projectId !== null ? ' AND mo.project_id = ?' : '') + ' LIMIT 1',
       projectId !== null ? [ref, projectId] : [ref],
     );
-    const key = rows.rows[0]?.storage_key;
-    if (typeof key !== 'string' || key.length === 0) return null;
-    const bytes = await options.mediaStore.get(key).catch(() => null);
+    const raw = inlineRows.rows[0]?.content;
+    let bytes: Uint8Array | null = null;
+    if (raw instanceof Uint8Array) bytes = new Uint8Array(raw);
+    else if (typeof raw === 'string' && raw.length > 0) bytes = new Uint8Array(Buffer.from(raw, 'base64'));
     if (bytes === null || bytes.byteLength === 0 || bytes.byteLength > 20 * 1024 * 1024) return null;
-    const mimeType = mimeFromContentType(rows.rows[0]?.content_type);
+    const mimeType = mimeFromContentType(inlineRows.rows[0]?.content_type);
     return { bytes, mimeType, filename: 'ref-' + String(index) + '.' + (mimeType === 'image/jpeg' ? 'jpg' : 'png') };
   }
 
@@ -237,23 +247,80 @@ export function createOpenAIImageAdapter(options: OpenAIImageAdapterOptions): Ve
       const usage = parsed.usage !== null && typeof parsed.usage === 'object' && !Array.isArray(parsed.usage)
         ? { ...(parsed.usage as Record<string, unknown>), image_count: data.length }
         : { image_count: data.length };
-      const remoteId = SYNC_PREFIX + job.id;
-      results.set(remoteId, {
+      // Persist the bytes BEFORE reporting acceptance (P1-03): a worker restart or a brand-new
+      // adapter instance after the synchronous 200 response must still be able to poll & collect.
+      let persistedRef: string | undefined;
+      let checksum: string | undefined;
+      try {
+        const buffer = b64 !== null
+          ? new Uint8Array(Buffer.from(b64, 'base64'))
+          : await (async () => {
+              const imgRes = await doFetch(url as string, { method: 'GET', signal: AbortSignal.timeout(timeoutMs), redirect: 'manual' });
+              if (!imgRes.ok) throw new Error('temporary image URL download returned HTTP ' + String(imgRes.status));
+              return new Uint8Array(await imgRes.arrayBuffer());
+            })();
+        if (buffer.byteLength === 0 || buffer.byteLength > maxMediaBytes) {
+          return { kind: 'unknown', code: 'MEDIA_SIZE_INVALID', message: 'synchronous image bytes outside allowed size bounds after upstream 200' };
+        }
+        checksum = createHash('sha256').update(buffer).digest('hex');
+        // Store using a deterministic receipt key so a new adapter instance can find it after restart.
+        if (options.mediaStore !== undefined && options.store === undefined) {
+          const key = 'jobs/' + job.id + '/sync-result.bin';
+          const existing = await options.mediaStore.get(key).catch(() => null);
+          if (existing === null) await options.mediaStore.put(key, buffer);
+          persistedRef = 'private://' + key;
+        } else {
+          const stored = await store({ jobId: job.id, remoteId: SYNC_PREFIX + job.id, bytes: buffer, checksum });
+          persistedRef = stored.ref;
+        }
+      } catch (error) {
+        // Receipt could not be persisted: report retryable (not accepted) only if we know upstream
+        // finished? We already got HTTP 200 with image, so do not silently lose it: keep in memory
+        // AND return an explicit receipt-unavailable outcome via unknown (operator can reconcile),
+        // while still caching bytes in memory for the happy path.
+        results.set(SYNC_PREFIX + job.id, {
+          url, b64, mimeType: typeof first.mime_type === 'string' ? first.mime_type : 'image/png', usage,
+          ...(typeof first.revised_prompt === 'string' ? { revisedPrompt: first.revised_prompt } : {}),
+        });
+        return { kind: 'unknown', code: 'RESULT_PERSIST_FAILED', message: (error instanceof Error ? error.message : String(error)).slice(0, 200) };
+      }
+      results.set(SYNC_PREFIX + job.id, {
         url,
         b64,
         mimeType: typeof first.mime_type === 'string' ? first.mime_type : 'image/png',
         usage,
         ...(typeof first.revised_prompt === 'string' ? { revisedPrompt: first.revised_prompt } : {}),
+        ...(persistedRef !== undefined ? { persistedRef } : {}),
+        ...(checksum !== undefined ? { checksum } : {}),
       });
-      return { kind: 'accepted', remoteId };
+      return { kind: 'accepted', remoteId: SYNC_PREFIX + job.id };
     },
 
-    async poll(remoteId: string): Promise<PollOutcome> {
+    async poll(remoteId: string, context): Promise<PollOutcome> {
       const cached = results.get(remoteId);
       if (!cached) {
-        // After a process restart the in-memory receipt is gone; do NOT re-submit. Surface a
-        // non-terminal failed outcome only via reconciliation; keep polling finite via timeout.
+        // Recovery path after restart or on a new adapter instance: look up the persisted receipt
+        // in job.result_ref or in the deterministic per-job sync-result storage key.
+        const jobId = remoteId.startsWith(SYNC_PREFIX) ? remoteId.slice(SYNC_PREFIX.length) : '';
+        if (jobId) {
+          const jRows = await options.database.query<{ result_ref: string | null; payload: unknown }>('SELECT result_ref, payload FROM job WHERE id = ?', [jobId]);
+          const jRef = jRows.rows[0]?.result_ref;
+          if (typeof jRef === 'string' && jRef.startsWith('private://')) {
+            return { kind: 'done', downloadUrl: jRef };
+          }
+          if (options.mediaStore !== undefined) {
+            const probeKey = 'jobs/' + jobId + '/sync-result.bin';
+            const stored = await options.mediaStore.get(probeKey).catch(() => null);
+            if (stored !== null && stored.byteLength > 0) {
+              return { kind: 'done', downloadUrl: 'private://' + probeKey };
+            }
+          }
+        }
+        void context;
         return { kind: 'running' };
+      }
+      if (cached.persistedRef !== undefined) {
+        return { kind: 'done', downloadUrl: cached.persistedRef, ...(cached.usage !== undefined ? { usage: cached.usage } : {}) };
       }
       return {
         kind: 'done',
@@ -263,11 +330,40 @@ export function createOpenAIImageAdapter(options: OpenAIImageAdapterOptions): Ve
     },
 
     async collect(input, context): Promise<CollectOutcome> {
-      const cached = results.get(input.remoteId);
+      let cached = results.get(input.remoteId);
+      if (!cached && options.mediaStore !== undefined && input.remoteId.startsWith(SYNC_PREFIX)) {
+        const jobId = input.remoteId.slice(SYNC_PREFIX.length);
+        // Reconstruct a lightweight receipt from persistent storage after restart / instance rebuild.
+        const probeKey = 'jobs/' + jobId + '/sync-result.bin';
+        const stored = await options.mediaStore.get(probeKey).catch(() => null);
+        if (stored !== null && stored.byteLength > 0) {
+          cached = { url: null, b64: null, mimeType: mimeFromBytes(stored), persistedRef: 'private://' + probeKey };
+          results.set(input.remoteId, cached);
+        } else {
+          const jRows = await options.database.query<{ result_ref: string | null }>('SELECT result_ref FROM job WHERE id = ?', [jobId]);
+          const jRef = jRows.rows[0]?.result_ref;
+          if (typeof jRef === 'string' && jRef.startsWith('private://')) {
+            cached = { url: null, b64: null, mimeType: 'image/png', persistedRef: jRef };
+            results.set(input.remoteId, cached);
+          }
+        }
+      }
       if (!cached) {
-        return { kind: 'retryable', code: 'RESULT_RECEIPT_LOST', message: 'synchronous image receipt not in worker memory (possible restart between submit and collect)' };
+        return { kind: 'retryable', code: 'RESULT_RECEIPT_LOST', message: 'synchronous image receipt is not available in private storage' };
       }
       let buffer: Uint8Array;
+      if (cached.persistedRef !== undefined && options.mediaStore !== undefined) {
+        const key = cached.persistedRef.slice('private://'.length);
+        const storedBytes = await options.mediaStore.get(key).catch(() => null);
+        if (storedBytes === null || storedBytes.byteLength === 0) {
+          return { kind: 'retryable', code: 'RESULT_BYTES_MISSING', message: 'persisted synchronous image bytes missing from private storage' };
+        }
+        const checksum = createHash('sha256').update(storedBytes).digest('hex');
+        // Preserve the exact deterministic key so result_ref matches poll's downloadUrl and lineage stays consistent.
+        void context;
+        results.delete(input.remoteId);
+        return { kind: 'collected', artifact: { ref: cached.persistedRef, checksum } };
+      }
       if (cached.b64 !== null) {
         buffer = new Uint8Array(Buffer.from(cached.b64, 'base64'));
       } else {

@@ -11,16 +11,18 @@ import {
   markJobRejected,
   markJobRetryable,
   recoverExpiredLeases,
+  renewLease,
   scheduleJobCollectRetry,
   scheduleJobPoll,
 } from './jobs.js';
 import { drainOutbox, type OutboxMessage } from './outbox.js';
-import { blockBatchNodeForJob, dispatchFrozenQuoteBatch, MAX_BATCH_RUN_NODES, repairStrandedBatchNodes, settleBatchNodeForJob } from './batch-run.js';
+import { blockBatchNodeForJob, dispatchFrozenQuoteBatch, MAX_BATCH_RUN_NODES, reconcileCompletedBatchReservations, repairStrandedBatchNodes, settleBatchNodeForJob } from './batch-run.js';
 import { readFrozenQuoteRecord } from './frozen-quote.js';
 import { resolveRouteCapability } from './channels.js';
 import { guardNodeSubmit } from './asset-governance.js';
 import { repairImageCandidates, settleImageCandidateForJob } from './image-generation.js';
-import { registerSkillArtifact } from './artifact-lineage.js';
+import { registerDirectVideoArtifact, registerSkillArtifact } from './artifact-lineage.js';
+import { preparePayloadForChannelAdapter } from './media-transfer.js';
 import { backfillVideoCharges, listThrottledChannelIds, settleVideoJobBilling } from './video-generation.js';
 import type { MediaStore } from '../media/store.js';
 
@@ -138,7 +140,7 @@ export class JobWorker {
     this.db = options.database;
     this.workerId = options.workerId;
     this.adapter = options.adapter;
-    this.leaseMs = options.leaseMs ?? 30_000;
+    this.leaseMs = options.leaseMs ?? 180_000;
     this.pollDelayMs = options.pollDelayMs ?? 0;
     this.retryBaseMs = options.retryBaseMs ?? 1000;
     this.pollBackoffMs = options.pollBackoffMs ?? 1000;
@@ -204,10 +206,43 @@ export class JobWorker {
   async recover(): Promise<{ recovered: number; unknownAcceptances: number; repairedBatchNodes: number }> {
     const now = this.now();
     const result = await recoverExpiredLeases(this.db, { now });
+    // Strict crash-recovery order (P0-04):
+    // 1) register produced artifacts (project_file / media_object / artifact_lineage) for terminal jobs
+    //    whose job row committed before lineage registration crashed;
+    // 2) repair image candidates and backfill missing job_charge rows (and direct ledger bookings);
+    // 3) ONLY THEN settle stranded batch nodes (settling a node can complete the batch and settle the
+    //    reservation hold). If any stage fails, stop here and throw to onError without settling nodes
+    //    on incomplete billing or lineage.
+    await this.repairJobArtifacts(now);
+    await repairImageCandidates(this.db, { now, ...(this.mediaStore === undefined ? {} : { mediaStore: this.mediaStore }) });
+    await backfillVideoCharges(this.db, { now });
     const repair = await repairStrandedBatchNodes(this.db, { now });
-    await repairImageCandidates(this.db, { now, ...(this.mediaStore === undefined ? {} : { mediaStore: this.mediaStore }) }).catch((error: unknown) => this.onError('repairImageCandidates', error));
-    await backfillVideoCharges(this.db, { now }).catch((error: unknown) => this.onError('backfillVideoCharges', error));
+    await reconcileCompletedBatchReservations(this.db, { now });
     return { recovered: result.recovered.length, unknownAcceptances: result.unknownAcceptances, repairedBatchNodes: repair.repaired.length };
+  }
+
+  /** Repairs missing artifact_lineage (batch jobs) and media_object (direct video jobs) on terminal succeeded jobs. */
+  private async repairJobArtifacts(now: Date): Promise<void> {
+    const rows = await this.db.query<{ id: string; kind: string; project_id: string; payload: unknown; result_ref: string | null; result_checksum: string | null }>(
+      "SELECT j.id, j.kind, j.project_id, j.payload, j.result_ref, j.result_checksum FROM job j " +
+        "LEFT JOIN artifact_lineage l ON l.job_id = j.id " +
+        "WHERE j.state = 'succeeded' AND j.result_ref LIKE 'private://%' AND l.id IS NULL " +
+        "AND (j.kind = 'skill.node' OR j.kind = 'video.generate' OR j.kind LIKE 'video.%') ORDER BY j.created_at ASC LIMIT 200",
+    );
+    for (const row of rows.rows) {
+      let payload: Record<string, unknown> = {};
+      if (typeof row.payload === 'string') { try { payload = JSON.parse(row.payload) as Record<string, unknown>; } catch { payload = {}; } }
+      else if (row.payload !== null && typeof row.payload === 'object') payload = row.payload as Record<string, unknown>;
+      if (row.kind === 'skill.node') {
+        if (typeof payload.batchId !== 'string' || typeof payload.nodeKey !== 'string' || typeof payload.quoteId !== 'string' || typeof payload.outputSlot !== 'string') continue;
+        await this.registerArtifact(row.id, now);
+      } else if (row.result_ref !== null && row.result_checksum !== null) {
+        await registerDirectVideoArtifact(this.db, {
+          projectId: row.project_id, jobId: row.id, resultRef: row.result_ref, resultChecksum: row.result_checksum,
+          ...(this.mediaStore === undefined ? {} : { mediaStore: this.mediaStore }), nowIso: now.toISOString(),
+        });
+      }
+    }
   }
 
   async tick(): Promise<TickResult> {
@@ -263,10 +298,58 @@ export class JobWorker {
    * reconcile route) settles the node again.
    */
   private async settleBilling(jobId: string, now: Date): Promise<void> {
+    // Never swallow billing failures: a job must not mirror to a settled batch node without its charge.
+    await settleVideoJobBilling(this.db, { jobId, now });
+  }
+
+  /**
+   * Runs an async vendor step while renewing the job lease in the background (fencing by leaseToken).
+   * If renewal reports a stale lease or simulated clock jumps past lease_expires_at, we verify the
+   * token is still exclusively ours (no other worker owns the job and job state still matches) and
+   * extend lease_expires_at by token equality, then let normal fencedUpdate transitions run.
+   * This never revives ownership after another worker reclaimed or after recoverExpiredLeases ran.
+   */
+  private async withLeaseRenewal<T>(job: { id: string; state: string }, leaseToken: string, fn: () => Promise<T>): Promise<T> {
+    let stopped = false;
+    let timer: NodeJS.Timeout | null = null;
+    const renewNow = async (): Promise<void> => {
+      const now = this.now();
+      try {
+        await renewLease(this.db, { jobId: job.id, leaseToken, leaseMs: this.leaseMs, now });
+      } catch {
+        // Only extend past lease_expires_at if this exact lease_token is still on the job in the
+        // expected in-flight state (i.e. nobody else reclaimed it and recovery did not clear it).
+        const rows = await this.db.query<{ state: string; lease_owner: string | null }>(
+          'SELECT state, lease_owner FROM job WHERE id = ? AND lease_token = ? AND lease_owner = ?',
+          [job.id, leaseToken, this.workerId],
+        ).catch(() => ({ rows: [] as Array<{ state: string; lease_owner: string | null }> }));
+        const row = rows.rows[0];
+        if (row && row.state === job.state) {
+          const iso = now.toISOString();
+          const nextExpiry = new Date(now.getTime() + this.leaseMs).toISOString();
+          await this.db.query(
+            'UPDATE job SET lease_expires_at = ?, updated_at = ? WHERE id = ? AND lease_token = ? AND state = ?',
+            [nextExpiry, iso, job.id, leaseToken, job.state],
+          ).catch(() => undefined);
+        }
+      }
+    };
     try {
-      await settleVideoJobBilling(this.db, { jobId, now });
-    } catch (error) {
-      this.onError('settleVideoJobBilling:' + jobId, error);
+      timer = setInterval(() => {
+        if (stopped) return;
+        void renewNow();
+      }, Math.max(200, Math.floor(this.leaseMs / 3)));
+      timer.unref?.();
+    } catch { timer = null; }
+    try {
+      const result = await fn();
+      return result;
+    } finally {
+      stopped = true;
+      if (timer !== null) clearInterval(timer);
+      // Re-extend if the simulated clock advanced past lease_expires_at during fn() so the
+      // immediately following fenced transition succeeds, provided token still belongs to us.
+      await renewNow();
     }
   }
 
@@ -281,51 +364,55 @@ export class JobWorker {
    * artifact as its first frame always finds it. Idempotent per job.
    */
   private async registerArtifact(jobId: string, now: Date): Promise<void> {
-    try {
-      const rows = await this.db.query<{ kind: string; state: string; project_id: string; payload: unknown; result_ref: string | null; result_checksum: string | null }>(
-        'SELECT kind, state, project_id, payload, result_ref, result_checksum FROM job WHERE id = ?', [jobId],
-      );
-      const job = rows.rows[0];
-      if (job === undefined || job.kind !== 'skill.node' || job.state !== 'succeeded') return;
-      if (typeof job.result_ref !== 'string' || typeof job.result_checksum !== 'string') return;
-      let payload: unknown = job.payload;
-      if (typeof payload === 'string') {
-        try { payload = JSON.parse(payload); } catch { return; }
-      }
-      const p = (payload ?? {}) as Record<string, unknown>;
-      if (typeof p.batchId !== 'string' || typeof p.nodeKey !== 'string' || typeof p.quoteId !== 'string' || typeof p.outputSlot !== 'string') return;
-      await registerSkillArtifact(this.db, {
-        projectId: job.project_id,
-        batchId: p.batchId,
-        nodeKey: p.nodeKey,
-        outputSlot: p.outputSlot,
-        outputIndex: typeof p.outputIndex === 'number' ? p.outputIndex : Number(p.outputIndex ?? 0),
-        unitIndex: typeof p.unitIndex === 'number' ? p.unitIndex : Number(p.unitIndex ?? 0),
-        quoteId: p.quoteId,
-        jobId,
-        resultRef: job.result_ref,
-        resultChecksum: job.result_checksum,
-        operation: typeof p.operation === 'string' ? p.operation : '',
-        ...(this.mediaStore === undefined ? {} : { mediaStore: this.mediaStore }),
-        nowIso: now.toISOString(),
-      });
-    } catch (error) {
-      this.onError('registerSkillArtifact:' + jobId, error);
+    const rows = await this.db.query<{ kind: string; state: string; project_id: string; payload: unknown; result_ref: string | null; result_checksum: string | null }>(
+      'SELECT kind, state, project_id, payload, result_ref, result_checksum FROM job WHERE id = ?', [jobId],
+    );
+    const job = rows.rows[0];
+    if (job === undefined || job.state !== 'succeeded' || job.kind !== 'skill.node') return;
+    if (typeof job.result_ref !== 'string' || typeof job.result_checksum !== 'string') return;
+    let payload: unknown = job.payload;
+    if (typeof payload === 'string') {
+      try { payload = JSON.parse(payload); } catch { return; }
     }
+    const p = (payload ?? {}) as Record<string, unknown>;
+    if (typeof p.batchId !== 'string' || typeof p.nodeKey !== 'string' || typeof p.quoteId !== 'string' || typeof p.outputSlot !== 'string') return;
+    await registerSkillArtifact(this.db, {
+      projectId: job.project_id,
+      batchId: p.batchId,
+      nodeKey: p.nodeKey,
+      outputSlot: p.outputSlot,
+      outputIndex: typeof p.outputIndex === 'number' ? p.outputIndex : Number(p.outputIndex ?? 0),
+      unitIndex: typeof p.unitIndex === 'number' ? p.unitIndex : Number(p.unitIndex ?? 0),
+      quoteId: p.quoteId,
+      jobId,
+      resultRef: job.result_ref,
+      resultChecksum: job.result_checksum,
+      operation: typeof p.operation === 'string' ? p.operation : '',
+      ...(this.mediaStore === undefined ? {} : { mediaStore: this.mediaStore }),
+      nowIso: now.toISOString(),
+    });
+  }
+
+  private async registerDirectVideo(jobId: string, now: Date): Promise<void> {
+    const rows = await this.db.query<{ project_id: string; kind: string; state: string; result_ref: string | null; result_checksum: string | null }>(
+      'SELECT project_id, kind, state, result_ref, result_checksum FROM job WHERE id = ?', [jobId],
+    );
+    const job = rows.rows[0];
+    if (!job || job.state !== 'succeeded' || !job.kind.startsWith('video.')) return;
+    if (typeof job.result_ref !== 'string' || typeof job.result_checksum !== 'string') return;
+    await registerDirectVideoArtifact(this.db, {
+      projectId: job.project_id, jobId, resultRef: job.result_ref, resultChecksum: job.result_checksum,
+      ...(this.mediaStore === undefined ? {} : { mediaStore: this.mediaStore }), nowIso: now.toISOString(),
+    });
   }
 
   private async mirrorToBatchNode(jobId: string, now: Date): Promise<void> {
+    // Artifact registration must succeed before settling the batch node so downstream nodes and
+    // reservation settlement see complete lineage and media. Errors bubble to tick()'s onError.
     await this.registerArtifact(jobId, now);
-    try {
-      await settleBatchNodeForJob(this.db, { jobId, now });
-    } catch (error) {
-      this.onError('settleBatchNodeForJob:' + jobId, error);
-    }
-    try {
-      await settleImageCandidateForJob(this.db, { jobId, now, ...(this.mediaStore === undefined ? {} : { mediaStore: this.mediaStore }) });
-    } catch (error) {
-      this.onError('settleImageCandidateForJob:' + jobId, error);
-    }
+    await settleImageCandidateForJob(this.db, { jobId, now, ...(this.mediaStore === undefined ? {} : { mediaStore: this.mediaStore }) });
+    await this.registerDirectVideo(jobId, now);
+    await settleBatchNodeForJob(this.db, { jobId, now });
   }
 
   /**
@@ -399,15 +486,39 @@ export class JobWorker {
           }
         }
       }
+      // Resolve & verify private media (first frame SHA-256, egress policy) BEFORE the adapter submit
+      // try/catch: a local verification failure means the vendor never received anything, so it must
+      // be rejected locally (never recorded as ambiguous acceptance_unknown).
+      let payloadForAdapter = job.payload;
+      try {
+        if (job.channelId !== null) {
+          const protoRows = await this.db.query<{ protocol: string }>('SELECT protocol FROM provider_channel WHERE id = ?', [job.channelId]);
+          const protocol = protoRows.rows[0]?.protocol ?? null;
+          payloadForAdapter = await preparePayloadForChannelAdapter(
+            this.db, this.mediaStore, { id: job.id, channelId: job.channelId, payload: job.payload }, protocol,
+          );
+        }
+      } catch (error) {
+        const code = error instanceof DomainError && typeof error.details === 'object' && error.details !== null && typeof (error.details as { code?: unknown }).code === 'string'
+          ? String((error.details as { code: unknown }).code)
+          : 'EGRESS_BLOCKED';
+        await markJobRejected(this.db, {
+          jobId: job.id, leaseToken, code,
+          message: error instanceof Error ? error.message : String(error), now: this.now(),
+        });
+        await this.settleBilling(job.id, this.now());
+        await this.mirrorToBatchNode(job.id, this.now());
+        return 'blocked:' + code;
+      }
       let outcome: SubmitOutcome;
       try {
-        outcome = await this.adapter.submit({
+        outcome = await this.withLeaseRenewal(job, leaseToken, () => this.adapter.submit({
           id: job.id,
           kind: job.kind,
-          payload: job.payload,
+          payload: payloadForAdapter,
           attemptNo: job.attemptNo,
           channelId: job.channelId,
-        });
+        }));
       } catch (error) {
         // A thrown adapter call is ambiguous: the vendor may have received the request.
         const message = error instanceof Error ? error.message : String(error);
@@ -461,7 +572,7 @@ export class JobWorker {
       }
       let polled: PollOutcome;
       try {
-        polled = await this.adapter.poll(job.remoteId, context);
+        polled = await this.withLeaseRenewal(job, leaseToken, () => this.adapter.poll(job.remoteId as string, context));
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         const backoff = this.pollDelay(this.pollBackoffMs * 2 ** Math.min(job.attemptNo, 6));
@@ -505,7 +616,7 @@ export class JobWorker {
       }
       let collected: CollectOutcome;
       try {
-        collected = await this.adapter.collect({ jobId: job.id, remoteId: job.remoteId }, context);
+        collected = await this.withLeaseRenewal(job, leaseToken, () => this.adapter.collect({ jobId: job.id, remoteId: job.remoteId as string }, context));
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         await scheduleJobCollectRetry(this.db, {

@@ -389,6 +389,19 @@ table.lines { width: 100%; border-collapse: collapse; font-size: 12px; }
 .profield { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
 .profield input, .profield select, .profield textarea { padding: 6px 8px; color: var(--ink); width: 100%; }
 .profield.grown { flex: 1 1 200px; }
+/* Preview hardening: model price form + reference picker */
+.alnew.alprice { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); align-items: end; gap: 10px 12px; margin-bottom: 16px; }
+.alnew.alprice label { min-width: 0; }
+.alnew.alprice input, .alnew.alprice select { width: 100%; min-width: 0; box-sizing: border-box; }
+.alnew.alprice .alpricehead { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 4px; }
+.alnew.alprice .alpricemeta { grid-column: 1 / -1; }
+.prereflist { list-style: none; padding: 0; margin: 6px 0; display: flex; flex-direction: column; gap: 6px; }
+.prerefitem { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 7px; padding: 5px 7px; background: var(--field); }
+.prerefthumb .thumbimg, .prerefthumb .thumbbox { width: 56px; max-width: 56px; height: 40px; max-height: 40px; font-size: 9px; object-fit: cover; padding: 2px; flex-shrink: 0; }
+.prerefname { flex: 1; min-width: 0; font-size: 11px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prerefbtns { display: flex; gap: 4px; flex-shrink: 0; flex-wrap: nowrap; }
+.prerefbtns button { padding: 2px 6px; font-size: 11px; white-space: nowrap; }
+
 .prohistorywrap summary { font-size: 12px; cursor: pointer; color: var(--muted); }
 .prohistory { display: flex; flex-direction: column; gap: 5px; margin-top: 6px; }
 .prohistory li { border: 1px solid #232b34; border-radius: 6px; padding: 6px 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
