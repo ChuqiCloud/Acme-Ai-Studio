@@ -239,15 +239,16 @@ try {
       }
     }
     const jobs = (await db.query("SELECT id, remote_id, state, error_code, channel_id FROM job WHERE kind = 'image.candidate' AND json_extract(payload, '$.generationId') = ?", [gen.id])).rows;
-    const charges = (await db.query('SELECT units, unit, unit_amount, amount, basis, operation FROM job_charge WHERE project_id = ? AND channel_id = ? ORDER BY created_at DESC LIMIT 5', [projectId, imgCh.id])).rows;
-    return { label, operation, prompt, params: params ?? null, referenceCount: references.length, elapsedMs: Date.now() - tStart, generationId: gen.id, status: final.status, candidates: saved, jobHandles: jobs.map((j) => ({ id: j.id, remoteId: j.remote_id, state: j.state, errorCode: j.error_code, channelBound: j.channel_id === imgCh.id })), chargesSample: charges };
+    const jobIds = jobs.map((j) => j.id);
+    const charges = jobIds.length === 0 ? [] : (await db.query('SELECT job_id, units, unit, unit_amount, amount, currency, basis, operation FROM job_charge WHERE job_id IN (' + jobIds.map(() => '?').join(', ') + ') ORDER BY created_at ASC', jobIds)).rows;
+    return { label, operation, prompt, params: params ?? null, referenceCount: references.length, elapsedMs: Date.now() - tStart, generationId: gen.id, status: final.status, candidates: saved, jobHandles: jobs.map((j) => ({ id: j.id, remoteId: j.remote_id, state: j.state, errorCode: j.error_code, channelBound: j.channel_id === imgCh.id })), jobCharges: charges, rateCardNote: 'unit_amount/amount 为服务端配置的费率卡（CNY 最小货币单位=分，unit=image 按张），非供应商实际账单发票金额' };
   };
 
   // Generate shot 1 keyframe (landscape 1536x1024)
   const s1 = await runImageJob({
     label: 'shot01-keyframe-t2i',
     operation: 'image.generate',
-    prompt: '电影感动画风格宽幅剧照：' + sample.shots[0].visualPrompt + '。无文字水印，冷暖对比强烈，画面干净。',
+    prompt: '电影感动画风格宽幅剧照：暮色海岬远景，薄雾掠过山脊，远处红白条纹灯塔隐在松林后（重要：灯塔已废弃七年，灯室处于完全熄灭状态，灯室黑暗无光，不要出现暖色光晕或发光光束），海鸟从右向左掠过，冷蓝暮色与远处落日微光，冷暖对比强烈，电影质感，16:9，无文字水印。',
     params: { size: '1536x1024' },
     copyTo: 'shot01-keyframe.png',
   });
@@ -260,7 +261,7 @@ try {
   const editSpecs = [
     { shotNo: 2, prompt: '参考图是同一部动画的场景与画风基准。请生成第 2 镜「穿过松林」首帧：中景跟拍视角，' + sample.characters[0].appearance + '（阿遥）在暮色松林中沿小径前行，林间漏出斑驳冷蓝与微弱暖橙余晖，远处海雾弥漫。严格保持参考图的写实电影感动画画风与冷蓝+暖橙配色，人物造型清晰自然，16:9 宽幅构图，无文字。' },
     { shotNo: 3, prompt: '参考图是同一部动画的场景与画风基准。请生成第 3 镜「崖边停步」首帧：全景，' + sample.characters[0].appearance + '（阿遥）背对或侧背对镜头停在海边悬崖边缘，橙色围巾向左飘起，镜头越过她肩头望向远处海雾中尚未亮灯的红白条纹灯塔，落日余晖与飞鸟。严格保持参考图的画风与红白灯塔造型，16:9 宽幅构图，无文字。' },
-    { shotNo: 4, prompt: '保持参考图中的红白条纹灯塔、悬崖海岬位置、暮色海雾与画风构图不变，只让灯塔顶部灯室亮起暖黄色灯光，并有一道清晰的暖黄色光束穿过冷蓝雾气扫向海面，无人物，电影级光影，16:9 宽幅构图，无文字。' },
+    { shotNo: 4, prompt: '参考图是同一部动画的场景、红白灯塔造型与画风基准。请生成第 4 镜「塔灯初亮」近景特写首帧（close-up 近景，不是大远景）：镜头拉近聚焦红白条纹灯塔顶部的灯室与上方塔身，玻璃灯室刚刚点亮、内部发出明亮的暖黄色灯光光晕，一道醒目的暖黄色光束正从灯室射出、斜向穿过冷蓝色海雾；背景是虚化的暮色深蓝天空与远处暗色海雾。严格保持参考图的红白条纹塔身配色与写实电影动画质感，16:9 宽幅构图，无文字。' },
     { shotNo: 5, prompt: '参考图是同一部动画的场景与画风基准。请生成第 5 镜「跨越吊桥」首帧：远景，' + sample.characters[0].appearance + '（阿遥）跑上横跨海崖的铁索木吊桥，木板桥索清晰，镜头平行跟拍侧面视角，背景中亮着暖黄色灯光的红白条纹灯塔位于画面右侧，暮色海雾翻涌。严格保持参考图的画风、灯塔红白条纹与亮灯状态，16:9 宽幅构图，无文字。' },
     { shotNo: 6, prompt: '参考图是同一部动画的场景与画风基准。请生成第 6 镜「暮色回信」大全景首帧：高空俯瞰大远景，傍晚深蓝天色下，红白条纹灯塔顶部灯室明亮并发出温暖光束扫过海面，悬崖小径上有一个穿橙色连帽风衣的小小身影（阿遥），人与灯塔分别停留在海岬两端，暮色深蓝与暖橙对比强烈。严格保持参考图的画风与灯塔造型，16:9 宽幅构图，无文字。' },
   ];

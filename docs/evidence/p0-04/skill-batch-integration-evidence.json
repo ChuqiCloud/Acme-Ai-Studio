@@ -1,0 +1,193 @@
+{
+  "recordedAt": "2026-12-30T08:01:58.363Z",
+  "modelId": "gpt-image-2.6",
+  "packages": [
+    "builtin.breakdown",
+    "builtin.style",
+    "builtin.scene"
+  ],
+  "quote": {
+    "id": "c9986234-870a-431d-92d8-b69b9f342146",
+    "totalAmount": 400,
+    "currency": "CNY",
+    "items": [
+      {
+        "nodeKey": "breakdown:breakdown|project",
+        "operation": "derive.local",
+        "modelId": "local-derive-v1",
+        "unitAmount": 0,
+        "amount": 0
+      },
+      {
+        "nodeKey": "scene:scene:sr1",
+        "operation": "image.reference",
+        "modelId": "gpt-image-2.6",
+        "unitAmount": 200,
+        "amount": 400
+      },
+      {
+        "nodeKey": "style:style|project",
+        "operation": "derive.local",
+        "modelId": "local-derive-v1",
+        "unitAmount": 0,
+        "amount": 0
+      }
+    ]
+  },
+  "confirmHttpStatus": 201,
+  "postBatchEndpointCalled": false,
+  "batchCreatedByOutbox": true,
+  "batchStatus": "completed",
+  "elapsedMs": 63680,
+  "nodes": [
+    {
+      "nodeKey": "breakdown:breakdown|project",
+      "skillPackage": "builtin.breakdown",
+      "state": "succeeded",
+      "blockedReason": null
+    },
+    {
+      "nodeKey": "style:style|project",
+      "skillPackage": "builtin.style",
+      "state": "succeeded",
+      "blockedReason": null
+    },
+    {
+      "nodeKey": "scene:scene:sr1",
+      "skillPackage": "builtin.scene",
+      "state": "succeeded",
+      "blockedReason": null
+    }
+  ],
+  "jobs": [
+    {
+      "id": "4be14539-0c0a-4d0c-a151-4c39332be762",
+      "kind": "skill.node",
+      "channelBound": true,
+      "state": "succeeded",
+      "payloadModel": "local-derive-v1",
+      "payloadOperation": "derive.local",
+      "skillPackage": "builtin.breakdown",
+      "promptPreview": "剧本拆镜（builtin.breakdown · shotNotes）\n要求：按剧本标出出镜人、景别与动作起止\n项目：Skill 批次真实模型验证\n镜头范围（1 镜）：\n- 镜 1「雾中海岬」，景别 全景，运镜 横移，时长 5 秒",
+      "promptLen": 115
+    },
+    {
+      "id": "c3969f5c-d82a-4de0-8ec3-24aac6d31f2d",
+      "kind": "skill.node",
+      "channelBound": true,
+      "state": "succeeded",
+      "payloadModel": "local-derive-v1",
+      "payloadOperation": "derive.local",
+      "skillPackage": "builtin.style",
+      "promptPreview": "统一画风（builtin.style · styleGuide）\n要求：建立色板、光线、线条与禁改项\n项目：Skill 批次真实模型验证\n镜头范围（1 镜）：\n- 镜 1「雾中海岬」，景别 全景，运镜 横移，时长 5 秒",
+      "promptLen": 110
+    },
+    {
+      "id": "1bca8e9d-24fb-427b-8399-53ad1535f558",
+      "kind": "skill.node",
+      "channelBound": true,
+      "state": "succeeded",
+      "payloadModel": "gpt-image-2.6",
+      "payloadOperation": "image.reference",
+      "skillPackage": "builtin.scene",
+      "promptPreview": "场景参考（builtin.scene · sceneRefs · 2 张）\n要求：空间全景与地标细节，标注光向\n出场与设定：\n- 场景：南岬灯塔（暮色） — 红白条纹灯塔、松林山脊、铁索吊桥、暮色海雾\n本次输出（1/2）：全景",
+      "promptLen": 113
+    },
+    {
+      "id": "9217dcd0-d79c-43d4-b8f6-362e6600022f",
+      "kind": "skill.node",
+      "channelBound": true,
+      "state": "succeeded",
+      "payloadModel": "gpt-image-2.6",
+      "payloadOperation": "image.reference",
+      "skillPackage": "builtin.scene",
+      "promptPreview": "场景参考（builtin.scene · sceneRefs · 2 张）\n要求：空间全景与地标细节，标注光向\n出场与设定：\n- 场景：南岬灯塔（暮色） — 红白条纹灯塔、松林山脊、铁索吊桥、暮色海雾\n本次输出（2/2）：地标细节",
+      "promptLen": 115
+    }
+  ],
+  "charges": [
+    {
+      "jobId": "1bca8e9d-24fb-427b-8399-53ad1535f558",
+      "units": 1,
+      "unit": "image",
+      "unitAmount": 200,
+      "amount": 200,
+      "basis": "upstream_usage",
+      "operation": "image.reference"
+    },
+    {
+      "jobId": "4be14539-0c0a-4d0c-a151-4c39332be762",
+      "units": 1,
+      "unit": "request",
+      "unitAmount": 0,
+      "amount": 0,
+      "basis": "quoted_duration",
+      "operation": "derive.local"
+    },
+    {
+      "jobId": "9217dcd0-d79c-43d4-b8f6-362e6600022f",
+      "units": 1,
+      "unit": "image",
+      "unitAmount": 200,
+      "amount": 200,
+      "basis": "upstream_usage",
+      "operation": "image.reference"
+    },
+    {
+      "jobId": "c3969f5c-d82a-4de0-8ec3-24aac6d31f2d",
+      "units": 1,
+      "unit": "request",
+      "unitAmount": 0,
+      "amount": 0,
+      "basis": "quoted_duration",
+      "operation": "derive.local"
+    }
+  ],
+  "artifactLineageCount": 4,
+  "reservation": [
+    {
+      "id": "ac53b99a-e9ca-42e2-a267-824fa2207043",
+      "amount": 400,
+      "status": "settled",
+      "settledAmount": 400
+    }
+  ],
+  "ledgers": {
+    "ledger_entry": [
+      {
+        "id": "051c1ea1-6bd1-4d09-b3c7-3f0a880397d0",
+        "project_id": "b3dee15e-e66e-47ea-8eb5-730c2324b627",
+        "reservation_id": "ac53b99a-e9ca-42e2-a267-824fa2207043",
+        "quote_id": "c9986234-870a-431d-92d8-b69b9f342146",
+        "entry_type": "reserve",
+        "amount": 400,
+        "currency": "CNY",
+        "note": "batch confirmed, reserved ceiling 400",
+        "created_at": "2026-12-30T07:58:24.263Z"
+      },
+      {
+        "id": "805c8d05-76df-40cb-a331-a8580e2aab3b",
+        "project_id": "b3dee15e-e66e-47ea-8eb5-730c2324b627",
+        "reservation_id": "ac53b99a-e9ca-42e2-a267-824fa2207043",
+        "quote_id": "c9986234-870a-431d-92d8-b69b9f342146",
+        "entry_type": "release",
+        "amount": -400,
+        "currency": "CNY",
+        "note": "batch completed: retire hold 400",
+        "created_at": "2026-12-30T07:59:27.977Z"
+      },
+      {
+        "id": "b8288808-09dd-43c0-8bda-746ec34ee996",
+        "project_id": "b3dee15e-e66e-47ea-8eb5-730c2324b627",
+        "reservation_id": "ac53b99a-e9ca-42e2-a267-824fa2207043",
+        "quote_id": "c9986234-870a-431d-92d8-b69b9f342146",
+        "entry_type": "settle",
+        "amount": 400,
+        "currency": "CNY",
+        "note": "batch completed: actual job_charge total 400",
+        "created_at": "2026-12-30T07:59:27.977Z"
+      }
+    ]
+  },
+  "honestyNote": "postBatchEndpointCalled=false：batch 行由 worker drainOutbox 消费确认事务写入的 batch.confirm outbox 自动创建；图像 job 的 payload.model 为报价冻结的 gpt-image-2.6（非 mock-image），prompt 为编译冻结的节点提示词，按 image 单位计费；本地 derive.local 报价 0 元正常派发并成功。金额单位是服务端配置的 CNY 最小货币单位（费率卡价），非供应商发票。"
+}

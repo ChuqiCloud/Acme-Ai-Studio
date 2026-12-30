@@ -52,8 +52,8 @@
     }
   ],
   "fallbackUsed": {
-    "narration": "Windows SAPI (Microsoft Huihui Desktop, zh-CN Female)，6 段 WAV 实测时长 2.04s–3.70s，合成参数见 build-sample.mjs",
+    "narration": "Windows SAPI (Microsoft Huihui Desktop, zh-CN Female)，6 段 WAV 实测时长 2.04s–3.70s（守塔人语速 Rate=-2 放慢，由 ffmpeg 加无线电带通滤波），合成与混音参数见 scripts/build-baseline-sample.mjs",
     "motion": "服务端 gpt-image-2.6 生成的 6 张真实首帧 + 按 P0-01 cameraMove 编排的 ffmpeg 推拉摇移（Ken Burns）动态分镜样片",
-    "honestyNote": "交付样片为『真实模型首帧 + 本地配音 + 动态运镜』的 36 秒动态分镜基准样片，不宣称其中的动态画面由 Grok / Seedance / Hailuo 视频模型生成。"
+    "honestyNote": "交付样片为『真实模型首帧 + 本机 SAPI 配音 + 动态运镜』的 30 秒（6 镜 x 5 秒，25fps 精确 750 帧）动态分镜基准样片，不宣称其中的动态画面由 Grok / Seedance / Hailuo 视频模型生成。"
   }
 }

@@ -1,5 +1,5 @@
 {
-  "startedAt": "2026-12-30T07:08:28.240Z",
+  "startedAt": "2026-12-30T07:47:51.152Z",
   "textModel": "glm-5.3-flash",
   "imageModel": "gpt-image-2.6",
   "llmGatewayHost": "apis.extralink.net",
@@ -20,24 +20,24 @@
       "gatewayHost": "apis.extralink.net",
       "prompt": "请先调用 list_shots 工具读取本项目的真实镜头列表，再用不超过 180 字的中文总结这 6 个镜头的标题与总时长（每秒 25 帧换算），并确认哪些镜头包含角色阿遥。不要编造镜头编号。",
       "statusCode": 202,
-      "elapsedMs": 79382,
+      "elapsedMs": 12644,
       "turnStatus": "completed",
       "errorCode": null,
       "usage": {
-        "tokensIn": 4890,
-        "tokensOut": 402,
-        "tokensCacheRead": 3392,
+        "tokensIn": 7245,
+        "tokensOut": 162,
+        "tokensCacheRead": 0,
         "planningCostMinor": 0,
         "currency": "CNY"
       },
-      "assistantReply": "已读取真实镜头列表（共 6 个，全部为 planned 状态）：\n\n1. 雾中海岬　2. 穿过松林　3. 崖边停步　4. 塔灯初亮　5. 跨越吊桥　6. 暮色回信\n\n每个镜头均为 125 帧，按每秒 25 帧计即各 5 秒，总时长 750 帧 = 30 秒。\n\n含角色阿遥绑定的镜头：第 2 镜「穿过松林」、第 3 镜「崖边停步」、第 5 镜「跨越吊桥」、第 6 镜「暮色回信」，共 4 个；第 1、4 镜仅绑定场景「南岬灯塔」。",
+      "assistantReply": "本项目共 6 个镜头（均为 planned 状态）：\n\n1. 雾中海岬 2. 穿过松林 3. 崖边停步 4. 塔灯初亮 5. 跨越吊桥 6. 暮色回信\n\n每个镜头 125 帧，总计 750 帧，按每秒 25 帧换算总时长 30 秒。\n\n包含角色\"阿遥\"的镜头：**第 2、3、5、6 号**（穿过松林、崖边停步、跨越吊桥、暮色回信）；第 1、4 号仅有场景资产\"南岬灯塔\"，不含阿遥。",
       "toolAuditCount": 1,
       "toolAuditSample": [
         {
           "toolName": "list_shots",
           "resultCode": "ok",
-          "durationMs": 4,
-          "objectId": "5cf2a75b-8930-4e69-b167-f9de8a590b83"
+          "durationMs": 1,
+          "objectId": "277f5af5-eb74-4336-8c6c-efeafe963ac2"
         }
       ]
     }
@@ -46,43 +46,46 @@
     {
       "label": "shot01-keyframe-t2i",
       "operation": "image.generate",
-      "prompt": "电影感动画风格宽幅剧照：暮色海岬远景，薄雾掠过山脊，远处红白条纹灯塔隐在松林后，海鸟从右向左掠过，镜头缓慢横移，冷蓝暮色，电影质感，16:9。无文字水印，冷暖对比强烈，画面干净。",
+      "prompt": "电影感动画风格宽幅剧照：暮色海岬远景，薄雾掠过山脊，远处红白条纹灯塔隐在松林后（重要：灯塔已废弃七年，灯室处于完全熄灭状态，灯室黑暗无光，不要出现暖色光晕或发光光束），海鸟从右向左掠过，冷蓝暮色与远处落日微光，冷暖对比强烈，电影质感，16:9，无文字水印。",
       "params": {
         "size": "1536x1024"
       },
       "referenceCount": 0,
-      "elapsedMs": 26281,
-      "generationId": "26f4fa37-216b-4cda-a9c7-ae3021136954",
+      "elapsedMs": 23626,
+      "generationId": "4b7e690f-4606-4b70-b4f1-83df283206f6",
       "status": "succeeded",
       "candidates": [
         {
-          "candidateId": "af6adbf8-b709-4005-8fa0-985e8a453dbb",
+          "candidateId": "02202030-01e5-4400-930d-0f76c8283467",
           "status": "ready",
-          "checksum": "797f02c3d91e3bcb8b59aacb1ce40faed84f63dcb8ec7958e3481ab9710188ec",
+          "checksum": "7f65ab28c0225697b2feb84a7bb6333e8173d8ad9c86f554fa980f470f0f59bd",
           "contentType": "image/png",
-          "byteSize": 1949797,
+          "byteSize": 2005540,
           "localFile": "D:\\projects\\AcmeAiStudio\\docs\\evidence\\p0-04\\media\\shot01-keyframe.png"
         }
       ],
       "jobHandles": [
         {
-          "id": "d9fc9457-4303-4f50-9cf4-b25144b114b5",
-          "remoteId": "syncimg:d9fc9457-4303-4f50-9cf4-b25144b114b5",
+          "id": "c75edbee-c1c2-438d-82c7-a4e0426eda14",
+          "remoteId": "syncimg:c75edbee-c1c2-438d-82c7-a4e0426eda14",
           "state": "succeeded",
           "errorCode": null,
           "channelBound": true
         }
       ],
-      "chargesSample": [
+      "jobCharges": [
         {
+          "job_id": "c75edbee-c1c2-438d-82c7-a4e0426eda14",
           "units": 1,
           "unit": "image",
           "unit_amount": 200,
           "amount": 200,
+          "currency": "CNY",
           "basis": "upstream_usage",
           "operation": "image.generate"
         }
       ],
+      "rateCardNote": "unit_amount/amount 为服务端配置的费率卡（CNY 最小货币单位=分，unit=image 按张），非供应商实际账单发票金额",
       "shotNo": 1,
       "shotTitle": "雾中海岬"
     },
@@ -94,46 +97,41 @@
         "size": "1536x1024"
       },
       "referenceCount": 1,
-      "elapsedMs": 37317,
-      "generationId": "9068c11d-2723-4ef6-9004-7aafb2302052",
+      "elapsedMs": 36244,
+      "generationId": "7ad83353-6a05-4044-bc27-9deffb6f06a5",
       "status": "succeeded",
       "candidates": [
         {
-          "candidateId": "1a8f57ba-2d1d-4c73-a8dd-760eda49543f",
+          "candidateId": "39148030-4d94-45e0-938a-f6f39d9aacde",
           "status": "ready",
-          "checksum": "26f5833d17d5ec8383232dc33f5cfb3fc24272997d577a07d3adb6736e14e98a",
+          "checksum": "a5931b7bfbdce4c9322eaf167a7c3ce77f46add6dd1754b4017fee1c250a314c",
           "contentType": "image/png",
-          "byteSize": 2162911,
+          "byteSize": 2213994,
           "localFile": "D:\\projects\\AcmeAiStudio\\docs\\evidence\\p0-04\\media\\shot02-keyframe.png"
         }
       ],
       "jobHandles": [
         {
-          "id": "7e4122fd-59b3-4e77-b457-97578ae603ff",
-          "remoteId": "syncimg:7e4122fd-59b3-4e77-b457-97578ae603ff",
+          "id": "5f867263-09d4-4750-b334-5ac65218b2d3",
+          "remoteId": "syncimg:5f867263-09d4-4750-b334-5ac65218b2d3",
           "state": "succeeded",
           "errorCode": null,
           "channelBound": true
         }
       ],
-      "chargesSample": [
+      "jobCharges": [
         {
+          "job_id": "5f867263-09d4-4750-b334-5ac65218b2d3",
           "units": 1,
           "unit": "image",
           "unit_amount": 200,
           "amount": 200,
+          "currency": "CNY",
           "basis": "upstream_usage",
           "operation": "image.reference"
-        },
-        {
-          "units": 1,
-          "unit": "image",
-          "unit_amount": 200,
-          "amount": 200,
-          "basis": "upstream_usage",
-          "operation": "image.generate"
         }
       ],
+      "rateCardNote": "unit_amount/amount 为服务端配置的费率卡（CNY 最小货币单位=分，unit=image 按张），非供应商实际账单发票金额",
       "shotNo": 2,
       "shotTitle": "穿过松林"
     },
@@ -145,121 +143,87 @@
         "size": "1536x1024"
       },
       "referenceCount": 1,
-      "elapsedMs": 33124,
-      "generationId": "97b795eb-643e-4e08-b0d3-7bcb4b7159b3",
+      "elapsedMs": 47938,
+      "generationId": "3ae83231-5f9c-463a-8e16-52dc7d098d8e",
       "status": "succeeded",
       "candidates": [
         {
-          "candidateId": "ad8fce1b-f0ca-445b-b381-6fc0e3140701",
+          "candidateId": "285d9dcd-98d8-49ab-980f-be09d4f29e5b",
           "status": "ready",
-          "checksum": "cfa577615580cd42a347ed3ea2442a8631ffa9fa758084c47ba3436077d715f9",
+          "checksum": "e39a0461ee00057cef2914ef8d887972b938304d543c344c600b24bde873f92b",
           "contentType": "image/png",
-          "byteSize": 1932118,
+          "byteSize": 2029518,
           "localFile": "D:\\projects\\AcmeAiStudio\\docs\\evidence\\p0-04\\media\\shot03-keyframe.png"
         }
       ],
       "jobHandles": [
         {
-          "id": "4b8bb98b-2844-4651-8d7c-c57197e56ff7",
-          "remoteId": "syncimg:4b8bb98b-2844-4651-8d7c-c57197e56ff7",
+          "id": "d353576f-36db-422a-b98f-6939f024cada",
+          "remoteId": "syncimg:d353576f-36db-422a-b98f-6939f024cada",
           "state": "succeeded",
           "errorCode": null,
           "channelBound": true
         }
       ],
-      "chargesSample": [
+      "jobCharges": [
         {
+          "job_id": "d353576f-36db-422a-b98f-6939f024cada",
           "units": 1,
           "unit": "image",
           "unit_amount": 200,
           "amount": 200,
+          "currency": "CNY",
           "basis": "upstream_usage",
           "operation": "image.reference"
-        },
-        {
-          "units": 1,
-          "unit": "image",
-          "unit_amount": 200,
-          "amount": 200,
-          "basis": "upstream_usage",
-          "operation": "image.reference"
-        },
-        {
-          "units": 1,
-          "unit": "image",
-          "unit_amount": 200,
-          "amount": 200,
-          "basis": "upstream_usage",
-          "operation": "image.generate"
         }
       ],
+      "rateCardNote": "unit_amount/amount 为服务端配置的费率卡（CNY 最小货币单位=分，unit=image 按张），非供应商实际账单发票金额",
       "shotNo": 3,
       "shotTitle": "崖边停步"
     },
     {
       "label": "shot04-keyframe-i2i",
       "operation": "image.reference",
-      "prompt": "保持参考图中的红白条纹灯塔、悬崖海岬位置、暮色海雾与画风构图不变，只让灯塔顶部灯室亮起暖黄色灯光，并有一道清晰的暖黄色光束穿过冷蓝雾气扫向海面，无人物，电影级光影，16:9 宽幅构图，无文字。",
+      "prompt": "参考图是同一部动画的场景、红白灯塔造型与画风基准。请生成第 4 镜「塔灯初亮」近景特写首帧（close-up 近景，不是大远景）：镜头拉近聚焦红白条纹灯塔顶部的灯室与上方塔身，玻璃灯室刚刚点亮、内部发出明亮的暖黄色灯光光晕，一道醒目的暖黄色光束正从灯室射出、斜向穿过冷蓝色海雾；背景是虚化的暮色深蓝天空与远处暗色海雾。严格保持参考图的红白条纹塔身配色与写实电影动画质感，16:9 宽幅构图，无文字。",
       "params": {
         "size": "1536x1024"
       },
       "referenceCount": 1,
-      "elapsedMs": 51089,
-      "generationId": "3a895831-b3f3-469c-8d02-2912eaf12b35",
+      "elapsedMs": 49034,
+      "generationId": "8979ccc9-f641-49ba-a7e9-204917bc0c6f",
       "status": "succeeded",
       "candidates": [
         {
-          "candidateId": "bfc17924-a722-4114-ac95-714c9a4d358a",
+          "candidateId": "5a3d531e-481d-4c64-aef5-33e75293ecb7",
           "status": "ready",
-          "checksum": "196bd825a61c1dd3a37217edfc4e6e8bb42209e683a2069320ecc8c58fdfe57d",
+          "checksum": "698dd663fb7be8d285fe23df1f9a7223d7ac775561ecad51b8e7681b2f93a82b",
           "contentType": "image/png",
-          "byteSize": 1865586,
+          "byteSize": 1737608,
           "localFile": "D:\\projects\\AcmeAiStudio\\docs\\evidence\\p0-04\\media\\shot04-keyframe.png"
         }
       ],
       "jobHandles": [
         {
-          "id": "f972378b-922b-4bc4-b204-f353f2c7e666",
-          "remoteId": "syncimg:f972378b-922b-4bc4-b204-f353f2c7e666",
+          "id": "2f3eeaf1-91d1-4993-b5cc-458eb4c83e62",
+          "remoteId": "syncimg:2f3eeaf1-91d1-4993-b5cc-458eb4c83e62",
           "state": "succeeded",
           "errorCode": null,
           "channelBound": true
         }
       ],
-      "chargesSample": [
+      "jobCharges": [
         {
+          "job_id": "2f3eeaf1-91d1-4993-b5cc-458eb4c83e62",
           "units": 1,
           "unit": "image",
           "unit_amount": 200,
           "amount": 200,
+          "currency": "CNY",
           "basis": "upstream_usage",
           "operation": "image.reference"
-        },
-        {
-          "units": 1,
-          "unit": "image",
-          "unit_amount": 200,
-          "amount": 200,
-          "basis": "upstream_usage",
-          "operation": "image.reference"
-        },
-        {
-          "units": 1,
-          "unit": "image",
-          "unit_amount": 200,
-          "amount": 200,
-          "basis": "upstream_usage",
-          "operation": "image.reference"
-        },
-        {
-          "units": 1,
-          "unit": "image",
-          "unit_amount": 200,
-          "amount": 200,
-          "basis": "upstream_usage",
-          "operation": "image.generate"
         }
       ],
+      "rateCardNote": "unit_amount/amount 为服务端配置的费率卡（CNY 最小货币单位=分，unit=image 按张），非供应商实际账单发票金额",
       "shotNo": 4,
       "shotTitle": "塔灯初亮"
     },
@@ -271,70 +235,41 @@
         "size": "1536x1024"
       },
       "referenceCount": 1,
-      "elapsedMs": 36238,
-      "generationId": "b508544f-809a-42c6-b999-140f87560926",
+      "elapsedMs": 35070,
+      "generationId": "abe0b8c0-5d1d-4cc1-8ba4-44bb4a878af9",
       "status": "succeeded",
       "candidates": [
         {
-          "candidateId": "b8bdac37-e8d5-4217-b09c-1d8e9aa7f206",
+          "candidateId": "1888344d-f908-4782-b5d5-ff54555e28dc",
           "status": "ready",
-          "checksum": "45ee2f828d85a271762a050690f59a8e609638628686f02a46cab15fe892d0ec",
+          "checksum": "a933c99f639a80cbdf4b5f6c3a782ab9d2ce8e76f73984518e5f877dd04b6b1e",
           "contentType": "image/png",
-          "byteSize": 1898956,
+          "byteSize": 1980765,
           "localFile": "D:\\projects\\AcmeAiStudio\\docs\\evidence\\p0-04\\media\\shot05-keyframe.png"
         }
       ],
       "jobHandles": [
         {
-          "id": "df7aa88b-6ec6-4927-8a64-8743b023206e",
-          "remoteId": "syncimg:df7aa88b-6ec6-4927-8a64-8743b023206e",
+          "id": "9fbbf585-fd01-464e-a9cb-a8246c998a34",
+          "remoteId": "syncimg:9fbbf585-fd01-464e-a9cb-a8246c998a34",
           "state": "succeeded",
           "errorCode": null,
           "channelBound": true
         }
       ],
-      "chargesSample": [
+      "jobCharges": [
         {
+          "job_id": "9fbbf585-fd01-464e-a9cb-a8246c998a34",
           "units": 1,
           "unit": "image",
           "unit_amount": 200,
           "amount": 200,
+          "currency": "CNY",
           "basis": "upstream_usage",
           "operation": "image.reference"
-        },
-        {
-          "units": 1,
-          "unit": "image",
-          "unit_amount": 200,
-          "amount": 200,
-          "basis": "upstream_usage",
-          "operation": "image.reference"
-        },
-        {
-          "units": 1,
-          "unit": "image",
-          "unit_amount": 200,
-          "amount": 200,
-          "basis": "upstream_usage",
-          "operation": "image.reference"
-        },
-        {
-          "units": 1,
-          "unit": "image",
-          "unit_amount": 200,
-          "amount": 200,
-          "basis": "upstream_usage",
-          "operation": "image.reference"
-        },
-        {
-          "units": 1,
-          "unit": "image",
-          "unit_amount": 200,
-          "amount": 200,
-          "basis": "upstream_usage",
-          "operation": "image.generate"
         }
       ],
+      "rateCardNote": "unit_amount/amount 为服务端配置的费率卡（CNY 最小货币单位=分，unit=image 按张），非供应商实际账单发票金额",
       "shotNo": 5,
       "shotTitle": "跨越吊桥"
     },
@@ -346,70 +281,41 @@
         "size": "1536x1024"
       },
       "referenceCount": 1,
-      "elapsedMs": 49226,
-      "generationId": "cf6f6bf3-e741-4359-bd51-a61290a13582",
+      "elapsedMs": 58335,
+      "generationId": "8cbd4dd7-2ba6-4a37-882c-5f44c70afdda",
       "status": "succeeded",
       "candidates": [
         {
-          "candidateId": "84f27063-39ba-4e8e-b6c3-fb31c16bef2b",
+          "candidateId": "5abe483d-381d-4a1e-9b31-fa8299ef3dd0",
           "status": "ready",
-          "checksum": "fca869e3715a2f39f81599660286e17b7154a3adec539ba2701095c0593a180b",
+          "checksum": "3b2901ec7dfaeac4bf53ac9af05b49218de32e16e4c34d5e6889674698ebe31f",
           "contentType": "image/png",
-          "byteSize": 1999309,
+          "byteSize": 1954338,
           "localFile": "D:\\projects\\AcmeAiStudio\\docs\\evidence\\p0-04\\media\\shot06-keyframe.png"
         }
       ],
       "jobHandles": [
         {
-          "id": "3f4ead4f-72e9-4a44-931d-b054c6080c17",
-          "remoteId": "syncimg:3f4ead4f-72e9-4a44-931d-b054c6080c17",
+          "id": "0ef85a0f-82db-42cf-9748-719983295079",
+          "remoteId": "syncimg:0ef85a0f-82db-42cf-9748-719983295079",
           "state": "succeeded",
           "errorCode": null,
           "channelBound": true
         }
       ],
-      "chargesSample": [
+      "jobCharges": [
         {
+          "job_id": "0ef85a0f-82db-42cf-9748-719983295079",
           "units": 1,
           "unit": "image",
           "unit_amount": 200,
           "amount": 200,
-          "basis": "upstream_usage",
-          "operation": "image.reference"
-        },
-        {
-          "units": 1,
-          "unit": "image",
-          "unit_amount": 200,
-          "amount": 200,
-          "basis": "upstream_usage",
-          "operation": "image.reference"
-        },
-        {
-          "units": 1,
-          "unit": "image",
-          "unit_amount": 200,
-          "amount": 200,
-          "basis": "upstream_usage",
-          "operation": "image.reference"
-        },
-        {
-          "units": 1,
-          "unit": "image",
-          "unit_amount": 200,
-          "amount": 200,
-          "basis": "upstream_usage",
-          "operation": "image.reference"
-        },
-        {
-          "units": 1,
-          "unit": "image",
-          "unit_amount": 200,
-          "amount": 200,
+          "currency": "CNY",
           "basis": "upstream_usage",
           "operation": "image.reference"
         }
       ],
+      "rateCardNote": "unit_amount/amount 为服务端配置的费率卡（CNY 最小货币单位=分，unit=image 按张），非供应商实际账单发票金额",
       "shotNo": 6,
       "shotTitle": "暮色回信"
     }
@@ -426,44 +332,44 @@
       "shotNo": 1,
       "title": "雾中海岬",
       "file": "D:\\projects\\AcmeAiStudio\\docs\\evidence\\p0-04\\media\\shot01-keyframe.png",
-      "checksum": "797f02c3d91e3bcb8b59aacb1ce40faed84f63dcb8ec7958e3481ab9710188ec",
-      "byteSize": 1949797
+      "checksum": "7f65ab28c0225697b2feb84a7bb6333e8173d8ad9c86f554fa980f470f0f59bd",
+      "byteSize": 2005540
     },
     {
       "shotNo": 2,
       "title": "穿过松林",
       "file": "D:\\projects\\AcmeAiStudio\\docs\\evidence\\p0-04\\media\\shot02-keyframe.png",
-      "checksum": "26f5833d17d5ec8383232dc33f5cfb3fc24272997d577a07d3adb6736e14e98a",
-      "byteSize": 2162911
+      "checksum": "a5931b7bfbdce4c9322eaf167a7c3ce77f46add6dd1754b4017fee1c250a314c",
+      "byteSize": 2213994
     },
     {
       "shotNo": 3,
       "title": "崖边停步",
       "file": "D:\\projects\\AcmeAiStudio\\docs\\evidence\\p0-04\\media\\shot03-keyframe.png",
-      "checksum": "cfa577615580cd42a347ed3ea2442a8631ffa9fa758084c47ba3436077d715f9",
-      "byteSize": 1932118
+      "checksum": "e39a0461ee00057cef2914ef8d887972b938304d543c344c600b24bde873f92b",
+      "byteSize": 2029518
     },
     {
       "shotNo": 4,
       "title": "塔灯初亮",
       "file": "D:\\projects\\AcmeAiStudio\\docs\\evidence\\p0-04\\media\\shot04-keyframe.png",
-      "checksum": "196bd825a61c1dd3a37217edfc4e6e8bb42209e683a2069320ecc8c58fdfe57d",
-      "byteSize": 1865586
+      "checksum": "698dd663fb7be8d285fe23df1f9a7223d7ac775561ecad51b8e7681b2f93a82b",
+      "byteSize": 1737608
     },
     {
       "shotNo": 5,
       "title": "跨越吊桥",
       "file": "D:\\projects\\AcmeAiStudio\\docs\\evidence\\p0-04\\media\\shot05-keyframe.png",
-      "checksum": "45ee2f828d85a271762a050690f59a8e609638628686f02a46cab15fe892d0ec",
-      "byteSize": 1898956
+      "checksum": "a933c99f639a80cbdf4b5f6c3a782ab9d2ce8e76f73984518e5f877dd04b6b1e",
+      "byteSize": 1980765
     },
     {
       "shotNo": 6,
       "title": "暮色回信",
       "file": "D:\\projects\\AcmeAiStudio\\docs\\evidence\\p0-04\\media\\shot06-keyframe.png",
-      "checksum": "fca869e3715a2f39f81599660286e17b7154a3adec539ba2701095c0593a180b",
-      "byteSize": 1999309
+      "checksum": "3b2901ec7dfaeac4bf53ac9af05b49218de32e16e4c34d5e6889674698ebe31f",
+      "byteSize": 1954338
     }
   ],
-  "finishedAt": "2026-12-30T07:13:41.688Z"
+  "finishedAt": "2026-12-30T07:52:14.241Z"
 }

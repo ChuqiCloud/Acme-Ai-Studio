@@ -84,9 +84,10 @@ for (const it of shotInputs) {
   const zoompan = cameraExpr[s.cameraMove] ? cameraExpr[s.cameraMove](frames) : cameraExpr.static(frames);
   const clipOut = join(workDir, `clip-${String(s.shotNo).padStart(2, '0')}.mp4`);
   const delayMs = Math.round(narrationDelaySeconds * 1000);
+  const radioFx = s.speaker === 'keeper-voice' ? 'highpass=f=320,lowpass=f=3200,tremolo=f=14:d=0.08,' : '';
   const filterComplex = [
     `[0:v]scale=3840:2160:force_original_aspect_ratio=increase,crop=3840:2160,zoompan=${zoompan}:d=${frames}:s=${width}x${height}:fps=${fps},setsar=1,format=yuv420p[v]`,
-    `[1:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,adelay=${delayMs}|${delayMs},apad=whole_dur=${perShotSeconds},atrim=0:${perShotSeconds},asetpts=PTS-STARTPTS[a]`,
+    `[1:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,${radioFx}adelay=${delayMs}|${delayMs},apad=whole_dur=${perShotSeconds},atrim=0:${perShotSeconds},asetpts=PTS-STARTPTS[a]`,
   ].join(';');
   execFileSync('ffmpeg', [
     '-y', '-hide_banner', '-loglevel', 'error',
@@ -179,7 +180,7 @@ function evidenceBoundary() {
   return {
     images: '真实模型 gpt-image-2.6 通过 Acme 服务端图像适配器与 createWorkerLoop 生成（首镜文生图，其余 5 镜 multipart /images/edits 参考首镜生成），均已落盘并计入 job_charge。',
     motion: '本机 ffmpeg 按每镜 cameraMove（truck/tracking/dolly/static/pull）对静态首帧做推拉横移运镜合成，属于动态分镜（animatic），不是 Grok/Seedance/Hailuo 动态视频模型输出。',
-    voice: '本机 Windows SAPI 中文语音（Microsoft Huihui Desktop）合成对白；守塔人降低音调与语速模拟画外音。mcode-tools 云端 TTS 与 Hailuo 视频因套餐额度 402 不可用，详见 docs/evidence/p0-04/video-tts-blockers.json。',
+    voice: '本机 Windows SAPI 中文语音（Microsoft Huihui Desktop，语速 Rate=0，守塔人 Rate=-2）合成中文对白；守塔人叠加 ffmpeg 带通滤波（320Hz–3.2kHz）与轻微颤音模拟旧无线电录音质感。mcode-tools 云端 TTS 与 Hailuo 视频因套餐额度 402 不可用，详见 docs/evidence/p0-04/video-tts-blockers.json。',
     ambience: 'ffmpeg anoisesrc 生成的低音量粉红噪声海风底音（合成音效，非模型生成）。',
     renderer: '成片由本机 ffmpeg 合成；Acme 服务端 P3-09 渲染器目前对输入统一 -loop 1 且 -an，仅支持静态分镜粗剪预览，不支持动态片段与音轨混音。',
   };
