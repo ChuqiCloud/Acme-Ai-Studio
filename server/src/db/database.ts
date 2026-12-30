@@ -6,6 +6,8 @@ export interface QueryResult<T = Record<string, unknown>> {
 
 /** SQL uses '?' placeholders on both drivers; the PostgreSQL adapter rewrites them to $1..$n. */
 export interface DbExecutor {
+  /** Driver kind when known (present on Database and transaction-scoped executors). */
+  readonly kind?: 'sqlite' | 'postgres';
   query<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<QueryResult<T>>;
 }
 

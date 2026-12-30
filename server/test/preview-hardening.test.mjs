@@ -828,9 +828,9 @@ test('postgres: concurrent freezeJobPricing and direct job cost settlement never
       // Enqueue a real job (which auto-freezes pricing inside enqueue transaction) and settle concurrently.
       const { enqueueJob } = await import('../dist/domain/jobs.js');
       const { settleVideoJobBilling, bookDirectJobCost } = await import('../dist/domain/video-generation.js');
-      const enq = await enqueueJob(db, { projectId: projId, kind: 'image.generate', idempotencyKey: 'pg-conc-enq-1', channelId: 'ch-pg', payload: { operation: 'image.generate', model: 'gpt-image-local' } });
+      const enq = await enqueueJob(db, { projectId: projId, kind: 'image.generate', idempotencyKey: 'pg-conc-enq-1', channelId: 'ch-pg', pricingSpec: { rateVersion: 'v-price', unit: 'image', unitAmount: 25, minimumCharge: 0, currency: 'CNY' }, payload: { operation: 'image.generate', model: 'gpt-image-local' } });
       const jid = enq.job.id;
-      await db.query("UPDATE job SET state = 'succeeded', finished_at = now() WHERE id = ?", [jid]);
+      await db.query("UPDATE job SET state = 'succeeded', remote_id = ?, completed_at = ?, updated_at = ? WHERE id = ?", ['req-pg-conc-1', new Date().toISOString(), new Date().toISOString(), jid]);
       const results = await Promise.all(Array.from({ length: 8 }, () => settleVideoJobBilling(db, { jobId: jid }).then(() => 'ok').catch((e) => String(e.message || e))));
       assert.ok(results.every((r) => r === 'ok'), 'concurrent settleVideoJobBilling all succeed: ' + JSON.stringify(results));
       await Promise.all(Array.from({ length: 8 }, () => bookDirectJobCost(db, jid)));
@@ -839,6 +839,7 @@ test('postgres: concurrent freezeJobPricing and direct job cost settlement never
       const chg = await db.query('SELECT COUNT(*)::int AS n, COALESCE(SUM(amount),0)::int AS total FROM job_charge WHERE job_id = ?', [jid]);
       assert.equal(Number(chg.rows[0].n), 1, 'exactly one job_charge');
       const totalChg = Number(chg.rows[0].total);
+      assert.equal(totalChg, 25, 'charged at frozen price 25');
       const led = await db.query("SELECT COUNT(*)::int AS n, COALESCE(SUM(amount),0)::int AS total FROM ledger_entry WHERE entry_type = 'settle'");
       assert.equal(Number(led.rows[0].n), totalChg > 0 ? 1 : 0, 'exactly one ledger settle entry');
       assert.equal(Number(led.rows[0].total), totalChg, 'ledger sum equals charge sum');

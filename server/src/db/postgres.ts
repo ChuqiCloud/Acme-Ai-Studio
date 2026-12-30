@@ -17,6 +17,7 @@ export interface PostgresDatabase extends Database {
 
 function clientExecutor(client: PoolClient): DbExecutor {
   return {
+    kind: 'postgres',
     async query<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<QueryResult<T>> {
       const result = await client.query(translatePlaceholders(sql), params);
       return { rows: result.rows as unknown as T[] };

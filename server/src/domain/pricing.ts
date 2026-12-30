@@ -178,7 +178,7 @@ export async function readJobPricingFreeze(db: DbExecutor, jobId: string): Promi
 }
 
 function isPostgresExecutor(tx: DbExecutor): boolean {
-  return (tx as DbExecutor & { kind?: string }).kind === 'postgres';
+  return tx.kind === 'postgres';
 }
 
 /** Freezes pricing for one job (append-only). Idempotent under concurrent callers on both drivers. */

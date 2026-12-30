@@ -105,6 +105,7 @@ export function createSqliteDatabase(path: string): SqliteDatabase {
         db.exec('BEGIN IMMEDIATE');
         try {
           const tx: DbExecutor = {
+            kind: 'sqlite',
             async query<R = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<QueryResult<R>> {
               return runQuery<R>(sql, params);
             },

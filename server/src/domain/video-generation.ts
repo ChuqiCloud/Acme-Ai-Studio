@@ -310,37 +310,49 @@ export async function settleVideoJobBilling(
     ...(rate === null ? { rateMissing: true } : { rateVersion: rate.rateVersion, unit: rate.unit, pricingFrozen: freeze !== null, ...(frozenUnpriced ? { unpricedAtEnqueue: true } : {}) }),
   };
   const chargeId = randomUUID();
-  if (db.kind === 'postgres') {
-    // Atomic insert-on-conflict avoids unique-violation aborts under concurrent settle/recovery.
-    await db.query(
-      'INSERT INTO job_charge (id, project_id, job_id, reservation_id, channel_id, model_id, operation, unit, units, unit_amount, minimum_charge, amount, currency, basis, evidence, created_at) ' +
-        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (job_id) DO NOTHING',
-      [
-        chargeId, job.project_id, job.id, job.reservation_id, job.channel_id, modelId, operation,
-        rate?.unit ?? 'second', units, unitAmount, minimumCharge, amount, currency, finalBasis, JSON.stringify(evidence), nowIso,
-      ],
-    );
-  } else {
-    // SQLite single connection serialises queries; check-then-insert never trips no_replace trigger.
-    const dup = await db.query<{ id: string }>('SELECT id FROM job_charge WHERE job_id = ?', [job.id]);
-    if (dup.rows.length === 0) {
-      await db.query(
-        'INSERT INTO job_charge (id, project_id, job_id, reservation_id, channel_id, model_id, operation, unit, units, unit_amount, minimum_charge, amount, currency, basis, evidence, created_at) ' +
-          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        [
-          chargeId, job.project_id, job.id, job.reservation_id, job.channel_id, modelId, operation,
-          rate?.unit ?? 'second', units, unitAmount, minimumCharge, amount, currency, finalBasis, JSON.stringify(evidence), nowIso,
-        ],
-      );
+  // Write job_charge and (for non-batch jobs) job_cost_booking + ledger_entry in ONE transaction so
+  // concurrent settlement/recovery can never double-book or half-commit. Direct jobs serialize on a
+  // transaction-scoped advisory lock on PostgreSQL and the writer lock on SQLite.
+  const storedId = await db.transaction(async (tx) => {
+    if (job.reservation_id === null) await acquireJobBillingLock(tx, job.id);
+    const existingInTx = await tx.query<ChargeRow>('SELECT * FROM job_charge WHERE job_id = ?', [job.id]);
+    let usedId = existingInTx.rows[0]?.id ?? null;
+    if (usedId === null) {
+      if (tx.kind === 'postgres') {
+        await tx.query(
+          'INSERT INTO job_charge (id, project_id, job_id, reservation_id, channel_id, model_id, operation, unit, units, unit_amount, minimum_charge, amount, currency, basis, evidence, created_at) ' +
+            'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (job_id) DO NOTHING',
+          [
+            chargeId, job.project_id, job.id, job.reservation_id, job.channel_id, modelId, operation,
+            rate?.unit ?? 'second', units, unitAmount, minimumCharge, amount, currency, finalBasis, JSON.stringify(evidence), nowIso,
+          ],
+        );
+      } else {
+        await tx.query(
+          'INSERT INTO job_charge (id, project_id, job_id, reservation_id, channel_id, model_id, operation, unit, units, unit_amount, minimum_charge, amount, currency, basis, evidence, created_at) ' +
+            'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          [
+            chargeId, job.project_id, job.id, job.reservation_id, job.channel_id, modelId, operation,
+            rate?.unit ?? 'second', units, unitAmount, minimumCharge, amount, currency, finalBasis, JSON.stringify(evidence), nowIso,
+          ],
+        );
+      }
+      usedId = chargeId;
     }
-  }
-  // Non-batch jobs (professional image generation, direct channel jobs) carry no reservation, so
-  // their actual cost is booked straight into ledger_entry (settle) and linked via job_cost_booking.
-  if (job.reservation_id === null) {
-    await bookDirectJobCost(db, job.id, nowIso);
-  }
-  const stored = await db.query<ChargeRow>('SELECT * FROM job_charge WHERE id = ?', [chargeId]);
+    if (job.reservation_id === null) {
+      await bookDirectJobCostInTx(tx, job.id, nowIso);
+    }
+    return usedId;
+  });
+  const stored = await db.query<ChargeRow>('SELECT * FROM job_charge WHERE id = ?', [storedId]);
   return stored.rows[0] ? mapCharge(stored.rows[0]) : null;
+}
+
+async function acquireJobBillingLock(tx: DbExecutor, jobId: string): Promise<string> {
+  if (tx.kind === 'postgres') {
+    await tx.query('SELECT pg_advisory_xact_lock(hashtext(?))', ['acme-book-direct:' + jobId]);
+  }
+  return jobId;
 }
 
 /**
@@ -352,39 +364,38 @@ export async function settleVideoJobBilling(
 export async function bookDirectJobCost(db: Database, jobId: string, nowIso?: string): Promise<void> {
   const isoNow = nowIso ?? new Date().toISOString();
   await db.transaction(async (tx) => {
-    if (db.kind === 'postgres') {
-      // Serialize concurrent settlement/recovery of the same job inside the transaction so the
-      // booking row and its ledger entry are written together exactly once (pre-check then INSERT
-      // stays compatible with append-only and no-replace triggers on both drivers).
-      await tx.query('SELECT pg_advisory_xact_lock(hashtext(?))', ['acme-book-direct:' + jobId]);
-    }
-    const charges = await tx.query<{ id: string; project_id: string; amount: number | string; currency: string; reservation_id: string | null }>(
-      'SELECT id, project_id, amount, currency, reservation_id FROM job_charge WHERE job_id = ?', [jobId],
-    );
-    const charge = charges.rows[0];
-    if (!charge || charge.reservation_id !== null) return;
-    const already = await tx.query<{ job_id: string }>('SELECT job_id FROM job_cost_booking WHERE job_id = ?', [jobId]);
-    if (already.rows.length > 0) return;
-    const amount = toNumber(charge.amount);
-    const ledgerId = amount > 0 ? randomUUID() : null;
-    await tx.query(
-      'INSERT INTO job_cost_booking (job_id, charge_id, ledger_entry_id, booked_amount, created_at) ' +
-        'VALUES (?, ?, ?, ?, ?)',
-      [jobId, charge.id, ledgerId, amount, isoNow],
-    );
-    if (ledgerId !== null) {
-      await appendLedgerInternal(tx, {
-        id: ledgerId,
-        projectId: charge.project_id,
-        reservationId: null,
-        quoteId: null,
-        entryType: 'settle',
-        amount,
-        currency: charge.currency,
-        note: 'direct job cost booking job=' + jobId,
-      });
-    }
+    await acquireJobBillingLock(tx, jobId);
+    await bookDirectJobCostInTx(tx, jobId, isoNow);
   });
+}
+
+async function bookDirectJobCostInTx(tx: DbExecutor, jobId: string, isoNow: string): Promise<void> {
+  const charges = await tx.query<{ id: string; project_id: string; amount: number | string; currency: string; reservation_id: string | null }>(
+    'SELECT id, project_id, amount, currency, reservation_id FROM job_charge WHERE job_id = ?', [jobId],
+  );
+  const charge = charges.rows[0];
+  if (!charge || charge.reservation_id !== null) return;
+  const already = await tx.query<{ job_id: string }>('SELECT job_id FROM job_cost_booking WHERE job_id = ?', [jobId]);
+  if (already.rows.length > 0) return;
+  const amount = toNumber(charge.amount);
+  const ledgerId = amount > 0 ? randomUUID() : null;
+  await tx.query(
+    'INSERT INTO job_cost_booking (job_id, charge_id, ledger_entry_id, booked_amount, created_at) ' +
+      'VALUES (?, ?, ?, ?, ?)',
+    [jobId, charge.id, ledgerId, amount, isoNow],
+  );
+  if (ledgerId !== null) {
+    await appendLedgerInternal(tx, {
+      id: ledgerId,
+      projectId: charge.project_id,
+      reservationId: null,
+      quoteId: null,
+      entryType: 'settle',
+      amount,
+      currency: charge.currency,
+      note: 'direct job cost booking job=' + jobId,
+    });
+  }
 }
 
 /** Crash recovery: terminal channel jobs that have no billing row yet are settled now. */
