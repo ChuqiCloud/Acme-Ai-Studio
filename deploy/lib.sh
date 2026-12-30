@@ -110,7 +110,7 @@ wait_postgres() {
 
 wait_ready() {
   local timeout="${ACME_READY_TIMEOUT:-120}" interval="${ACME_POLL_INTERVAL:-2}" elapsed=0
-  local probe="fetch('http://127.0.0.1:8787/health/ready').then(r=>r.json()).then(j=>process.exit(j.database==='ok'?0:1)).catch(()=>process.exit(1))"
+  local probe="fetch('http://127.0.0.1:8787/health/ready').then(r=>r.json()).then(j=>process.exit(j.checks&&j.checks.database==='ok'?0:1)).catch(()=>process.exit(1))"
   while [ "$elapsed" -lt "$timeout" ]; do
     if compose exec -T server node -e "$probe" >/dev/null 2>&1; then
       return 0

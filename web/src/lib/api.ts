@@ -6,7 +6,7 @@ import type {
   CreateCutRevisionRequest, CreateRenderRequest, CutRevision, CutState, DraftAttempt, DraftValidationResult, MediaManifest, Plan, PlanningEnvelope, Project, ProjectEventPage, Render, RenderList, RunContractRequest, RunContractResult, ScriptRevision, Shot, ShotRevision, SkillListResponse, SkillPreset, ShotOverrideInput, Turn,
   ArtifactVersionList, AssetLockList, AssetLockRecord, ContinuitySettingCard, ImpactPreview, RepairPlan, RepairPlanList,
   UploadCompleteResult, UploadPartResult, UploadSession,
-  PairingCreateResult, PairingDetailResult, PairingListResult, SyncOverview,
+  PairingCreateResult, PairingDetailResult, PairingListResult, SyncOverview, OperationsOverview,
 } from './types';
 import type { HealthLive } from './appVersion';
 
@@ -442,6 +442,10 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
     return request('/v1/conversations/' + conversationId + '/agent-metrics');
   },
 
+
+  async operationsOverview(): Promise<OperationsOverview> {
+    return request<OperationsOverview>('/v1/admin/operations/overview');
+  },
 
   async channels(): Promise<{ channels: Channel[] }> {
     return request<{ channels: Channel[] }>('/v1/admin/channels');

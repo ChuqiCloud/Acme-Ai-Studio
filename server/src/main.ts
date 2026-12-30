@@ -25,6 +25,7 @@ const app = buildApp({
   database,
   mediaStore,
   secretBox,
+  ops: { mediaStorageDir: config.mediaStorageDir },
 });
 
 // A confirmed batch only moves when something drives the queue. The loop is opt-in (VENDOR_BASE_URL

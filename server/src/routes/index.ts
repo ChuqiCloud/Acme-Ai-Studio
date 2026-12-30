@@ -19,3 +19,4 @@ export { registerSkillRoutes } from './skills.js';
 export { registerConversationRoutes } from './conversations.js';
 export { registerContinuityRoutes } from './continuity.js';
 export { registerSyncOverviewRoutes } from './sync-overview.js';
+export { registerOperationsRoutes, type OperationsRouteOptions } from './operations.js';

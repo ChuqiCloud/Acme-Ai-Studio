@@ -740,3 +740,11 @@ button, .modeswitch button, .presetbtn, input, select, textarea { touch-action: 
 @media (max-width: 760px) {
   .syncgrid { grid-template-columns: minmax(0, 1fr); }
 }
+
+.chip.crit { color: #ff9b8a; border-color: #6b2f26; background: #2a1512; }
+.opspanel .opsgrid { align-items: stretch; }
+.opspanel .opslines { margin: 6px 0 0; padding-left: 18px; font-size: 12px; line-height: 1.7; }
+.opspanel .opsmsg { margin: 4px 0; font-size: 13px; overflow-wrap: anywhere; }
+.opspanel .opsblock { margin: 0; }
+.opspanel .scblockhead { flex-wrap: wrap; align-items: flex-start; }
+.opspanel code { overflow-wrap: anywhere; }

@@ -34,6 +34,7 @@ services:
       VENDOR_BASE_URL: ${VENDOR_BASE_URL:-}
       WORKER_ENABLED: ${WORKER_ENABLED:-0}
       VENDOR_TIMEOUT_MS: ${VENDOR_TIMEOUT_MS:-5000}
+      ACME_OPS_BACKUP_DIR: /ops/state
       ACME_MIN_DESKTOP_VERSION: ${ACME_MIN_DESKTOP_VERSION:-}
       ACME_LATEST_DESKTOP_VERSION: ${ACME_LATEST_DESKTOP_VERSION:-}
       ACME_DOWNLOAD_DESKTOP_URL: ${ACME_DOWNLOAD_DESKTOP_URL:-}
@@ -42,8 +43,9 @@ services:
       ACME_DOWNLOAD_MOBILE_URL: ${ACME_DOWNLOAD_MOBILE_URL:-}
     volumes:
       - media:/data
+      - ./.state/ops:/ops/state:ro
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/health/ready').then(r=>r.json()).then(j=>process.exit(j.database==='ok'?0:1)).catch(()=>process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/health/ready').then(r=>r.json()).then(j=>process.exit(j.checks&&j.checks.database==='ok'?0:1)).catch(()=>process.exit(1))"]
       interval: 5s
       timeout: 5s
       retries: 20

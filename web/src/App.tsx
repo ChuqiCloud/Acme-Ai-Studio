@@ -14,6 +14,7 @@ import { ScriptWorkbench } from './components/ScriptWorkbench';
 import { AssetLibrary } from './components/AssetLibrary';
 import { ContinuityPanel } from './components/ContinuityPanel';
 import { CapabilityCatalog } from './components/CapabilityCatalog';
+import { OperationsPanel } from './components/OperationsPanel';
 import { ProWorkspace } from './components/ProWorkspace';
 import { CutWorkspace } from './components/CutWorkspace';
 import { DesktopPanel } from './components/DesktopPanel';
@@ -315,6 +316,7 @@ export function App(): JSX.Element {
               </>
             )}
             {isAdmin ? panelTab('catalog', '能力目录') : null}
+            {isAdmin ? panelTab('ops', '运维基线') : null}
           </span>
         ) : null}
         {project === undefined ? null : (
@@ -400,7 +402,7 @@ export function App(): JSX.Element {
         </ul>
       </aside>
 
-      <main className={(panel === 'script' || panel === 'assets' || panel === 'continuity' || panel === 'pro' || panel === 'cut' || panel === 'desktop') && project !== undefined ? 'workspace fullscript' : panel === 'catalog' && isAdmin ? 'workspace fullscript' : 'workspace'}>
+      <main className={(panel === 'script' || panel === 'assets' || panel === 'continuity' || panel === 'pro' || panel === 'cut' || panel === 'desktop') && project !== undefined ? 'workspace fullscript' : (panel === 'catalog' || panel === 'ops') && isAdmin ? 'workspace fullscript' : 'workspace'}>
         {wizardTemplate === null ? null : <ImportWizard templateId={wizardTemplate} />}
         {pairingOpen ? <PairingDialog onClose={() => setPairingOpen(false)} /> : null}
         {panel === 'desktop' && desktop ? (
@@ -411,6 +413,8 @@ export function App(): JSX.Element {
           <ProWorkspace projectId={project.id} />
         ) : panel === 'catalog' && isAdmin ? (
           <CapabilityCatalog />
+        ) : panel === 'ops' && isAdmin ? (
+          <OperationsPanel />
         ) : panel === 'script' && project !== undefined ? (
           <ScriptWorkbench projectId={project.id} conversationId={conversation?.id} />
         ) : panel === 'assets' && project !== undefined ? (

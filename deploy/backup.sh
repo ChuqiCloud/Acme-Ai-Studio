@@ -130,5 +130,22 @@ SERVICES_STOPPED=0
 } > "$STATE_DIR/latest-backup.env"
 chmod 600 "$STATE_DIR/latest-backup.env"
 
+# Non-secret freshness summary for the operations dashboard (P5-04). Only timestamps, the
+# backup directory name and the manifest hash are written -- never secrets or dump contents.
+# 0755 is intentional: the directory holds ONLY the non-secret latest-backup.json (0644) and must
+# be traversable by the container's non-root `node` user via the read-only bind mount.
+mkdir -p "$STATE_DIR/ops"
+chmod 755 "$STATE_DIR/ops"
+{
+  printf '{\n'
+  printf '  "createdAt": "%s",\n' "$(file_get "$OUT/manifest.env" created_at || date -u +%Y-%m-%dT%H:%M:%SZ)"
+  printf '  "lastBackupDirName": "%s",\n' "$(basename "$OUT")"
+  printf '  "acmeVersion": "%s",\n' "$(env_get ACME_VERSION || true)"
+  printf '  "manifestSha256": "%s",\n' "$(file_sha256 "$OUT/manifest.env")"
+  printf '  "manifestVerified": true\n'
+  printf '}\n'
+} > "$STATE_DIR/ops/latest-backup.json"
+chmod 644 "$STATE_DIR/ops/latest-backup.json"
+
 log "备份完成：$OUT"
 printf '%s\n' "$OUT"

@@ -9,7 +9,7 @@ import { ApiError, errorBody, statusFor } from './errors.js';
 import { DomainError } from './domain/errors.js';
 import { REDACT_PATHS, scrub, scrubText } from './logging.js';
 import { buildOpenApi } from './openapi.js';
-import { registerAssetGovernanceRoutes, registerBudgetRoutes, registerChannelRoutes, registerContentRoutes, registerContinuityRoutes, registerConversationRoutes, registerEgressRoutes, registerIdentityRoutes, registerImageGenerationRoutes, registerJobRoutes, registerPairingRoutes, registerVendorContractRoutes, registerVideoRoutes, registerMediaRoutes, registerProjectRoutes, registerSkillRoutes, registerShotAdoptionRoutes, registerCutTimelineRoutes, registerRenderRoutes, registerReviewRoutes, registerSyncOverviewRoutes } from './routes/index.js';
+import { registerAssetGovernanceRoutes, registerBudgetRoutes, registerChannelRoutes, registerContentRoutes, registerContinuityRoutes, registerConversationRoutes, registerEgressRoutes, registerIdentityRoutes, registerImageGenerationRoutes, registerJobRoutes, registerPairingRoutes, registerVendorContractRoutes, registerVideoRoutes, registerMediaRoutes, registerProjectRoutes, registerSkillRoutes, registerShotAdoptionRoutes, registerCutTimelineRoutes, registerRenderRoutes, registerReviewRoutes, registerSyncOverviewRoutes, registerOperationsRoutes, type OperationsRouteOptions } from './routes/index.js';
 import { registerAuthHook } from './auth.js';
 import { registerDesktopCors } from './desktop-cors.js';
 import type { StreamFn } from '@earendil-works/pi-agent-core';
@@ -38,6 +38,8 @@ export interface AppOptions {
   logSink?: { write(line: string): void };
   /** P3-09 render engine overrides (binary paths, process runner for tests). */
   render?: { ffmpegPath?: string | undefined; ffprobePath?: string | undefined; timeoutMs?: number | undefined; runProcess?: import('./domain/render-engine.js').RenderProcessRunner | undefined; mp4Runner?: import('./domain/render.js').RenderServiceOptions['mp4Runner'] | undefined };
+  /** P5-04 operations overview overrides (media dir for capacity, backup metadata dir, clock, thresholds). */
+  ops?: OperationsRouteOptions;
 }
 
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
@@ -169,6 +171,8 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     registerSkillRoutes(app, options.database);
     registerContinuityRoutes(app, options.database);
     registerSyncOverviewRoutes(app, options.database, options.mediaStore);
+    const opsMediaDir = options.ops?.mediaStorageDir ?? (typeof (options.mediaStore as unknown as { rootDir?: unknown } | undefined)?.rootDir === 'string' ? (options.mediaStore as unknown as { rootDir: string }).rootDir : null);
+    registerOperationsRoutes(app, options.database, { ...(options.ops ?? {}), mediaStorageDir: opsMediaDir });
     registerConversationRoutes(app, options.database, secretBox, { ...(options.planningStreamFn === undefined ? {} : { planningStreamFn: options.planningStreamFn }) });
   }
 

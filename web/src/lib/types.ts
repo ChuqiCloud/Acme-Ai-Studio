@@ -1741,3 +1741,103 @@ export interface SyncOverview {
   repairShots: SyncRepairShot[];
   counts: { skills: number; settingCards: number; routes: number; repairShots: number };
 }
+
+export type OpsSeverity = 'info' | 'warning' | 'critical';
+export type OpsCategory = 'queue' | 'cost' | 'collection' | 'storage' | 'backup' | 'recovery';
+
+export interface OperationsAlert {
+  code: string;
+  severity: OpsSeverity;
+  category: OpsCategory;
+  message: string;
+  remedy: string;
+  details: Record<string, unknown>;
+}
+
+export interface OperationsThresholds {
+  queueLagP95Ms: number;
+  queueBacklogMax: number;
+  acceptanceUnknownMax: number;
+  pendingReviewCountMax: number;
+  collectionFailures24hMax: number;
+  expiredLinks24hMax: number;
+  freeDiskWarnRatio: number;
+  freeDiskCriticalRatio: number;
+  backupWarnHours: number;
+  backupCriticalHours: number;
+  recoveryStallMinutes: number;
+}
+
+export interface OperationsOverview {
+  version: string;
+  generatedAt: string;
+  databaseKind: 'postgres' | 'sqlite';
+  status: 'ok' | 'warning' | 'critical';
+  thresholds: OperationsThresholds;
+  queue: {
+    byState: Record<string, number>;
+    totalJobs: number;
+    dueQueued: number;
+    scheduledQueued: number;
+    leasedJobs: number;
+    oldestQueuedAgeMs: number | null;
+    waitP50Ms: number | null;
+    waitP95Ms: number | null;
+    waitMaxMs: number | null;
+    acceptanceUnknown: number;
+    activeLeasesExpired: number;
+    outboxPending: number;
+    outboxOldestAgeMs: number | null;
+    byChannel: Array<{ channelId: string; name: string; queued: number; inFlight: number; concurrencyLimit: number; rateLimitPerMinute: number; throttled: boolean }>;
+    sampleStuckJobs: Array<{ id: string; projectId: string; kind: string; state: string; errorCode: string | null; ageMs: number; nextRunAt: string }>;
+  };
+  costs: {
+    byBasis: Record<string, { count: number; amount: number }>;
+    totalCharges: number;
+    bookedCharges?: number;
+    totalBilledAmount: number;
+    currency: string;
+    pendingReview: { count: number; estimatedUnits: number; estimatedRiskAmount: number; maxRisk: number };
+    unreservedChannelJobs: { count: number };
+    budgets: { totalProjects: number; overBudgetProjects: number; tightProjects: number; samples: Array<{ projectId: string; name: string; budgetLimit: number; committed: number; available: number }> };
+  };
+  collection: {
+    collectingNow: number;
+    oldestCollectingAgeMs: number | null;
+    failures24h: number;
+    collectionRetryJobsNow?: number;
+    failuresByCode: Record<string, number>;
+    expiredLinksTotal: number;
+    expiredLinks24h: number;
+    expiredLinkSamples: Array<{ id: string; projectId: string; kind: string; errorCode: string | null; completedAt: string | null }>;
+    failedTransferSamples: Array<{ jobId: string; attemptNo: number; errorCode: string | null; errorMessage: string | null; updatedAt: string }>;
+  };
+  storage: {
+    mediaDir: string | null;
+    mediaObjectFiles: number;
+    mediaBytes: number;
+    mediaBytesHuman: string;
+    sqliteDbBytes: number | null;
+    disk: { path: string; totalBytes: number; freeBytes: number; usedBytes: number; freeRatio: number; freeHuman: string; totalHuman: string } | null;
+    status: 'ok' | 'warning' | 'critical' | 'unknown';
+  };
+  backups: {
+    backupDir: string | null;
+    found: boolean;
+    lastBackupPath: string | null;
+    lastBackupAt: string | null;
+    ageMs: number | null;
+    ageHours: number | null;
+    manifestVerified: boolean;
+    verificationSource?: 'manifest-rehashed-on-disk' | 'reported-by-backup-script' | null;
+    status: 'fresh' | 'stale' | 'critical' | 'missing';
+  };
+  recovery: {
+    rpoTargetHours: number;
+    rtoReady: boolean;
+    blockingJobs: number;
+    remoteInFlight: number;
+    unclosedUnknownAcceptance: number;
+  };
+  alerts: OperationsAlert[];
+}

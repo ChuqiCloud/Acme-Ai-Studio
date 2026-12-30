@@ -21,7 +21,7 @@ deploy/install.sh --site studio.example.com --tls admin@example.com
 1. 生成 `deploy/.env`（权限 600）：随机 PostgreSQL 密码（24 字节）、随机主密钥 `ACME_SECRET_KEY`（32 字节，64 位十六进制）、站点地址与 TLS 配置。若未传 `--admin-password`，生成随机管理员密码并写入 `deploy/.state/initial-admin.txt`（权限 600），同时在终端显示一次。
 2. 构建 `acme-studio-server:<ACME_VERSION>` 与 `acme-studio-web:<ACME_VERSION>` 镜像（版本默认取根 `package.json` 的 `version`）。
 3. 启动 `postgres` 并等待 `pg_isready`，然后执行 `node dist/db/cli.js` 迁移数据库。
-4. 启动 `server` 与 `web`，通过服务端容器内的 `node` 探测 `/health/ready`（要求 `database: ok`）。
+4. 启动 `server` 与 `web`，通过服务端容器内的 `node` 探测 `/health/ready`（要求返回的 `checks.database` 为 `ok`）。
 5. 调用 `POST /v1/auth/bootstrap` 创建首个管理员（`--admin-user`，默认 `admin`）。实例已有用户时跳过。
 
 安装完成后访问 `https://<站点地址>`（非 443 端口时带端口）。默认 TLS 为 Caddy 内部 CA，浏览器会提示证书不受信任，适合内网或首次验证；生产环境请改为真实域名 + ACME 邮箱，或挂载自有证书。
@@ -49,7 +49,7 @@ chmod 600 .env
 # 编辑 .env：至少替换 POSTGRES_PASSWORD、ACME_SECRET_KEY、ACME_SITE_ADDRESS、ACME_TLS_DIRECTIVE
 docker compose build server web
 docker compose up -d
-docker compose exec server node -e "fetch('http://127.0.0.1:8787/health/ready').then(r=>r.json()).then(j=>process.exit(j.database==='ok'?0:1))"
+docker compose exec server node -e "fetch('http://127.0.0.1:8787/health/ready').then(r=>r.json()).then(j=>process.exit(j.checks&&j.checks.database==='ok'?0:1))"
 ```
 
 启动后首次打开 Web 页面会进入「初始化管理员」流程（`POST /v1/auth/bootstrap`）；实例已有用户后该接口永久返回 409 `ALREADY_INITIALIZED`。
@@ -121,6 +121,8 @@ deploy/backup.sh /mnt/backups/a  # 或指定目录（必须不存在）
 | `config.env` | 备份时刻的 `deploy/.env`（含密钥，权限 600）。 |
 | `manifest.env` | 各文件 SHA-256 与元数据。 |
 
+每次备份完成后还会在 `deploy/.state/ops/latest-backup.json` 写入一份不含密钥与数据的摘要（备份时间、目录名、版本、manifest 的 SHA-256 与校验通过标记，权限 644）。Compose 仅把这个目录只读挂载到 `server` 容器的 `/ops/state`（`ACME_OPS_BACKUP_DIR=/ops/state`），供「运维基线」面板读取备份新鲜度，不会把数据库 dump 或 `config.env` 挂载进应用容器。
+
 ### 还原
 
 ```bash
@@ -166,7 +168,7 @@ deploy/restore.sh deploy/.state/backups/backup-20260101T000000Z
 ## 健康检查与排查
 
 - `GET /health/live`：进程存活、版本号与客户端更新策略。
-- `GET /health/ready`：数据库 `ping`，返回 `database: ok` 才算就绪；Compose 健康检查与 `wait_ready` 都用它。
+- `GET /health/ready`：数据库 `ping`，返回 JSON 形如 `{"status":"ready","checks":{"database":"ok"}}`，当 `status === 'ready'` 且 `checks.database === 'ok'` 时才算就绪；Compose 健康检查、`Dockerfile` HEALTHCHECK 与 `wait_ready` 都检查 `checks.database === 'ok'`。
 - 查看日志：`docker compose -f deploy/docker-compose.yml logs -f server`（或 `web`、`postgres`）。
 - 修改 `.env` 后：`docker compose -f deploy/docker-compose.yml up -d` 重建受影响的服务；修改 `deploy/Caddyfile` 后需重建 `web` 镜像（`docker compose build web && docker compose up -d web`）。
 - 端口占用：在 `.env` 调整 `ACME_HTTP_PORT`/`ACME_HTTPS_PORT` 后 `docker compose up -d web`。

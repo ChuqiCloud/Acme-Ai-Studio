@@ -2598,6 +2598,24 @@ export function buildOpenApi(version: string) {
           },
         },
       },
+      '/v1/admin/operations/overview': {
+        get: {
+          operationId: 'getOperationsOverview',
+          summary: 'Instance administrator only (P5-04): operations baseline covering queue depth/latency, pending-review and over-budget costs, collection failures, expired temporary links, storage headroom, backup freshness and structured recovery alerts.',
+          parameters: [
+            { name: 'queueLagP95Ms', in: 'query', schema: { type: 'number', minimum: 0 } },
+            { name: 'queueBacklogMax', in: 'query', schema: { type: 'number', minimum: 0 } },
+            { name: 'pendingReviewCountMax', in: 'query', schema: { type: 'number', minimum: 0 } },
+            { name: 'backupWarnHours', in: 'query', schema: { type: 'number', minimum: 0 } },
+            { name: 'backupCriticalHours', in: 'query', schema: { type: 'number', minimum: 0 } },
+          ],
+          responses: {
+            '200': { description: 'Operations overview with structured alerts', content: json('OperationsOverview') },
+            '401': { description: 'Unauthenticated', content: json('ErrorEnvelope') },
+            '403': { description: 'Instance administrator only', content: json('ErrorEnvelope') },
+          },
+        },
+      },
       '/v1/projects/{projectId}/setting-artifacts/{artifactId}/preview': {
         get: {
           operationId: 'getSettingArtifactPreview',
@@ -2615,6 +2633,34 @@ export function buildOpenApi(version: string) {
     },
     components: {
       schemas: {
+        OperationsOverview: {
+          type: 'object', additionalProperties: true,
+          required: ['version', 'generatedAt', 'databaseKind', 'status', 'thresholds', 'queue', 'costs', 'collection', 'storage', 'backups', 'recovery', 'alerts'],
+          properties: {
+            version: { type: 'string' }, generatedAt: { type: 'string' }, databaseKind: { enum: ['postgres', 'sqlite'] },
+            status: { enum: ['ok', 'warning', 'critical'] },
+            thresholds: { type: 'object', additionalProperties: true },
+            queue: { type: 'object', additionalProperties: true },
+            costs: { type: 'object', additionalProperties: true },
+            collection: { type: 'object', additionalProperties: true },
+            storage: { type: 'object', additionalProperties: true },
+            backups: { type: 'object', additionalProperties: true },
+            recovery: { type: 'object', additionalProperties: true },
+            alerts: {
+              type: 'array',
+              items: {
+                type: 'object', additionalProperties: false,
+                required: ['code', 'severity', 'category', 'message', 'remedy', 'details'],
+                properties: {
+                  code: { type: 'string' }, severity: { enum: ['info', 'warning', 'critical'] },
+                  category: { enum: ['queue', 'cost', 'collection', 'storage', 'backup', 'recovery'] },
+                  message: { type: 'string' }, remedy: { type: 'string' },
+                  details: { type: 'object', additionalProperties: true },
+                },
+              },
+            },
+          },
+        },
         SyncOverview: {
           type: 'object', additionalProperties: false,
           required: ['version', 'generatedAt', 'project', 'combination', 'approvalScope', 'settingCards', 'egress', 'repairShots', 'counts'],

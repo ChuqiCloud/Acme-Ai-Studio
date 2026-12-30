@@ -621,3 +621,15 @@ test('backup.sh removes the partial directory and restarts services when the dat
     rmSync(box.dir, { recursive: true, force: true });
   }
 });
+
+test('container and CLI health probes read checks.database (the actual /health/ready shape)', () => {
+  for (const rel of ['deploy/Dockerfile', 'deploy/docker-compose.yml', 'deploy/lib.sh', 'deploy/README.md']) {
+    const text = read(rel);
+    assert.ok(!text.includes("j.database==='ok'"), rel + ' must not probe non-existent top-level j.database');
+  }
+  assert.match(read('deploy/Dockerfile'), /j\.checks&&j\.checks\.database==='ok'/);
+  assert.match(read('deploy/docker-compose.yml'), /j\.checks&&j\.checks\.database==='ok'/);
+  assert.match(read('deploy/lib.sh'), /j\.checks&&j\.checks\.database==='ok'/);
+  assert.ok(read('deploy/docker-compose.yml').includes('./.state/ops:/ops/state:ro'), 'ops summary directory mounted read-only');
+  assert.match(read('deploy/backup.sh'), /chmod 755 "\$STATE_DIR\/ops"/);
+});
