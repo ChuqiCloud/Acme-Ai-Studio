@@ -199,6 +199,11 @@ export async function preparePayloadForChannelAdapter(
     }
     const audioUrls: string[] = [];
     for (const vr of voiceRefs) {
+      if (typeof vr.upstreamVoiceAssetId === 'string' && vr.upstreamVoiceAssetId.length > 0) {
+        audioUrls.push(vr.upstreamVoiceAssetId);
+        continue;
+      }
+      if (vr.voiceMediaObjectId.length === 0) continue;
       const resolved = await resolveVendorMediaUrl(db, mediaStore, vr.voiceMediaObjectId, {
         maxBytes: 15 * 1024 * 1024,
         label: 'character reference voice (' + (vr.assetName || vr.voiceMediaObjectId) + ')',

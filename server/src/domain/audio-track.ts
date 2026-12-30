@@ -296,6 +296,7 @@ export async function bindCharacterVoice(
     projectId: string;
     assetId: string;
     voiceMediaObjectId: string | null;
+    upstreamVoiceAssetId?: string | null;
     label?: string;
     baseRevisionId?: string;
     copyMedia?: boolean;
@@ -305,6 +306,11 @@ export async function bindCharacterVoice(
   const asset = await getAsset(db, input.projectId, input.assetId);
   if (asset.kind !== 'character') {
     throw new DomainError('VALIDATION_FAILED', 'reference voice can only be bound to character assets', { code: 'VOICE_ASSET_KIND_INVALID', assetKind: asset.kind });
+  }
+  const upstreamVoiceId = typeof input.upstreamVoiceAssetId === 'string' && input.upstreamVoiceAssetId.trim().length > 0
+    ? input.upstreamVoiceAssetId.trim() : null;
+  if (input.voiceMediaObjectId !== null && upstreamVoiceId !== null) {
+    throw new DomainError('VALIDATION_FAILED', 'provide either voiceMediaObjectId or upstreamVoiceAssetId, not both', { code: 'VOICE_SOURCE_AMBIGUOUS' });
   }
   let voiceMeta: { contentType: string; durationMs: number | null } | null = null;
   if (input.voiceMediaObjectId !== null) {
@@ -337,7 +343,8 @@ export async function bindCharacterVoice(
     const attributes: Record<string, unknown> = {
       ...(baseRev ? baseRev.attributes : {}),
       referenceVoiceMediaObjectId: input.voiceMediaObjectId,
-      referenceVoiceSource: 'audio-extract',
+      referenceVoiceSource: upstreamVoiceId !== null ? 'upstream_asset' : 'audio-extract',
+      ...(upstreamVoiceId !== null ? { upstreamVoiceAssetId: upstreamVoiceId } : { upstreamVoiceAssetId: null }),
     };
     if (voiceMeta?.durationMs != null) attributes.referenceVoiceDurationMs = voiceMeta.durationMs;
     const label = input.label ?? (input.voiceMediaObjectId === null ? '解除参考音色' : '绑定参考音色 v' + String(revisionNo));
@@ -380,7 +387,10 @@ export interface ResolvedVoiceReference {
   assetId: string;
   assetName: string;
   assetRevisionId: string;
+  /** Present when reference is a local audio media object (resolved to data:audio URI). */
   voiceMediaObjectId: string;
+  /** Present when reference is a vendor-hosted voice asset id (e.g. H3 voice library asset id). */
+  upstreamVoiceAssetId?: string;
 }
 
 /**
@@ -432,14 +442,23 @@ export async function resolveCharacterVoiceMediaIds(
     assetName = rev.name;
     let attrs: Record<string, unknown> = {};
     try { attrs = typeof rev.attributes === 'string' ? JSON.parse(rev.attributes) as Record<string, unknown> : (rev.attributes as Record<string, unknown>) ?? {}; } catch { attrs = {}; }
-    let voiceId = explicitMediaId ?? (typeof attrs.referenceVoiceMediaObjectId === 'string' ? attrs.referenceVoiceMediaObjectId : null);
-    if (voiceId === null) return;
-    // Confirm the voice is on this revision (or explicitly passed) and is audio in this project
-    const mediaRow = await db.query<{ content_type: string }>('SELECT content_type FROM media_object WHERE id = ? AND project_id = ?', [voiceId, projectId]);
-    if (!mediaRow.rows[0]?.content_type.startsWith('audio/')) return;
-    if (!seen.has(voiceId)) {
-      seen.add(voiceId);
-      out.push({ assetId: rev.asset_id, assetName, assetRevisionId: rev.id, voiceMediaObjectId: voiceId });
+    const upstreamId = typeof attrs.upstreamVoiceAssetId === 'string' && attrs.upstreamVoiceAssetId.trim().length > 0 ? attrs.upstreamVoiceAssetId.trim() : null;
+    const voiceId = explicitMediaId ?? (typeof attrs.referenceVoiceMediaObjectId === 'string' ? attrs.referenceVoiceMediaObjectId : null);
+    if (voiceId === null && upstreamId === null) return;
+
+    if (upstreamId !== null && voiceId === null) {
+      if (!seen.has('upstream:' + upstreamId)) {
+        seen.add('upstream:' + upstreamId);
+        out.push({ assetId: rev.asset_id, assetName, assetRevisionId: rev.id, voiceMediaObjectId: '', upstreamVoiceAssetId: upstreamId });
+      }
+    } else if (voiceId !== null) {
+      // Confirm the voice is on this revision (or explicitly passed) and is audio in this project
+      const mediaRow = await db.query<{ content_type: string }>('SELECT content_type FROM media_object WHERE id = ? AND project_id = ?', [voiceId, projectId]);
+      if (!mediaRow.rows[0]?.content_type.startsWith('audio/')) return;
+      if (!seen.has(voiceId)) {
+        seen.add(voiceId);
+        out.push({ assetId: rev.asset_id, assetName, assetRevisionId: rev.id, voiceMediaObjectId: voiceId });
+      }
     }
 
     // Licence gate for voice reference media (voice is linked on asset_revision_media)

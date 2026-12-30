@@ -99,10 +99,12 @@ export function registerMediaRoutes(app: FastifyInstance, database: Database, st
     const actor = requireActor(request);
     const { projectId, assetId } = request.params as { projectId: string; assetId: string };
     const body = bodyObject(request.body);
-    const voiceId = body.voiceMediaObjectId === null ? null : (typeof body.voiceMediaObjectId === 'string' && body.voiceMediaObjectId.length > 0 ? body.voiceMediaObjectId : undefined);
-    if (voiceId === undefined) throw new DomainError('VALIDATION_FAILED', 'voiceMediaObjectId must be a string or null');
+    const voiceId = body.voiceMediaObjectId === null ? null : (typeof body.voiceMediaObjectId === 'string' && body.voiceMediaObjectId.length > 0 ? body.voiceMediaObjectId : null);
+    const upstreamVoiceId = typeof body.upstreamVoiceAssetId === 'string' && body.upstreamVoiceAssetId.trim().length > 0 ? body.upstreamVoiceAssetId.trim() : null;
+    if (voiceId === null && upstreamVoiceId === null) throw new DomainError('VALIDATION_FAILED', 'voiceMediaObjectId or upstreamVoiceAssetId is required');
     const result = await bindCharacterVoice(database, store, actor, {
       projectId, assetId, voiceMediaObjectId: voiceId,
+      ...(upstreamVoiceId !== null ? { upstreamVoiceAssetId: upstreamVoiceId } : {}),
       ...(typeof body.label === 'string' && body.label.trim().length > 0 ? { label: body.label.trim() } : {}),
       ...(typeof body.baseRevisionId === 'string' ? { baseRevisionId: body.baseRevisionId } : {}),
       ...(body.copyMedia !== undefined ? { copyMedia: Boolean(body.copyMedia) } : {}),
