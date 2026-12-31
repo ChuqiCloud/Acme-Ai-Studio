@@ -38,12 +38,19 @@ jobs:
       - name: Install mobile dependencies
         working-directory: mobile
         run: npm ci --no-audit --no-fund
+      - name: Free runner disk space before heavy NDK/WebRTC packaging
+        run: |
+          df -h / || true
+          sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL "$RUNNER_TOOL_CACHE/CodeQL" 2>/dev/null || true
+          docker system prune -af --volumes 2>/dev/null || true
+          df -h / || true
       - name: Ensure Android SDK platform, build-tools and NDK required by RN 0.88
         run: |
           set -euo pipefail
           SDKMANAGER="$(command -v sdkmanager || echo "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager")"
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.1.12297006"
+          df -h / || true
       - name: Typecheck and unit-test mobile before packaging
         working-directory: mobile
         run: |
@@ -71,9 +78,14 @@ jobs:
           ACME_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
           ACME_RELEASE_TAG: ${{ github.ref_name }}
         run: |
+          set -e
           node ../../scripts/configure-android-release-signing.mjs app/build.gradle
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon
+          if ! ./gradlew assembleRelease --no-daemon --stacktrace; then
+            echo "=== assembleRelease failed once; retrying clean assembleRelease with --stacktrace --info ==="
+            df -h / || true
+            ./gradlew clean assembleRelease --no-daemon --stacktrace --info
+          fi
       - name: Verify APK certificate fingerprint (apksigner) and package/version (aapt)
         run: |
           set -euo pipefail
