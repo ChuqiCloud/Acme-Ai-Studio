@@ -75,6 +75,8 @@ export interface Message {
   seq: number;
   role: 'user' | 'assistant' | 'tool' | 'system';
   content: string;
+  /** Persisted rich content: { text, modelId, routeId, cards?: [...], delegatedCostMinor? }. */
+  contentJson?: Record<string, unknown>;
   stopReason: string | null;
   createdAt: string;
 }
@@ -1937,7 +1939,7 @@ export interface AgentActionRequest {
 export interface StudioToolDoc {
   name: string;
   title: string;
-  group: 'project_read' | 'plan_draft' | 'content_write' | 'media_generate' | 'knowledge';
+  group: 'project_read' | 'plan_draft' | 'content_write' | 'media_generate' | 'knowledge' | 'harness_config';
   billing: 'none' | 'token' | 'vendor_paid';
   description: string;
   usage: string;

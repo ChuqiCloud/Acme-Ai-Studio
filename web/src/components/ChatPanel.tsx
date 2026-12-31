@@ -6,6 +6,9 @@ import { useConversationEvents, useMessages } from '../lib/useConversation';
 import type { AgentActionRequest, PlanningEnvelope, Turn } from '../lib/types';
 import { createChatClientIdStore } from '../lib/chatClientId';
 import { BrandLogo, brandFromModelId } from './BrandLogo';
+import { Markdown } from './Markdown';
+import { MediaView } from './MediaView';
+import { ScreenplayFlowCard } from './ScreenplayFlowCard';
 
 interface ChatPanelProps {
   conversationId: string;
@@ -20,36 +23,195 @@ const QUICK_PROMPTS = [
   '为项目创建 2 个主要角色设定（外貌、服装、性格），并放入资产库',
   '先读一下角色设定 Skill 规范，按规范给主角生成 1 张正面定妆参考图',
   '把第 1 镜按分镜构图 Skill 生成首帧图，画面要有电影感',
-  '查看当前待审镜头和后台生成任务进度，告诉我下一步该做什么',
+  '你是什么模型？你能帮我配置一个新渠道吗？',
 ];
 
-function toolStatusText(status: AgentActionRequest['status']): string {
+const CONFIG_TOOL_NAMES = new Set([
+  'configure_provider_channel', 'enable_model_capability', 'set_agent_brain_model', 'update_agent_settings',
+]);
+
+function toolStatusText(status: AgentActionRequest['status'], isConfig: boolean): string {
   if (status === 'pending') return '待你确认';
   if (status === 'executing') return '正在提交…';
-  if (status === 'executed') return '已下发执行';
+  if (status === 'executed') return isConfig ? '已执行' : '已下发执行';
   if (status === 'failed') return '执行失败';
   return '已取消';
 }
 
-function MediaThumbCard({ projectId, fileId, kind }: { projectId: string; fileId: string; kind: 'image' | 'video' }): JSX.Element | null {
-  const [url, setUrl] = useState<string | null>(null);
-  useEffect(() => {
-    let alive = true;
-    let objUrl: string | null = null;
-    api.fileBlob(projectId, fileId).then((blob) => {
-      if (!alive) return;
-      objUrl = URL.createObjectURL(blob);
-      setUrl(objUrl);
-    }).catch(() => undefined);
-    return () => {
-      alive = false;
-      if (objUrl) URL.revokeObjectURL(objUrl);
-    };
-  }, [projectId, fileId]);
-  if (!url) return <div className="cp-media-loading">正在加载预览…</div>;
-  return kind === 'video'
-    ? <video className="cp-media-preview" src={url} controls playsInline />
-    : <img className="cp-media-preview" src={url} alt="生成结果预览" />;
+function toolBrandText(action: AgentActionRequest): string {
+  const model = typeof action.args.modelId === 'string' ? action.args.modelId : '';
+  if (model) return model;
+  if (typeof action.args.name === 'string' && action.args.name) return action.args.name;
+  if (typeof action.args.channelId === 'string') return action.args.channelId;
+  return action.title;
+}
+
+function needsCredential(action: AgentActionRequest): boolean {
+  return action.toolName === 'configure_provider_channel' && (action.args.needApiKey === true || action.args.updateKey === true);
+}
+
+interface GenerationReady {
+  fileId: string;
+  mediaObjectId?: string | null;
+}
+
+/** Polls a running image/video generation until it produces ready project files, then renders them. */
+function GenerationResultView({ projectId, action }: { projectId: string; action: AgentActionRequest }): JSX.Element {
+  const result = action.result as {
+    kind?: string; generationId?: string; jobId?: string; fileId?: string | null;
+    candidates?: Array<{ fileId?: string | null; status?: string }>; message?: string;
+  };
+  const kind: 'image' | 'video' = action.toolName === 'generate_video' || result.kind === 'video' ? 'video' : 'image';
+  const directFileIds: string[] = [];
+  if (typeof result.fileId === 'string' && result.fileId) directFileIds.push(result.fileId);
+  if (Array.isArray(result.candidates)) {
+    for (const c of result.candidates) if (c && typeof c.fileId === 'string' && c.fileId) directFileIds.push(c.fileId);
+  }
+  const generationId = typeof result.generationId === 'string' ? result.generationId : null;
+  const jobId = typeof result.jobId === 'string' ? result.jobId : null;
+  const shouldPoll = directFileIds.length === 0 && (generationId !== null || jobId !== null);
+
+  const statusQuery = useQuery({
+    queryKey: ['generation-status', projectId, generationId ?? '', jobId ?? ''],
+    queryFn: async () => api.generationStatus(projectId, {
+      ...(generationId ? { generationId } : {}),
+      ...(jobId ? { jobId } : {}),
+    }),
+    enabled: shouldPoll,
+    refetchInterval: (q) => {
+      const st = q.state.data?.status;
+      return st === 'succeeded' || st === 'failed' || st === 'partial' ? false : 2500;
+    },
+  });
+
+  const readyFiles: GenerationReady[] = useMemo(() => {
+    if (directFileIds.length > 0) return directFileIds.map((fileId) => ({ fileId }));
+    const q = statusQuery.data;
+    if (!q) return [];
+    const list: GenerationReady[] = [];
+    if (Array.isArray(q.readyFiles)) {
+      for (const f of q.readyFiles) if (f && typeof f.fileId === 'string' && f.fileId) list.push({ fileId: f.fileId, mediaObjectId: f.mediaObjectId ?? null });
+    }
+    return list;
+  }, [directFileIds.length, result.generationId, result.jobId, statusQuery.data]);
+
+  const failed = statusQuery.data?.status === 'failed';
+  if (readyFiles.length > 0) {
+    return (
+      <div className={'cp-generations' + (kind === 'video' ? ' is-video' : '')}>
+        {readyFiles.map((f) => (
+          <MediaView
+            key={f.fileId}
+            projectId={projectId}
+            fileId={f.fileId}
+            kind={kind}
+            className={kind === 'video' ? 'cp-media-video' : 'cp-media-image'}
+            alt={action.title}
+          />
+        ))}
+      </div>
+    );
+  }
+  if (failed) {
+    return <small className="muted cp-gen-status cp-gen-failed">生成失败：{String(statusQuery.data?.errorMessage ?? statusQuery.data?.errorCode ?? '未知错误')}</small>;
+  }
+  return (
+    <small className="muted cp-gen-status">
+      <span className="cp-gen-spin" aria-hidden="true" />
+      {shouldPoll ? '后台生成中，完成后会自动在这里显示' : (result.message ?? '任务已在后台处理中')}
+    </small>
+  );
+}
+
+function ActionCard({ action, projectId, decide, busy, onCancelOnly }: {
+  action: AgentActionRequest;
+  projectId: string | undefined;
+  decide: (input: { actionId: string; decision: 'approve' | 'cancel'; credential?: string }) => void;
+  busy: boolean;
+  onCancelOnly?: boolean;
+}): JSX.Element {
+  const isConfig = CONFIG_TOOL_NAMES.has(action.toolName);
+  const wantsKey = needsCredential(action);
+  const [credential, setCredential] = useState('');
+  const [revealKey, setRevealKey] = useState(false);
+  const pending = action.status === 'pending' || action.status === 'executing';
+  const approveDisabled = busy || action.status === 'executing' || (wantsKey && credential.trim().length < 8);
+
+  if (onCancelOnly) {
+    return (
+      <div className="cp-done-note">
+        <div className="cp-done-head">
+          <span className="chip neutral">已取消</span>
+          <b>{action.title}</b>
+          <small>{shortTime(action.updatedAt)}</small>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className={'cp-confirm-card' + (isConfig ? ' is-config' : '')}>
+      <div className="cp-confirm-head">
+        <BrandLogo brand={brandFromModelId(toolBrandText(action))} size={28} rounded={8} />
+        <b>{action.title}</b>
+        <span className={'chip ' + (action.status === 'failed' ? 'warn' : action.status === 'executed' ? 'ok' : 'neutral')}>
+          {toolStatusText(action.status, isConfig)}
+        </span>
+      </div>
+      <p className="cp-confirm-summary">{action.summary}</p>
+      {wantsKey && pending ? (
+        <div className="cp-key-field">
+          <label htmlFor={'cred-' + action.id}>
+            API Key（仅用于加密保存，不会显示在对话记录里，也不会发给模型）
+          </label>
+          <div className="cp-key-input-row">
+            <input
+              id={'cred-' + action.id}
+              type={revealKey ? 'text' : 'password'}
+              value={credential}
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="粘贴平台 API Key，例如 sk-…"
+              onChange={(e) => setCredential(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }}
+            />
+            <button type="button" className="flat cp-mini-btn" onClick={() => setRevealKey((v) => !v)}>
+              {revealKey ? '隐藏' : '显示'}
+            </button>
+          </div>
+          {credential.trim().length > 0 && credential.trim().length < 8 ? <small className="warn">密钥长度至少 8 位</small> : null}
+        </div>
+      ) : null}
+      {action.errorMessage ? <p className="error">{action.errorMessage}</p> : null}
+      {pending ? (
+        <div className="cp-confirm-actions">
+          <button
+            type="button"
+            className="solid"
+            disabled={approveDisabled}
+            onClick={() => {
+              decide({ actionId: action.id, decision: 'approve', ...(wantsKey && credential.trim() ? { credential: credential.trim() } : {}) });
+              setCredential('');
+            }}
+          >
+            {action.status === 'executing' ? '正在提交…' : isConfig ? '确认执行' : '确认生成'}
+          </button>
+          <button
+            type="button"
+            className="flat"
+            disabled={busy || action.status === 'executing'}
+            onClick={() => decide({ actionId: action.id, decision: 'cancel' })}
+          >取消</button>
+        </div>
+      ) : null}
+      {action.status === 'executed' && !isConfig && projectId ? (
+        <GenerationResultView projectId={projectId} action={action} />
+      ) : null}
+      {action.status === 'executed' && isConfig ? (
+        <small className="muted">已完成配置。可以继续对话检查渠道或切换模型。</small>
+      ) : null}
+    </div>
+  );
 }
 
 export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpenPanel }: ChatPanelProps): JSX.Element {
@@ -99,11 +261,19 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
   });
 
   const actions = useMemo(() => actionsQuery.data?.actions ?? [], [actionsQuery.data]);
-  const pendingActions = useMemo(() => actions.filter((a) => a.status === 'pending' || a.status === 'executing'), [actions]);
-  const recentFinishedActions = useMemo(
-    () => actions.filter((a) => a.status !== 'pending' && a.status !== 'executing').slice(0, 6),
-    [actions],
-  );
+  const actionsById = useMemo(() => new Map(actions.map((a) => [a.id, a])), [actions]);
+  const pendingActions = useMemo(() => actions.filter((a) => a.status === 'pending' || a.status === 'executing').reverse(), [actions]);
+
+  // Action ids that are already rendered inline under a message card.
+  const inlineActionIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const m of messages) {
+      const cards = m.contentJson && Array.isArray((m.contentJson as { cards?: unknown }).cards) ? ((m.contentJson as { cards?: Array<Record<string, unknown>> }).cards ?? []) : [];
+      for (const c of cards) if (c && c.type === 'action_card' && typeof c.actionId === 'string') ids.add(c.actionId);
+    }
+    return ids;
+  }, [messages]);
+  const orphanPending = useMemo(() => pendingActions.filter((a) => !inlineActionIds.has(a.id)), [pendingActions, inlineActionIds]);
 
   const availableModels = useMemo(() => (brainOptions.data?.candidates ?? []).filter((c) => c.hasKey), [brainOptions.data]);
   const filteredModels = useMemo(() => {
@@ -165,12 +335,13 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
   });
 
   const decideMutation = useMutation({
-    mutationFn: async ({ actionId, decision }: { actionId: string; decision: 'approve' | 'cancel' }) =>
-      api.decideConversationAction(conversationId, actionId, decision),
+    mutationFn: async ({ actionId, decision, credential }: { actionId: string; decision: 'approve' | 'cancel'; credential?: string }) =>
+      api.decideConversationAction(conversationId, actionId, decision, credential),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['conversation-actions', conversationId] });
       await queryClient.invalidateQueries({ queryKey: ['messages', conversationId] });
       await queryClient.invalidateQueries({ queryKey: ['budget'] });
+      await queryClient.invalidateQueries({ queryKey: ['admin-agent-model-options'] });
     },
     onError: (err: unknown) => setTurnError(err instanceof ApiError ? err.message : '操作失败'),
   });
@@ -302,11 +473,12 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
                 <h4>全流程 Agent 能帮你做什么？</h4>
                 <p>你在下方像跟导演组同事说话一样提需求，Agent 会自动调用工具完成工作，并在对应标签页实时呈现结果：</p>
                 <ol className="cp-guide-steps">
-                  <li><b>剧本创作与修订</b>：说「帮我写第 1 集悬疑短剧剧本并保存」，Agent 调用 save_script 写入正式剧本 → 到顶部「<b>编剧</b>」页查看。</li>
+                  <li><b>认识自己、配置模型与渠道</b>：Agent 知道自己当前的大脑模型和渠道；管理员可在对话里让它发现上游模型、添加渠道、启用图文/视频能力或切换大脑模型（确认卡安全输入 API Key，密钥不会进入聊天记录）。</li>
+                  <li><b>剧本创作与修订</b>：说「帮我写第 1 集悬疑短剧剧本并保存」，Agent 调用 save_script 写入正式剧本并在对话中渲染专业剧本流程看板 → 到顶部「<b>编剧</b>」页查看。</li>
                   <li><b>拆镜分镜</b>：说「按剧本拆成 8 个分镜，标明景别和运镜」，Agent 调用 create_shots 创建正式分镜 → 到「<b>专业模式</b>」「<b>粗剪</b>」查看镜头。</li>
                   <li><b>角色 / 场景设定</b>：说「建 3 个角色设定并生成定妆照」，Agent 先建资产卡片（「资产」页可见），再按角色多视图 Skill 规范写提示词生图。</li>
-                  <li><b>生图与视频</b>：默认每次会弹出<b>确认卡</b>（下方点击「确认生成」才扣费调用上游）。勾选输入框底部「免确认」后，Agent 可自行一路做完。</li>
-                  <li><b>参考图与首帧串联</b>：Agent 可用 list_media_objects 找到刚生成的图片 mediaObjectId，作为图生图参考或首帧生视频输入，实现「文生图 → 首帧生视频」闭环。</li>
+                  <li><b>生图与视频</b>：默认每次会弹出<b>确认卡</b>（点击「确认生成」才调用上游）；生成完成后图片和视频会直接渲染在对话里。</li>
+                  <li><b>多模型协作</b>：Agent 可用 call_text_model 请另一个文本模型帮它审稿、翻译或扩写提示词。</li>
                 </ol>
                 <p className="hint">安全说明：剧本锁定台词与已确认事实不会被改写；镜头修改限制在当前会话的镜头范围内；Agent 永远无法读取或输出你的 API Key 明文。</p>
               </div>
@@ -338,7 +510,7 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
                     <summary>
                       <b>{s.title}</b> <code>{s.packageId}</code> <small>· {s.kind === 'local' ? '文本规则' : s.kind === 'image' ? '图像' : s.kind === 'video' ? '视频' : s.kind} · {s.description}</small>
                     </summary>
-                    <pre className="cp-markdown">{s.instructions || s.description}</pre>
+                    <Markdown content={s.instructions || s.description} className="cp-markdown-md" />
                   </details>
                 ))}
               </div>
@@ -351,7 +523,7 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
         {messages.length === 0 && stream.streamed.length === 0 ? (
           <div className="cp-welcome">
             <h3>全流程创作助理已就绪</h3>
-            <p>我可以直接帮你写剧本、拆分镜、建角色/场景设定、生成参考图和视频，所有产出都会落到当前项目里。你可以说：</p>
+            <p>我可以直接帮你写剧本、拆分镜、建角色/场景设定、生成参考图和视频、调用其他模型协作；管理员还能让我自主配置渠道、启用模型和切换大脑模型。你可以说：</p>
             <div className="cp-quick-prompts">
               {QUICK_PROMPTS.map((q) => (
                 <button key={q} type="button" className="cp-quick-btn" disabled={closed || activeTurn} onClick={() => submitDraft(q)}>
@@ -372,13 +544,50 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
             );
           }
           if (message.role === 'system') return null;
+          const cards = message.contentJson && Array.isArray((message.contentJson as { cards?: unknown }).cards)
+            ? ((message.contentJson as { cards?: Array<Record<string, unknown>> }).cards ?? [])
+            : [];
           return (
-            <article key={message.id} className={'bubble ' + message.role}>
+            <article key={message.id} className={'bubble ' + message.role + (cards.length > 0 ? ' has-cards' : '')}>
               <header>
                 <b>{message.role === 'user' ? '我' : 'Agent'}</b>
                 <time>{shortTime(message.createdAt)}</time>
               </header>
-              <p>{message.content}</p>
+              {message.role === 'assistant'
+                ? <Markdown content={message.content} />
+                : <p className="cp-user-text">{message.content}</p>}
+              {cards.length > 0 ? (
+                <div className="cp-msg-cards">
+                  {cards.map((c, idx) => {
+                    if (c.type === 'screenplay_flow') {
+                      return (
+                        <ScreenplayFlowCard
+                          key={message.id + '-sf-' + idx}
+                          card={c}
+                          projectId={projectId}
+                          onOpenPanel={onOpenPanel}
+                          onQuickPrompt={submitDraft}
+                          busy={closed || activeTurn}
+                        />
+                      );
+                    }
+                    if (c.type === 'action_card' && typeof c.actionId === 'string') {
+                      const action = actionsById.get(c.actionId);
+                      if (!action || action.status === 'cancelled') return null;
+                      return (
+                        <ActionCard
+                          key={message.id + '-act-' + action.id}
+                          action={action}
+                          projectId={projectId}
+                          decide={decideMutation.mutate}
+                          busy={decideMutation.isPending}
+                        />
+                      );
+                    }
+                    return null;
+                  })}
+                </div>
+              ) : null}
             </article>
           );
         })}
@@ -409,59 +618,21 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
               <b>Agent</b>
               <time>{stream.streaming ? '正在写…' : '已完成'}</time>
             </header>
-            <p>{stream.streamed}</p>
+            <Markdown content={stream.streamed} />
           </article>
         ) : null}
         {stream.streaming && !persisted && stream.streamed.length === 0 && toolTimeline.length === 0 ? (
           <p className="working">Agent 正在思考并读取项目上下文…</p>
         ) : null}
 
-        {/* Pending paid action confirmation cards */}
-        {pendingActions.length > 0 ? (
-          <div className="cp-confirm-list" aria-label="待确认的生成任务">
-            {pendingActions.map((a) => (
-              <div key={a.id} className="cp-confirm-card">
-                <div className="cp-confirm-head">
-                  <BrandLogo brand={brandFromModelId(String(a.args.modelId ?? a.title))} size={28} rounded={8} />
-                  <b>{a.title}</b>
-                  <span className={a.status === 'executing' ? 'chip warn' : 'chip ok'}>{toolStatusText(a.status)}</span>
-                </div>
-                <p className="cp-confirm-summary">{a.summary}</p>
-                {a.errorMessage ? <p className="error">{a.errorMessage}</p> : null}
-                <div className="cp-confirm-actions">
-                  <button
-                    type="button"
-                    className="solid"
-                    disabled={decideMutation.isPending || a.status === 'executing'}
-                    onClick={() => decideMutation.mutate({ actionId: a.id, decision: 'approve' })}
-                  >{a.status === 'executing' ? '正在提交…' : '确认生成'}</button>
-                  <button
-                    type="button"
-                    className="flat"
-                    disabled={decideMutation.isPending || a.status === 'executing'}
-                    onClick={() => decideMutation.mutate({ actionId: a.id, decision: 'cancel' })}
-                  >取消</button>
-                </div>
-              </div>
+        {/* Pending confirmation cards not attached to a persisted message */}
+        {orphanPending.length > 0 ? (
+          <div className="cp-confirm-list" aria-label="待确认的生成或配置任务">
+            {orphanPending.map((a) => (
+              <ActionCard key={a.id} action={a} projectId={projectId} decide={decideMutation.mutate} busy={decideMutation.isPending} />
             ))}
           </div>
         ) : null}
-
-        {/* Recently completed generations with preview */}
-        {recentFinishedActions.filter((a) => a.status === 'executed').slice(0, 3).map((a) => {
-          const result = a.result as { kind?: string; candidates?: Array<{ fileId?: string | null; status?: string }>; generationId?: string; jobId?: string; message?: string };
-          const fileId = result.candidates?.find((c) => c.fileId)?.fileId ?? null;
-          return (
-            <div key={a.id} className="cp-done-note">
-              <div className="cp-done-head"><span className="chip ok">已下发</span><b>{a.title}</b><small>{shortTime(a.updatedAt)}</small></div>
-              {fileId && projectId ? (
-                <MediaThumbCard projectId={projectId} fileId={fileId} kind={a.toolName === 'generate_video' ? 'video' : 'image'} />
-              ) : (
-                <small className="muted">{result.message ?? (result.jobId ? '后台任务 ' + result.jobId.slice(0, 8) + ' 正在执行，稍后在资产/专业模式查看成品' : '任务已在后台处理中')}</small>
-              )}
-            </div>
-          );
-        })}
 
         {blockedEvent ? (
           <p className="error" role="alert">

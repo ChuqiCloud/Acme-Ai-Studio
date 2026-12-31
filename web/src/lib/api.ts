@@ -322,8 +322,30 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
     return request('/v1/conversations/' + conversationId + '/actions');
   },
 
-  async decideConversationAction(conversationId: string, actionId: string, decision: 'approve' | 'cancel'): Promise<{ action: AgentActionRequest }> {
-    return request('/v1/conversations/' + conversationId + '/actions/' + actionId + '/decision', { method: 'POST', body: { decision } });
+  async decideConversationAction(conversationId: string, actionId: string, decision: 'approve' | 'cancel', credential?: string): Promise<{ action: AgentActionRequest }> {
+    return request('/v1/conversations/' + conversationId + '/actions/' + actionId + '/decision', {
+      method: 'POST',
+      body: credential ? { decision, credential } : { decision },
+    });
+  },
+
+  /** Polls one background job (video generate or image candidate) for preview rendering. */
+  async job(jobId: string): Promise<{ id: string; kind: string; state: string; payload?: Record<string, unknown>; errorCode?: string | null; errorMessage?: string | null }> {
+    return request('/v1/jobs/' + jobId);
+  },
+
+  /** Reads one image generation and its candidate media file ids. */
+  async imageGeneration(projectId: string, generationId: string): Promise<ImageGeneration> {
+    return request<ImageGeneration>('/v1/projects/' + projectId + '/image-generations/' + generationId);
+  },
+
+  /** Resolves an image generation or background job to ready fileId/mediaObjectId entries. */
+  async generationStatus(projectId: string, input: { generationId?: string; jobId?: string }): Promise<{
+    kind: string; status: string; generationId?: string; jobId?: string; jobState?: string;
+    errorCode?: string | null; errorMessage?: string | null;
+    readyFiles?: Array<{ fileId: string | null; mediaObjectId: string | null }>;
+  }> {
+    return request('/v1/projects/' + projectId + '/generation-status' + query(input));
   },
 
   async studioToolDocs(): Promise<{ tools: StudioToolDoc[]; labels: Record<string, string> }> {

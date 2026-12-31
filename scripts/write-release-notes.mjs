@@ -14,7 +14,7 @@ export function sha256Hex(data) {
   return createHash('sha256').update(data).digest('hex');
 }
 
-export function buildReleaseNotes({ version, tag, repo, versionCode = 10, certSha256 = EXPECTED_ANDROID_CERT_SHA256 }) {
+export function buildReleaseNotes({ version, tag, repo, versionCode = 11, certSha256 = EXPECTED_ANDROID_CERT_SHA256 }) {
   const hex = certSha256.toUpperCase().replace(/[^0-9A-F]/g, '');
   const certUpper = hex.match(/.{2}/g).join(':');
   const apkName = 'AcmeAIStudio_' + version + '_android.apk';
@@ -26,6 +26,11 @@ export function buildReleaseNotes({ version, tag, repo, versionCode = 10, certSh
     '预览版发布。本 Release 由 GitHub Actions 自动构建、签名并通过证书/清单校验。',
     '',
     '### 本版本亮点',
+    '- **Agent 自我认知与自主配置 Harness**：Agent 现在清楚知道自己当前的大脑模型、所属渠道、协议、路由、限额与确认策略（可问「你是什么模型、用的哪个渠道」）；管理员可直接在对话里让它列渠道、从上游发现真实模型、发起新增/修改渠道、启用文本/图像/视频能力、切换大脑模型或调整运行参数——所有配置变更均生成确认卡，人工批准后才生效。',
+    '- **API Key 密码框安全闭环**：模型工具参数、上下文、日志、审计、事件和聊天记录全程不接触密钥明文。需要密钥时确认卡自动出现密码输入框，密钥仅通过本次确认请求直达服务端用 AES-256-GCM 加密保存；修改渠道 Base URL 到不同域名/端口时强制要求重新输入 Key，防止旧密钥泄露给新主机。',
+    '- **4 个内置 Harness Skill 规范 + 子模型安全委派**：新增内置规范「模型与渠道运维 `builtin.model-ops`」「专业影视剧本全流程 `builtin.screenplay-flow`」「图像与视频提示词工程 `builtin.prompt-craft`」「多模型协作导演 `builtin.pipeline-director`」（内置规范共 10 个），Agent 可随时用 `read_skill_doc` 阅读。`call_text_model` 可在服务端安全调用其他已启用文本模型当无工具子助手（审稿、翻译、提示词扩写），强制校验项目出境策略与对话/单轮预算。',
+    '- **对话内生成闭环与图片/视频内嵌渲染**：对话里生图支持未验证可选参数（尺寸/负面提示词/多候选）自动按目标模型已验证能力降级，避免卡死；生成结果卡片自动轮询后台任务，拿到真实文件后直接内嵌渲染图片网格或视频播放器（鉴权读取，刷新后仍在）。',
+    '- **安全 Markdown 渲染与专业剧本流程看板**：助手回复支持完整 Markdown 排版（标题、表格、代码块、列表、引用、粗斜体，白名单安全链接，原生 React 节点渲染绝不注入 HTML）；写入剧本/分镜或调用 `render_screenplay_flow` 时自动在对话中渲染专业影视流程看板（7 阶段管线、场次/角色对白/动作剧本排版、带首帧与视频预览的分镜卡网格、设定资产条、粗剪与导出进度，以及一键「下一步」指令和跳转工作台按钮），并支持一句话生成粗剪版本与导出审片包。',
     '- **全新浅色下载官网**：https://chuqicloud.github.io/Acme-Ai-Studio/ 改为清爽的浅色设计，自动展示当前最新版本，支持 Windows / Android 平台切换、下载线路测速切换、一键复制链接与手机扫码下载，提供简明安装说明。',
     '- **接入 LobeHub 官方模型与渠道图标**：桌面工作台与手机 App 中的模型、渠道与平台图标统一换用 LobeHub 官方矢量 Logo（火山方舟、豆包、DeepSeek、OpenAI、通义千问、智谱、MiniMax、Kimi、硅基流动、xAI、Claude、Gemini、即梦、可灵、海螺等），不再使用自绘图形。',
     '- **桌面端一键在线自动更新**：顶栏新增「更新」按钮，自动从 GitHub Pages 拉取签名清单并用编译内置公钥验证 Ed25519 签名；后台流式下载实时显示进度与速度，强制核对 SHA-256，点「立即重启并安装」自动关闭内置服务端并调用 NSIS 原地覆盖安装、保留全部项目数据并自动启动新版；支持开启「检测到新版本自动下载」。',
@@ -33,7 +38,7 @@ export function buildReleaseNotes({ version, tag, repo, versionCode = 10, certSh
     '- **预览版序号精准比较**：签名更新清单新增 release_tag 与 Android version_code 字段，两个原生版本号相同的预览版（如 preview.1 与 preview.2）也能准确按序号判断升级与防降级。',
     '- **修复内置服务端与手机远程连接报错**：兼容历史 CRLF/LF 迁移校验和（自动升级为规范 LF 哈希，不改动业务数据），并在桌面「连接与桌面」卡片直接展示内置服务端真实错误原因；修复手机远程连接提示 crypto.getRandomValues must be defined 的问题。',
     '- **支持文本模型驱动全流程 Chat Agent**：模型配置现在支持文本模型（DeepSeek、豆包 Pro、Qwen、GLM、GPT-4o 及任意 OpenAI 兼容模型/接入点），可一键设为「对话大脑」，自动补齐 text.chat 能力、token 费率、路由分类与额度；也可以在「对话」页顶部直接一键选模型开聊。',
-    '- **全流程智能操作与内置工具/Skill 文档**：Agent 新增直接落盘写工具（写剧本 save_script、建剧集/场次、批量建分镜 create_shots、改分镜 update_shot、建角色/场景/道具资产 create_asset、绑定参考图），并可直接下发图像/视频生成任务（支持参考图与首帧串联）。生图/生视频默认在对话里生成一键「确认生成」卡片（可开启「付费生成免确认」全自动执行）。对话页内置「工具与 Skill 文档」抽屉，Agent 自身也可通过 read_skill_doc / list_studio_tools 随时读取 6 个内置 Skill 的完整规范与工具说明。',
+    '- **全流程智能操作与内置工具/Skill 文档**：Agent 新增直接落盘写工具（写剧本 save_script、建剧集/场次、批量建分镜 create_shots、改分镜 update_shot、建角色/场景/道具资产 create_asset、绑定参考图），并可直接下发图像/视频生成任务（支持参考图与首帧串联）。生图/生视频默认在对话里生成一键「确认生成」卡片（可开启「付费生成免确认」全自动执行）。对话页内置「工具与 Skill 文档」抽屉，Agent 自身也可通过 read_skill_doc / list_studio_tools 随时读取全部内置 Skill（6 个创作规范 + 4 个 Harness 规范）的完整规范与工具说明。',
     '- **全新配色与全局界面优化**：更换深海靛蓝深色主题，顶栏一键切换瓷白浅色主题；所有工作面板、剧本、资产、连续性、专业模式、粗剪、连接与桌面界面统一卡片与配色；自适应顶栏不再重叠挤压，左侧常驻「模型与密钥配置」快捷入口。',
     '- **「模型配置」三步接入与直接配 Key**：① 选平台预设（火山方舟豆包 / 阿里百炼 / 智谱 / 硅基流动 / OpenAI 兼容 / 自定义）→ ② 粘贴 API Key 一键从平台拉取真实模型列表（由电脑服务端内存代拉，明文不回传浏览器）→ ③ 勾选模型一键添加。自动匹配 Worker 支持的协议、自动启用、自动完成路由分类，无需再手动跑付费契约测试（契约矩阵折叠进高级区）。「平台与密钥」标签页可直接给每个渠道配置/更换 Key、查看脱敏尾号；图像与视频协议不同的渠道自动拆分并复用同一平台已保存的 Key。',
     '- **PC 打开即用，内置完整服务端**：Windows 安装包内置 Node 24 运行时、SQLite、后台 Worker 与静态 FFmpeg/FFprobe。双击启动自动拉起本机服务端并自动登录直接进入工作台，无需手填服务器地址；默认只监听 127.0.0.1。',
@@ -91,7 +96,7 @@ if (process.argv[1] && process.argv[1].endsWith('write-release-notes.mjs')) {
     process.exit(1);
   }
   const appJson = JSON.parse(readFileSync(join(dirname(dirname(fileURLToPath(import.meta.url))), 'mobile', 'app.json'), 'utf8'));
-  const versionCode = Number(appJson.expo?.android?.versionCode ?? 10);
+  const versionCode = Number(appJson.expo?.android?.versionCode ?? 11);
   const notes = buildReleaseNotes({ version, tag, repo, versionCode });
   writeFileSync(join(dirname(outDir), 'release-notes.md'), notes, 'utf8');
   writeSha256Sums(outDir, join(outDir, 'SHA256SUMS.txt'));

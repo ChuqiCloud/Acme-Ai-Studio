@@ -34,13 +34,20 @@ import { listLockedSpansInternal, listLockedFactsInternal, locksAsInput } from '
 import { checkLockedSpans, checkLockedFacts } from './plan-schema.js';
 import { requireConversationAccess, appendEvent, appendMessage } from './conversations.js';
 import type { MediaStore } from '../media/store.js';
+import type { SecretBox } from '../secrets.js';
+import { HARNESS_SKILLS } from './harness-skills.js';
+import {
+  isHarnessConfigTool, prepareHarnessConfigAction, executeHarnessConfigAction,
+  describeHarnessConfigAction, stripSensitiveArgs, scrubSecretsInValue,
+} from './agent-harness.js';
+import { describeImageCapability } from './image-generation.js';
 
 // ---------------- Tool & Skill documentation catalog ----------------
 
 export interface StudioToolDoc {
   name: string;
   title: string;
-  group: 'project_read' | 'plan_draft' | 'content_write' | 'media_generate' | 'knowledge';
+  group: 'project_read' | 'plan_draft' | 'content_write' | 'media_generate' | 'knowledge' | 'harness_config';
   billing: 'none' | 'token' | 'vendor_paid';
   description: string;
   usage: string;
@@ -126,8 +133,36 @@ export async function readSkillDocuments(
     if (input.includeInstructions !== false) base.instructions = r.instructions;
     out.push(base);
   }
-  if (pkg && out.length === 0) {
-    throw new DomainError('NOT_FOUND', '未找到 Skill 包 ' + pkg, { code: 'SKILL_NOT_FOUND', packageId: pkg });
+  // Harness built-in operating manuals are merged in code (never baked into the executable
+  // skill_release batch catalog). Explicit packageId keeps lookup semantics; listing returns
+  // the 6 creative packages first followed by the Harness manuals up to limit.
+  const harnessMatches = pkg ? HARNESS_SKILLS.filter((s) => s.packageId === pkg) : HARNESS_SKILLS;
+  if (pkg) {
+    for (const h of harnessMatches) {
+      if (seen.has(h.packageId)) continue;
+      seen.add(h.packageId);
+      const base: Record<string, unknown> = {
+        packageId: h.packageId, version: h.version, title: h.title, description: h.description,
+        kind: h.kind, scope: h.scope, tools: h.tools, requires: h.requires, provides: h.provides,
+        manifest: h.manifest, harnessBuiltin: true,
+      };
+      if (input.includeInstructions !== false) base.instructions = h.instructions;
+      out.push(base);
+    }
+    if (out.length === 0) throw new DomainError('NOT_FOUND', '未找到 Skill 包 ' + pkg, { code: 'SKILL_NOT_FOUND', packageId: pkg });
+    return { skills: out };
+  }
+  for (const h of HARNESS_SKILLS) {
+    if (seen.has(h.packageId)) continue;
+    seen.add(h.packageId);
+    if (out.length >= limit) break;
+    const base: Record<string, unknown> = {
+      packageId: h.packageId, version: h.version, title: h.title, description: h.description,
+      kind: h.kind, scope: h.scope, tools: h.tools, requires: h.requires, provides: h.provides,
+      manifest: h.manifest, harnessBuiltin: true,
+    };
+    if (input.includeInstructions !== false) base.instructions = h.instructions;
+    out.push(base);
   }
   return { skills: out };
 }
@@ -384,16 +419,22 @@ function parsePaidPayload(payload: Record<string, unknown>): Record<string, unkn
 async function pickVideoChannelAndCapability(
   db: DbExecutor,
   modelId?: string,
-): Promise<{ channelId: string; modelId: string; modelVersion: string; region: string; protocol: string; operation: string }> {
+  preferredOperation: 'video.generate' | 'video.firstFrame' = 'video.generate',
+): Promise<{ channelId: string; modelId: string; modelVersion: string; region: string; protocol: string; operation: string; resolvedOperation: 'video.generate' | 'video.firstFrame' }> {
   const caps = await db.query<{ channel_id: string; model_id: string; model_version: string; region: string; operation: string; protocol: string }>(
-    "SELECT c.id AS channel_id, rc.model_id, rc.model_version, rc.region, rc.operation, c.protocol FROM route_capability rc JOIN provider_channel c ON c.id = rc.channel_id WHERE rc.status = 'enabled' AND c.status = 'active' AND c.protocol IN ('ark_video', 'xai_video', 'mock_vendor') AND rc.operation IN ('video.generate', 'video.firstFrame') ORDER BY CASE WHEN rc.operation = 'video.generate' THEN 0 ELSE 1 END, rc.created_at ASC",
+    "SELECT c.id AS channel_id, rc.model_id, rc.model_version, rc.region, rc.operation, c.protocol FROM route_capability rc JOIN provider_channel c ON c.id = rc.channel_id WHERE rc.status = 'enabled' AND c.status = 'active' AND c.protocol IN ('ark_video', 'xai_video', 'mock_vendor') AND rc.operation IN ('video.generate', 'video.firstFrame') ORDER BY rc.created_at ASC",
   );
-  const usable = caps.rows.filter((r) => !modelId || r.model_id === modelId);
-  const chosen = usable[0] ?? (modelId ? null : caps.rows[0]);
+  const byModel = caps.rows.filter((r) => !modelId || r.model_id === modelId);
+  // Ark / xAI video adapters both consume firstFrameRef on video.generate jobs when an image is attached.
+  // Prefer a capability explicitly enabled for preferredOperation; otherwise reuse the channel's
+  // enabled video.generate (or video.firstFrame) capability so resolveRouteCapability matches its
+  // routeId, rate item and classification exactly (never resolve video.generate under a missing route).
+  const chosen = byModel.find((r) => r.operation === preferredOperation) ?? byModel[0];
   if (!chosen) {
     throw new DomainError('VALIDATION_FAILED', modelId ? '没有找到模型「' + modelId + '」对应的可用视频渠道（电脑端支持 ark_video 或 Grok 视频协议）' : '还没有启用可用的视频模型渠道（请先在「模型配置」添加火山方舟视频或 Grok 视频模型）', { code: 'VIDEO_ROUTE_NOT_CONFIGURED' });
   }
-  return { channelId: chosen.channel_id, modelId: chosen.model_id, modelVersion: chosen.model_version, region: chosen.region, protocol: chosen.protocol, operation: chosen.operation };
+  const resolvedOperation = chosen.operation === 'video.firstFrame' && preferredOperation === 'video.firstFrame' ? 'video.firstFrame' : 'video.generate';
+  return { channelId: chosen.channel_id, modelId: chosen.model_id, modelVersion: chosen.model_version, region: chosen.region, protocol: chosen.protocol, operation: chosen.operation, resolvedOperation };
 }
 
 async function pickImageRoute(
@@ -404,13 +445,15 @@ async function pickImageRoute(
   const rows = await db.query<{ channel_id: string; model_id: string; model_version: string; region: string; operation: string }>(
     "SELECT rc.channel_id, rc.model_id, rc.model_version, rc.region, rc.operation FROM route_capability rc JOIN provider_channel c ON c.id = rc.channel_id WHERE rc.status = 'enabled' AND c.status = 'active' AND rc.operation IN ('image.generate', 'image.reference') ORDER BY rc.created_at ASC",
   );
-  const prefOp = hasReferences ? 'image.reference' : 'image.generate';
-  const match = (op: string) => rows.rows.find((r) => r.operation === op && (!modelId || r.model_id === modelId));
-  const chosen = match(prefOp) ?? match('image.generate') ?? rows.rows.find((r) => !modelId || r.model_id === modelId);
+  const byModel = rows.rows.filter((r) => !modelId || r.model_id === modelId);
+  const chosen = hasReferences
+    ? byModel.find((r) => r.operation === 'image.reference')
+    : (byModel.find((r) => r.operation === 'image.generate') ?? byModel[0]);
   if (!chosen) {
-    throw new DomainError('VALIDATION_FAILED', modelId ? '没有找到模型「' + modelId + '」的已启用图像能力' : '还没有启用任何图像模型，请先到「模型配置」添加图像模型', { code: 'IMAGE_ROUTE_NOT_CONFIGURED' });
+    throw new DomainError('VALIDATION_FAILED', modelId ? '没有找到模型「' + modelId + '」的已启用图像能力' + (hasReferences ? '（参考图生成需启用 image.reference 能力）' : '') : (hasReferences ? '还没有启用 image.reference 参考图能力，请先在对话中让 Agent 启用参考图能力' : '还没有启用任何图像模型，请先到「模型配置」添加图像模型'), { code: 'IMAGE_ROUTE_NOT_CONFIGURED' });
   }
-  return { channelId: chosen.channel_id, modelId: chosen.model_id, modelVersion: chosen.model_version, region: chosen.region, operation: (hasReferences && chosen.operation === 'image.reference') ? 'image.reference' : chosen.operation === 'image.reference' && hasReferences ? 'image.reference' : (chosen.operation as 'image.generate' | 'image.reference') };
+  const operation: 'image.generate' | 'image.reference' = chosen.operation === 'image.reference' ? 'image.reference' : 'image.generate';
+  return { channelId: chosen.channel_id, modelId: chosen.model_id, modelVersion: chosen.model_version, region: chosen.region, operation };
 }
 
 export async function runPaidGeneration(
@@ -427,12 +470,41 @@ export async function runPaidGeneration(
     if (!prompt) throw new DomainError('VALIDATION_FAILED', 'prompt 不能为空');
     const refMedia = Array.isArray(rawArgs.referenceMediaIds) ? rawArgs.referenceMediaIds.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, 4) : [];
     const chosen = await pickImageRoute(db, strOf(rawArgs.modelId, 120), refMedia.length > 0);
-    const size = strOf(rawArgs.size, 32);
-    const candidates = Math.min(4, Math.max(1, posInt(rawArgs.candidates, 1)));
+    const operation = chosen.operation;
+    // Adapt optional parameters to what the target image capability has actually verified so an
+    // agent cannot get stuck on IMAGE_PARAM_NOT_VERIFIED for size / negativePrompt / variants.
+    let capParams: ReturnType<typeof describeImageCapability> | null = null;
+    try {
+      const resolvedCap = await resolveRouteCapability(db, {
+        channelId: chosen.channelId, modelId: chosen.modelId, modelVersion: chosen.modelVersion,
+        operation, region: chosen.region, projectId,
+      });
+      capParams = describeImageCapability(resolvedCap.capability);
+    } catch { capParams = null; }
+    const sizeRequested = strOf(rawArgs.size, 32);
+    const npRequested = strOf(rawArgs.negativePrompt, 2000);
+    const candidatesRequested = Math.min(4, Math.max(1, posInt(rawArgs.candidates, 1)));
+    const adjustments: string[] = [];
+    let size = sizeRequested;
+    if (capParams) {
+      if (size && !(capParams.supported.includes('size') && capParams.sizes.includes(size))) {
+        adjustments.push('size「' + size + '」未在该渠道验证支持，已改用默认尺寸');
+        size = undefined;
+      }
+      if (npRequested && !capParams.supported.includes('negativePrompt')) {
+        adjustments.push('该渠道未验证支持 negativePrompt，已忽略');
+      }
+      if (candidatesRequested > 1 && (!capParams.supported.includes('variants') || candidatesRequested > capParams.maxVariants)) {
+        adjustments.push('该渠道最多支持 ' + (capParams.supported.includes('variants') ? capParams.maxVariants : 1) + ' 张候选，已降级');
+      }
+    }
+    const candidates = capParams
+      ? (candidatesRequested > 1 ? Math.max(1, Math.min(candidatesRequested, capParams.supported.includes('variants') ? capParams.maxVariants : 1)) : 1)
+      : candidatesRequested;
+    const np = npRequested && (!capParams || capParams.supported.includes('negativePrompt')) ? npRequested : undefined;
     const shotId = strOf(rawArgs.shotId, 100);
-    const np = strOf(rawArgs.negativePrompt, 2000);
     const gen = await createImageGeneration(db, actor, projectId, {
-      operation: refMedia.length > 0 ? 'image.reference' : chosen.operation === 'image.reference' && refMedia.length === 0 ? 'image.generate' : chosen.operation,
+      operation,
       prompt,
       ...(np ? { negativePrompt: np } : {}),
       ...(refMedia.length > 0 ? { references: refMedia } : {}),
@@ -443,8 +515,9 @@ export async function runPaidGeneration(
     });
     return {
       submitted: true, kind: 'image', generationId: gen.id, status: gen.status, candidateCount: gen.candidateCount,
-      modelId: chosen.modelId, channelId: chosen.channelId,
-      message: '已提交 ' + candidates + ' 张图片生成任务到电脑后台执行，完成后自动保存到项目媒体库。',
+      modelId: chosen.modelId, channelId: chosen.channelId, operation, candidates: gen.candidates.map((c) => ({ candidateId: c.id, status: c.status })),
+      ...(adjustments.length > 0 ? { adjustments } : {}),
+      message: '已提交 ' + candidates + ' 张图片生成任务到电脑后台执行，完成后自动保存到项目媒体库。' + (adjustments.length > 0 ? '（参数已自动适配：' + adjustments.join('；') + '）' : ''),
     };
   }
 
@@ -452,15 +525,17 @@ export async function runPaidGeneration(
     const prompt = strOf(rawArgs.prompt, 4000);
     if (!prompt) throw new DomainError('VALIDATION_FAILED', 'prompt 不能为空');
     const modelIdArg = strOf(rawArgs.modelId, 120);
-    const picked = await pickVideoChannelAndCapability(db, modelIdArg);
-    const durationSeconds = Math.min(15, Math.max(1, posInt(rawArgs.durationSeconds, 5)));
     const firstFrameMediaId = strOf(rawArgs.firstFrameMediaId, 120);
-    const operation = firstFrameMediaId ? 'video.firstFrame' : 'video.generate';
+    const preferredOperation = firstFrameMediaId ? 'video.firstFrame' : 'video.generate';
+    const picked = await pickVideoChannelAndCapability(db, modelIdArg, preferredOperation);
+    const durationSeconds = Math.min(15, Math.max(1, posInt(rawArgs.durationSeconds, 5)));
+    // Route / rate / classification are resolved against the capability row we actually picked;
+    // adapters receive firstFrameRef in payload regardless of operation label (verified in adapters/video.ts).
+    const operation = picked.operation === 'video.firstFrame' ? 'video.firstFrame' : 'video.generate';
     const routeId = picked.modelId + ':' + picked.modelVersion + ':' + operation;
-    // Verify route resolution & classification before enqueueing (fail fast with a readable message)
     await resolveRouteCapability(db, {
       channelId: picked.channelId, modelId: picked.modelId, modelVersion: picked.modelVersion,
-      operation: 'video.generate', region: picked.region, projectId,
+      operation, region: picked.region, projectId,
     });
     const payload: Record<string, unknown> = {
       model: picked.modelId,
@@ -483,8 +558,8 @@ export async function runPaidGeneration(
     });
     return {
       submitted: true, kind: 'video', jobId: enq.job.id, state: enq.job.state,
-      modelId: picked.modelId, durationSeconds,
-      message: '已提交视频生成任务（' + durationSeconds + ' 秒）到电脑后台执行，完成后自动保存到项目媒体库并支持放进粗剪时间线。',
+      modelId: picked.modelId, channelId: picked.channelId, operation, durationSeconds,
+      message: '已提交视频生成任务（' + durationSeconds + ' 秒）到电脑后台执行，完成后自动保存到项目媒体库并支持放进粗剪时间线。可用 check_generation_status(jobId) 查询进度。',
     };
   }
   throw new DomainError('VALIDATION_FAILED', '不是付费生成工具: ' + toolName);
@@ -524,6 +599,7 @@ function mapAction(r: ActionRow): ActionRequestRecord {
 }
 
 export function describePaidAction(toolName: string, args: Record<string, unknown>): { title: string; summary: string } {
+  if (isHarnessConfigTool(toolName)) return describeHarnessConfigAction(toolName, args);
   const modelText = strOf(args.modelId, 120) ? '模型：' + strOf(args.modelId, 120) : '自动选用当前已启用的模型';
   if (toolName === 'generate_video') {
     const secs = posInt(args.durationSeconds, 5);
@@ -538,11 +614,12 @@ export async function createActionRequest(
   input: { conversationId: string; projectId: string; turnId?: string | null; actorUserId: string; toolName: string; args: Record<string, unknown> },
 ): Promise<ActionRequestRecord> {
   const { title, summary } = describePaidAction(input.toolName, input.args);
+  const safeArgs = stripSensitiveArgs(input.args);
   const id = randomUUID();
   const nowIso = new Date().toISOString();
   await db.query(
     'INSERT INTO agent_action_request (id, conversation_id, project_id, turn_id, requested_by, tool_name, title, summary, args_json, status, result_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    [id, input.conversationId, input.projectId, input.turnId ?? null, input.actorUserId, input.toolName, title, summary, JSON.stringify(input.args), 'pending', '{}', nowIso, nowIso],
+    [id, input.conversationId, input.projectId, input.turnId ?? null, input.actorUserId, input.toolName, title, summary, JSON.stringify(safeArgs), 'pending', '{}', nowIso, nowIso],
   );
   return mapAction((await db.query<ActionRow>('SELECT * FROM agent_action_request WHERE id = ?', [id])).rows[0]!);
 }
@@ -565,6 +642,8 @@ export async function decideActionRequest(
   actionId: string,
   decision: 'approve' | 'cancel',
   mediaStore?: MediaStore,
+  secretBox?: SecretBox,
+  credential?: string,
 ): Promise<ActionRequestRecord> {
   const { conversation } = await requireConversationAccess(db, actor, conversationId, 'content_write');
   const found = await db.query<ActionRow>('SELECT * FROM agent_action_request WHERE id = ? AND conversation_id = ?', [actionId, conversationId]);
@@ -578,32 +657,52 @@ export async function decideActionRequest(
     await db.query("UPDATE agent_action_request SET status = 'cancelled', updated_at = ? WHERE id = ? AND status = 'pending'", [nowIso, actionId]);
     const updated = mapAction((await db.query<ActionRow>('SELECT * FROM agent_action_request WHERE id = ?', [actionId])).rows[0]!);
     await appendEvent(db, { conversationId, turnId: row.turn_id, type: 'action_decided', payload: { actionId, status: updated.status, toolName: updated.toolName } });
-    await appendMessageSafe(db, conversationId, row.turn_id, '已取消本次生成：' + row.title + '（未产生任何上游调用或扣费）。');
+    await appendMessageSafe(db, conversationId, row.turn_id, '已取消本次操作：' + row.title + '。');
     return updated;
   }
-  // Approve: serialize concurrent clicks via conditional transition
-  await db.query("UPDATE agent_action_request SET status = 'executing', updated_at = ? WHERE id = ? AND status = 'pending'", [nowIso, actionId]);
-  const claimed = (await db.query<{ status: string }>('SELECT status FROM agent_action_request WHERE id = ?', [actionId])).rows[0]?.status;
-  if (claimed !== 'executing') {
+  // Approve: serialize concurrent clicks via a single atomic conditional transition.
+  // Only the request that flips pending -> executing gets a returned row; any concurrent click
+  // sees no row and reads the current state instead of executing twice.
+  const claimedRows = await db.query<ActionRow>(
+    "UPDATE agent_action_request SET status = 'executing', updated_at = ? WHERE id = ? AND status = 'pending' RETURNING *",
+    [nowIso, actionId],
+  );
+  if (!claimedRows.rows[0]) {
     return mapAction((await db.query<ActionRow>('SELECT * FROM agent_action_request WHERE id = ?', [actionId])).rows[0]!);
   }
-  // Also project-level budget guard (informational limit is enforced if set and exceeded)
-  const budget = await getBudgetSummary(db, conversation.projectId).catch(() => null);
+  const claimedRow = claimedRows.rows[0];
+  const isConfig = isHarnessConfigTool(claimedRow.tool_name);
   try {
-    if (budget && budget.budgetLimit > 0 && budget.available <= 0) {
-      throw new DomainError('FORBIDDEN', '项目预算已用尽（剩余 ' + (budget.available / 100).toFixed(2) + ' 元），请在预算设置中追加预算后再生成', { code: 'BUDGET_EXHAUSTED' });
+    let result: Record<string, unknown>;
+    let messageText: string;
+    if (isConfig) {
+      if (!secretBox) throw new DomainError('CONFLICT', '服务端密钥盒未就绪，无法执行渠道配置', { code: 'SECRET_BOX_UNAVAILABLE' });
+      const performed = await executeHarnessConfigAction(
+        db, secretBox, actor, conversation.projectId, claimedRow.tool_name,
+        asRec(parseJsonSafe(claimedRow.args_json, {})), credential,
+      );
+      result = performed.result;
+      messageText = performed.message;
+    } else {
+      // Paid media generation: project-level budget guard as before.
+      const budget = await getBudgetSummary(db, conversation.projectId).catch(() => null);
+      if (budget && budget.budgetLimit > 0 && budget.available <= 0) {
+        throw new DomainError('FORBIDDEN', '项目预算已用尽（剩余 ' + (budget.available / 100).toFixed(2) + ' 元），请在预算设置中追加预算后再生成', { code: 'BUDGET_EXHAUSTED' });
+      }
+      result = await runPaidGeneration(db, actor, conversation.projectId, claimedRow.tool_name, asRec(parseJsonSafe(claimedRow.args_json, {})), mediaStore);
+      messageText = '已确认并开始执行：' + claimedRow.title + '\n' + String(result.message ?? '');
     }
-    const result = await runPaidGeneration(db, actor, conversation.projectId, row.tool_name, asRec(parseJsonSafe(row.args_json, {})), mediaStore);
     const doneIso = new Date().toISOString();
     await db.query("UPDATE agent_action_request SET status = 'executed', result_json = ?, updated_at = ? WHERE id = ?", [JSON.stringify(result), doneIso, actionId]);
-    await appendEvent(db, { conversationId, turnId: row.turn_id, type: 'action_decided', payload: { actionId, status: 'executed', toolName: row.tool_name, result } });
-    await appendMessageSafe(db, conversationId, row.turn_id, '已确认并开始执行：' + row.title + '\n' + String(result.message ?? ''));
+    await appendEvent(db, { conversationId, turnId: claimedRow.turn_id, type: 'action_decided', payload: { actionId, status: 'executed', toolName: claimedRow.tool_name, result } });
+    await appendMessageSafe(db, conversationId, claimedRow.turn_id, (isConfig ? '已确认并执行：' : '已确认并开始执行：') + claimedRow.title + '\n' + messageText);
     return mapAction((await db.query<ActionRow>('SELECT * FROM agent_action_request WHERE id = ?', [actionId])).rows[0]!);
   } catch (error) {
-    const msg = error instanceof Error ? error.message : '执行失败';
+    const knownSecrets = typeof credential === 'string' && credential.trim().length >= 8 ? [credential.trim()] : [];
+    const msg = String(scrubSecretsInValue(error instanceof Error ? error.message : '执行失败', knownSecrets)).slice(0, 500);
     await db.query("UPDATE agent_action_request SET status = 'failed', error_message = ?, updated_at = ? WHERE id = ?", [msg, new Date().toISOString(), actionId]);
-    await appendEvent(db, { conversationId, turnId: row.turn_id, type: 'action_decided', payload: { actionId, status: 'failed', toolName: row.tool_name, error: msg } });
-    await appendMessageSafe(db, conversationId, row.turn_id, '本次生成执行失败：' + row.title + '\n原因：' + msg);
+    await appendEvent(db, { conversationId, turnId: claimedRow.turn_id, type: 'action_decided', payload: { actionId, status: 'failed', toolName: claimedRow.tool_name, error: msg } });
+    await appendMessageSafe(db, conversationId, claimedRow.turn_id, (isConfig ? '配置执行失败：' : '本次生成执行失败：') + claimedRow.title + '\n原因：' + msg);
     return mapAction((await db.query<ActionRow>('SELECT * FROM agent_action_request WHERE id = ?', [actionId])).rows[0]!);
   }
 }

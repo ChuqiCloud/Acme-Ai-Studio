@@ -33,6 +33,7 @@ import {
 import { runPlanningTurn } from '../domain/agent.js';
 import { listAgentModelCandidates, selectAgentModel } from '../domain/agent-model-setup.js';
 import { STUDIO_TOOL_CATALOG, TOOL_NAME_LABELS, decideActionRequest, listActionRequests, readSkillDocuments } from '../domain/agent-actions.js';
+import { readGenerationStatus } from '../domain/agent-harness.js';
 import {
   auditDetailFor,
   getAgentSafety,
@@ -320,6 +321,8 @@ export function registerConversationRoutes(app: FastifyInstance, database: Datab
           route,
           limits: subscription.limits,
           ...(options.planningStreamFn === undefined ? {} : { streamFn: options.planningStreamFn }),
+          secretBox: box,
+          ...(options.mediaStore === undefined ? {} : { mediaStore: options.mediaStore }),
           registerAbort: (abort) => {
             activeTurnAborts.set(turn.id, abort);
             // The turn may have been cancelled between submission and this registration.
@@ -493,8 +496,23 @@ export function registerConversationRoutes(app: FastifyInstance, database: Datab
     const body = bodyObject(request.body);
     const decision = body.decision === 'approve' ? 'approve' : body.decision === 'cancel' ? 'cancel' : null;
     if (!decision) throw new DomainError('VALIDATION_FAILED', 'decision must be approve or cancel');
-    const action = await decideActionRequest(database, actor, conversationId, actionId, decision, options.mediaStore);
+    // Optional one-time credential from the confirmation card's password field. It is passed
+    // straight into SecretBox encryption inside the config executor and never persisted in
+    // plaintext, events, audit rows or chat messages.
+    const credential = typeof body.credential === 'string' && body.credential.trim().length > 0 ? body.credential.trim() : undefined;
+    const action = await decideActionRequest(database, actor, conversationId, actionId, decision, options.mediaStore, box, credential);
     return { action };
+  });
+
+  // ---- Generation status (resolves image candidates and direct video jobs to fileIds) ----
+  app.get('/v1/projects/:projectId/generation-status', async (request) => {
+    const actor = requireActor(request);
+    const { projectId } = request.params as { projectId: string };
+    const q = request.query as Record<string, unknown>;
+    return readGenerationStatus(database, actor, projectId, {
+      ...(typeof q.generationId === 'string' && q.generationId ? { generationId: q.generationId } : {}),
+      ...(typeof q.jobId === 'string' && q.jobId ? { jobId: q.jobId } : {}),
+    });
   });
 
   // ---- Built-in tool & skill documentation (readable by project members) ----
