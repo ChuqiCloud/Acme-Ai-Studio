@@ -28,6 +28,7 @@ import { onTablistKeyDown } from './lib/tablist';
 import { mediaCache } from './lib/mediaCache';
 import type { Conversation, PlanningEnvelope, Project } from './lib/types';
 import { DesktopOnlineUpdateButton } from './components/UpdateNotifier';
+import { AppLogo } from './components/AppLogo';
 
 /**
  * Normal-mode studio shell: project → conversation → chat, with the plan/quote card beside it.
@@ -276,12 +277,12 @@ export function App(): JSX.Element {
       <>
       <div className="shell homeshell">
         <header className="topbar">
-          <div className="brand"><span className="mark" aria-hidden="true" />Acme AI Studio</div>
+          <div className="brand"><AppLogo size={26} radius={7} />Acme AI Studio</div>
           <span className="mode">项目首页</span>
           <span className="spacer" />
           <span className="who" title={session.user.displayName}>{session.user.displayName}</span>
           <DesktopOnlineUpdateButton />
-        <button className="flat topbar-theme" type="button" onClick={toggleTheme} title="切换深色/浅色外观">{theme === 'dark' ? '☀ 浅色' : '☾ 深色'}</button>
+          <button className="flat topbar-theme" type="button" onClick={toggleTheme} title="切换深色/浅色外观">{theme === 'dark' ? '☀ 浅色' : '☾ 深色'}</button>
           {isAdmin ? (
             <button className="flat" type="button" onClick={() => { setPanel('catalog'); setView('studio'); }}>模型配置</button>
           ) : null}
@@ -332,7 +333,7 @@ export function App(): JSX.Element {
     <>
     <div className="shell">
       <header className="topbar">
-        <div className="brand"><span className="mark" aria-hidden="true" />Acme AI Studio</div>
+        <div className="brand"><AppLogo size={26} radius={7} />Acme AI Studio</div>
         <span className="mode">工作台</span>
         {project !== undefined || isAdmin ? (
           <span className="modeswitch" role="tablist" aria-label="工作区面板" onKeyDown={onTablistKeyDown}>
@@ -361,7 +362,7 @@ export function App(): JSX.Element {
         <button className="flat" type="button" onClick={() => { setView('home'); setNotice(null); }}>项目首页</button>
         <button className="flat" type="button" onClick={() => setPairingOpen(true)}>手机配对</button>
         <DesktopOnlineUpdateButton />
-          <button className="flat topbar-theme" type="button" onClick={toggleTheme} title="切换深色/浅色外观">{theme === 'dark' ? '☀ 浅色' : '☾ 深色'}</button>
+        <button className="flat topbar-theme" type="button" onClick={toggleTheme} title="切换深色/浅色外观">{theme === 'dark' ? '☀ 浅色' : '☾ 深色'}</button>
         <span className="who" title={session.user.displayName}>{session.user.displayName}</span>
         <button className="flat" type="button" onClick={() => void signOut()}>退出</button>
       </header>

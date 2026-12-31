@@ -100,7 +100,7 @@
     verified: false,
     manifest: null,
     artifacts: { windows: null, android: null },
-    tag: 'v0.2.5-preview.3',
+    tag: 'v0.2.5-preview.4',
   };
 
   function formatBytes(n) {
@@ -127,7 +127,7 @@
     const art = state.artifacts[platform];
     const r = route || activeRoute;
     if (art && art.url) return mirrorUrl(r, art.url);
-    const tag = state.tag || 'v0.2.5-preview.3';
+    const tag = state.tag || 'v0.2.5-preview.4';
     const ver = tag.replace(/^v/, '').replace(/-preview\..*$/, '');
     const fallback = platform === 'android'
       ? 'https://github.com/' + CFG.repo + '/releases/download/' + tag + '/AcmeAIStudio_' + ver + '_android.apk'
@@ -329,6 +329,213 @@
       box.textContent = '二维码生成失败';
     }
   }
+
+  (function initHeroStage() {
+    const root = $('#heroStage');
+    if (!root) return;
+    const reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+    const typeEl = $('#ltTypeText');
+    const tool1 = $('#ltTool1');
+    const tool2 = $('#ltTool2');
+    const ltConfirm = $('#ltConfirm');
+    const ltDoneSub = $('#ltDoneSub');
+    const ltShotCount = $('#ltShotCount');
+    const ltBoardFootText = $('#ltBoardFootText');
+    const island = $('#phIsland');
+    const islandText = island ? $('.ph-island-text', island) : null;
+    const p2p = $('#phP2p');
+    const sheet = $('#phSheet');
+    const sheetTitle = $('#phSheetTitle');
+    const sheetSub = $('#phSheetSub');
+    const sheetPrice = $('#phPrice');
+    const phYes = $('#phYesBtn');
+    const phYesLabel = $('#phYesLabel');
+    const phFinger = $('#phFinger');
+    const phSyncText = $('#phSyncText');
+    const phSyncPct = $('#phSyncPct');
+    const phTrackBar = $('#phTrackBar');
+    const phSyncBar = $('.ph-syncbar', root);
+    const arcSvg = $('.st-link-svg', root);
+    const caps = $$('.cap-step', root);
+    const shotCards = $$('.sb-card', root);
+    const mirrorCards = $$('.ph-thumb', root);
+
+    // Clone SVG artwork into phone thumbnails once (rewriting gradient ids so mirrors never collide)
+    shotCards.slice(0, 4).forEach((card, idx) => {
+      const art = $('.sb-art', card);
+      const target = $('.ph-mirror-art', mirrorCards[idx]);
+      if (art && target) {
+        const prefix = 'm' + idx + '_';
+        const html = art.innerHTML.replace(/id="([^"]+)"/g, 'id="' + prefix + '$1"').replace(/url\(#([^)]+)\)/g, 'url(#' + prefix + '$1)');
+        target.innerHTML = html;
+      }
+    });
+
+    const FULL_TEXT = '把第一集整理成 6 个分镜，先出主角定妆照';
+    const CYCLE = 13600;
+    const shotStart = [7200, 7820, 8440, 9060, 9680, 10300];
+    const shotDur = 560;
+    const shotLabels = ['01', '02', '03', '04', '05', '06'];
+
+    const cache = new Map();
+    function setText(el, val) {
+      if (!el || cache.get(el) === val) return;
+      cache.set(el, val);
+      el.textContent = val;
+    }
+    function cls(el, name, on) {
+      if (!el) return;
+      if (el.classList.contains(name) !== !!on) el.classList.toggle(name, !!on);
+    }
+
+    function applyAt(rawMs, force) {
+      const t = (reduceMotion && !force) ? 12100 : ((rawMs % CYCLE) + CYCLE) % CYCLE;
+
+      const typeP = Math.max(0, Math.min(1, (t - 120) / 1260));
+      const chars = Math.round(typeP * FULL_TEXT.length);
+      setText(typeEl, FULL_TEXT.slice(0, chars));
+
+      cls(tool1, 'is-done', t >= 1660);
+      cls(tool2, 'is-done', t >= 2360);
+      cls(ltConfirm, 'is-visible', t >= 3040);
+      cls(ltConfirm, 'is-pressing', t >= 6640 && t < 6860);
+      cls(ltConfirm, 'is-confirmed', t >= 6780);
+
+      cls(island, 'is-open', t >= 3620 && t < 5720);
+      setText(islandText, t >= 4700 ? '待你确认生图' : '电脑请求确认');
+      setText(p2p, t >= 3620 && t < 11000 ? '同步中' : 'P2P 直连');
+      cls(sheet, 'is-open', t >= 3880 && t < 12900);
+      cls(sheet, 'is-tapping', t >= 6320 && t < 6440);
+      cls(phFinger, 'is-shown', t >= 5880 && t < 6420);
+      cls(phYes, 'is-confirmed', t >= 6440);
+
+      if (t < 6440) {
+        setText(phYesLabel, '确认生成');
+        setText(sheetTitle, '生图确认 · 主角定妆照');
+        setText(sheetSub, 'Seedream 4.5 · 2K · 由手机确认后下发');
+        setText(sheetPrice, '¥0.20');
+      } else if (t < 11000) {
+        setText(phYesLabel, '✓ 已确认，开始生成');
+        setText(sheetTitle, '已确认 · 下发至电脑');
+        setText(sheetSub, '电脑后台正在执行图像任务');
+        setText(sheetPrice, '已授权');
+      } else {
+        setText(phYesLabel, '✓ 6 个分镜已完成');
+        setText(sheetTitle, '分镜画面已同步到手机');
+        setText(sheetSub, '6 / 6 已就绪 · 可随时审片批注');
+        setText(sheetPrice, '完成');
+      }
+
+      let doneCount = 0;
+      shotCards.forEach((card, i) => {
+        const st = shotStart[i];
+        const dn = st + shotDur;
+        const done = t >= dn;
+        if (done) doneCount++;
+        cls(card, 'is-queued', t >= st - 340 && t < st);
+        cls(card, 'is-generating', t >= st && t < dn);
+        cls(card, 'is-done', done);
+        cls(card, 'is-highlight', i === 1 && t >= 11100 && t < 12900);
+        const bar = $('.sb-prog', card);
+        if (bar) {
+          const p = t >= st - 340 && t < dn ? Math.max(0, Math.min(1, (t - (st - 340)) / (shotDur + 340))) : (done ? 1 : 0);
+          bar.style.transform = 'scaleX(' + p.toFixed(3) + ')';
+        }
+        const wireB = $('.sb-wire b', card);
+        if (wireB) {
+          const nextLabel = (t >= st && t < dn)
+            ? Math.min(99, Math.round(((t - st) / shotDur) * 100)) + '%'
+            : shotLabels[i];
+          setText(wireB, nextLabel);
+        }
+      });
+
+      mirrorCards.forEach((mc, i) => {
+        cls(mc, 'is-done', t >= shotStart[i] + shotDur + 240);
+      });
+
+      setText(ltShotCount, doneCount + ' / 6');
+      cls(ltShotCount, 'is-full', doneCount === 6);
+      if (t < 6780) {
+        setText(ltBoardFootText, t >= 2360 ? '分镜脚本已就绪' : '等待生成指令');
+        setText(ltDoneSub, '正在下发至生成队列…');
+      } else if (t < 11000) {
+        setText(ltBoardFootText, '图像模型生成中…');
+        setText(ltDoneSub, '已下发至电脑后台队列');
+      } else {
+        setText(ltBoardFootText, '全部就绪 · 可审片');
+        setText(ltDoneSub, '全部镜头已生成');
+      }
+
+      const prog = t < 6780 ? 0 : t < 11000 ? Math.max(0.04, Math.min(0.98, (t - 7000) / 4200)) : 1;
+      if (phTrackBar) phTrackBar.style.transform = 'scaleX(' + prog.toFixed(3) + ')';
+      cls(phSyncBar, 'is-complete', t >= 11000);
+      if (t < 3880) {
+        setText(phSyncText, '已连接电脑');
+        setText(phSyncPct, '待机');
+      } else if (t < 6440) {
+        setText(phSyncText, '收到 1 项生图请求');
+        setText(phSyncPct, '待确认');
+      } else if (t < 11000) {
+        setText(phSyncText, '正在生成第 ' + Math.min(6, Math.floor(Math.max(0, t - 7200) / 620) + 1) + ' / 6 镜');
+        setText(phSyncPct, Math.round(prog * 100) + '%');
+      } else {
+        setText(phSyncText, '已同步 6 个分镜到手机');
+        setText(phSyncPct, '✓ 完成');
+      }
+
+      cls(arcSvg, 'is-active', t >= 3560 && t < 11500);
+      const capIdx = t < 3560 ? 0 : t < 7000 ? 1 : 2;
+      caps.forEach((c, idx) => {
+        cls(c, 'active', idx === capIdx);
+        cls(c, 'done', idx < capIdx || (idx === 2 && t >= 11000));
+      });
+    }
+
+    let manualOffset = null;
+    window.__acmeStageSeek = function (ms) {
+      manualOffset = Number(ms) || 0;
+      applyAt(manualOffset, true);
+    };
+
+    if (reduceMotion) {
+      applyAt(12100);
+      return;
+    }
+
+    function tick(now) {
+      if (manualOffset === null && !document.hidden) applyAt(now);
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+
+    if (window.matchMedia && window.matchMedia('(pointer: fine)').matches) {
+      let targetX = 0, targetY = 0, curX = 0, curY = 0, rafId = 0;
+      const scaleEl = $('.stage-scale', root);
+      function animateParallax() {
+        curX += (targetX - curX) * 0.12;
+        curY += (targetY - curY) * 0.12;
+        if (scaleEl) {
+          scaleEl.style.setProperty('--px', curX.toFixed(3));
+          scaleEl.style.setProperty('--py', curY.toFixed(3));
+        }
+        if (Math.abs(targetX - curX) > 0.002 || Math.abs(targetY - curY) > 0.002) {
+          rafId = requestAnimationFrame(animateParallax);
+        } else {
+          rafId = 0;
+        }
+      }
+      function kick() { if (!rafId) rafId = requestAnimationFrame(animateParallax); }
+      root.addEventListener('pointermove', (ev) => {
+        const r = root.getBoundingClientRect();
+        targetX = Math.max(-1, Math.min(1, ((ev.clientX - r.left) / r.width - 0.5) * 2));
+        targetY = Math.max(-1, Math.min(1, ((ev.clientY - r.top) / r.height - 0.5) * 2));
+        kick();
+      });
+      root.addEventListener('pointerleave', () => { targetX = 0; targetY = 0; kick(); });
+    }
+  })();
 
   renderReleaseInfo();
   loadManifest();

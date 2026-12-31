@@ -64,6 +64,6 @@ test('Mobile app.json pins package com.mryunqi.acmeaistudio and numeric version 
   assert.equal(appJson.expo.android.package, 'com.mryunqi.acmeaistudio');
   assert.equal(appJson.expo.ios.bundleIdentifier, 'com.mryunqi.acmeaistudio');
   assert.equal(appJson.expo.version, '0.2.5');
-  assert.equal(appJson.expo.android.versionCode, 8);
-  assert.equal(appJson.expo.ios.buildNumber, '8');
+  assert.equal(appJson.expo.android.versionCode, 9);
+  assert.equal(appJson.expo.ios.buildNumber, '9');
 });

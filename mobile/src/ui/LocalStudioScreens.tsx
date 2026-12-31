@@ -10,6 +10,7 @@ import {
 } from '../lib/localStudio';
 import { theme } from './theme';
 import { BrandIcon, mobileBrandFromModelOrProvider } from './BrandIcon';
+import { AppLogo } from './AppLogo';
 
 function VideoPlayerCard({ uri }: { uri: string }) {
   const player = useVideoPlayer(uri, (p) => { p.loop = false; });
@@ -24,7 +25,10 @@ export function ModeSelectScreen(props: {
 }) {
   return (
     <ScrollView contentContainerStyle={styles.modeWrap}>
-      <Text style={styles.modeBrand}>Acme AI Studio</Text>
+      <View style={styles.modeBrandRow}>
+        <AppLogo size={52} radius={14} />
+        <Text style={styles.modeBrand}>Acme AI Studio</Text>
+      </View>
       <Text style={styles.modeSub}>选择本次使用方式（随时可在顶栏切换）</Text>
 
       <Pressable style={styles.modeCardPrimary} onPress={props.onRemoteControl} accessibilityRole="button" accessibilityLabel="远程控制电脑">
@@ -600,6 +604,7 @@ const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   root: { flex: 1, backgroundColor: theme.color.bg },
   modeWrap: { padding: theme.space.xl, backgroundColor: theme.color.bg, minHeight: '100%', justifyContent: 'center' },
+  modeBrandRow: { flexDirection: 'row', alignItems: 'center', gap: theme.space.md, marginBottom: theme.space.xs },
   modeBrand: { color: theme.color.text, fontSize: 28, fontWeight: '800', letterSpacing: 0.5 },
   modeSub: { color: theme.color.textMuted, fontSize: theme.font.md, marginTop: theme.space.xs, marginBottom: theme.space.xl },
   modeCardPrimary: { backgroundColor: '#142338', borderRadius: theme.radius.lg, padding: theme.space.xl, borderWidth: 1.5, borderColor: theme.color.accent, marginBottom: theme.space.lg },

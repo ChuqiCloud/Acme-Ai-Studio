@@ -31,6 +31,7 @@ import { MobileUpdateCard } from './src/ui/MobileUpdateCard';
 import { checkMobileOnlineUpdate } from './src/lib/mobileUpdateService';
 import { RemoteCreateScreen } from './src/ui/RemoteStudioScreen';
 import { theme } from './src/ui/theme';
+import { AppLogo } from './src/ui/AppLogo';
 
 type Screen =
   | { name: 'projects' }
@@ -368,7 +369,9 @@ export default function App() {
       <SafeAreaProvider initialMetrics={initialWindowMetrics}>
         <SafeAreaView style={styles.boot} edges={['top', 'left', 'right', 'bottom']}>
           {statusBar}
-          <ActivityIndicator color={theme.color.accent} />
+          <AppLogo size={76} radius={20} />
+          <Text style={styles.bootTitle}>Acme AI Studio</Text>
+          <ActivityIndicator color={theme.color.accent} style={{ marginTop: theme.space.lg }} />
         </SafeAreaView>
       </SafeAreaProvider>
     );
@@ -399,6 +402,7 @@ export default function App() {
           <View style={styles.fill}>
             <View style={[styles.topbar, compactTopbar && styles.topbarCompact]}>
               <Pressable onPress={() => persistAppMode('mode-select')} accessibilityRole="button" accessibilityLabel="切换运行模式" style={styles.brandPress}>
+                <AppLogo size={compactTopbar ? 24 : 28} radius={7} />
                 <Text style={[styles.brand, compactTopbar && styles.brandCompact]} numberOfLines={1}>
                   {appMode === 'local' ? '本地创作' : '遥控电脑'}
                 </Text>
@@ -546,10 +550,11 @@ export default function App() {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: theme.color.bg },
   boot: { flex: 1, backgroundColor: theme.color.bg, alignItems: 'center', justifyContent: 'center' },
+  bootTitle: { color: theme.color.text, fontSize: theme.font.xl, fontWeight: '800', marginTop: theme.space.md, letterSpacing: 0.3 },
   fill: { flex: 1 },
   topbar: { flexDirection: 'row', alignItems: 'center', gap: theme.space.sm, paddingHorizontal: theme.space.lg, paddingTop: theme.space.sm, paddingBottom: theme.space.sm, borderBottomWidth: 1, borderBottomColor: theme.color.border, minHeight: 56 },
   topbarCompact: { paddingHorizontal: theme.space.sm, gap: theme.space.xs },
-  brandPress: { minHeight: 40, justifyContent: 'center' },
+  brandPress: { minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: theme.space.sm, justifyContent: 'flex-start' },
   brand: { color: theme.color.text, fontWeight: '700', fontSize: theme.font.lg },
   brandCompact: { fontSize: theme.font.md },
   transportChip: { color: theme.color.textMuted, fontSize: 11, paddingHorizontal: 7, paddingVertical: 3, borderRadius: 10, backgroundColor: theme.color.surfaceRaised, overflow: 'hidden', maxWidth: 120 },

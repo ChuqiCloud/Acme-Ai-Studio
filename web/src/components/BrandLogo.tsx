@@ -1,4 +1,5 @@
 import { useId, type JSX } from 'react';
+import { AppLogo } from './AppLogo';
 import volcengineColorSvg from '@lobehub/icons-static-svg/icons/volcengine-color.svg?raw';
 import doubaoColorSvg from '@lobehub/icons-static-svg/icons/doubao-color.svg?raw';
 import deepseekColorSvg from '@lobehub/icons-static-svg/icons/deepseek-color.svg?raw';
@@ -136,6 +137,20 @@ export function BrandLogo({
   const icon = innerSvgContent(brand, brand + rawId);
   const iconSize = Math.round(size * (icon ? 0.66 : 0.62));
 
+  if (brand === 'acme') {
+    if (plain) {
+      return (
+        <span className="brand-logo-plain brand-logo-acme" style={{ width: size, height: size, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }} title={title ?? meta.label} aria-label={meta.label}>
+          <AppLogo size={iconSize} radius={Math.max(4, Math.round(iconSize * 0.24))} />
+        </span>
+      );
+    }
+    return (
+      <span className={'brand-logo brand-logo-acme' + (className ? ' ' + className : '')} style={{ width: size, height: size, borderRadius: rounded, overflow: 'hidden', flexShrink: 0, display: 'inline-flex' }} title={title ?? meta.label} aria-label={meta.label}>
+        <AppLogo size={size} radius={rounded} />
+      </span>
+    );
+  }
   const glyph = icon ? (
     <svg
       width={iconSize}
