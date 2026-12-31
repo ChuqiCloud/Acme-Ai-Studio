@@ -10,13 +10,13 @@ use tauri::Manager;
 
 /// Errors returned across the IPC boundary carry a stable machine code plus a human message.
 #[derive(Debug, Serialize)]
-struct BridgeError {
-    code: String,
-    message: String,
+pub(crate) struct BridgeError {
+    pub(crate) code: String,
+    pub(crate) message: String,
 }
 
 impl BridgeError {
-    fn new(code: &str, message: impl Into<String>) -> Self {
+    pub(crate) fn new(code: &str, message: impl Into<String>) -> Self {
         Self { code: code.to_string(), message: message.into() }
     }
 }
@@ -35,17 +35,18 @@ impl From<UpdateError> for BridgeError {
 
 /// P4-05: the update signing key is pinned at build time (`ACME_UPDATE_PUBLIC_KEY`, base64
 /// minisign public key). A feed or manifest can never supply or replace its own trust anchor.
-const UPDATE_PUBLIC_KEY: &str = match option_env!("ACME_UPDATE_PUBLIC_KEY") {
+pub(crate) const UPDATE_PUBLIC_KEY: &str = match option_env!("ACME_UPDATE_PUBLIC_KEY") {
     Some(key) => key,
     None => "",
 };
 
 mod local_server;
+mod update_installer;
 
 use local_server::LocalServerHandle;
 
-struct DesktopState {
-    local_server: Mutex<Option<LocalServerHandle>>,
+pub(crate) struct DesktopState {
+    pub(crate) local_server: Mutex<Option<LocalServerHandle>>,
     last_local_error: Mutex<Option<String>>,
     external_instance: Mutex<String>,
     desktop_mode: Mutex<String>,
@@ -296,7 +297,7 @@ fn cache_clear(app: tauri::AppHandle) -> Result<(), BridgeError> {
     *state.hits.lock().map_err(|_| BridgeError::new("LOCKED", "cache is busy"))? = 0;
     *state.misses.lock().map_err(|_| BridgeError::new("LOCKED", "cache is busy"))? = 0;
     *state.evictions.lock().map_err(|_| BridgeError::new("LOCKED", "cache is busy"))? = 0;
-    Ok(())
+            Ok(())
 }
 
 /// The target triple-ish key used in update manifests ("windows-x86_64", "macos-aarch64"...).
@@ -320,6 +321,7 @@ struct AppVersionResponse {
     version: String,
     target: String,
     platform: String,
+    release_tag: Option<String>,
 }
 
 #[tauri::command]
@@ -328,7 +330,54 @@ fn app_version() -> AppVersionResponse {
         version: env!("CARGO_PKG_VERSION").to_string(),
         target: desktop_target(),
         platform: std::env::consts::OS.to_string(),
+        release_tag: option_env!("ACME_RELEASE_TAG").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
     }
+}
+
+#[tauri::command(async)]
+fn desktop_check_update(
+    app: tauri::AppHandle,
+    source: Option<String>,
+) -> Result<update_installer::VerifiedUpdateDto, BridgeError> {
+    let verified = update_installer::run_check_update(source)?;
+    let manager = app.state::<update_installer::UpdateManager>();
+    if let Ok(mut inner) = manager.lock_state() {
+        inner.verified = Some(verified.clone());
+        // Never overwrite an active download/install phase with check status.
+        if inner.phase != "downloading" && inner.phase != "ready" && inner.phase != "installing" {
+            inner.phase = if verified.update_available { "available".to_string() } else { "up-to-date".to_string() };
+        }
+        inner.error = None;
+    }
+    Ok(update_installer::VerifiedUpdateDto::from(verified))
+}
+
+#[tauri::command]
+fn desktop_start_update_download(
+    app: tauri::AppHandle,
+    prefer_mirrors: Option<bool>,
+) -> Result<(), BridgeError> {
+    let manager = app.state::<update_installer::UpdateManager>();
+    let verified = manager.current_verified()?;
+    update_installer::start_download(&app, &manager, verified, prefer_mirrors.unwrap_or(false))
+}
+
+#[tauri::command]
+fn desktop_update_progress(app: tauri::AppHandle) -> update_installer::UpdateProgressSnapshot {
+    let manager = app.state::<update_installer::UpdateManager>();
+    manager.snapshot()
+}
+
+#[tauri::command]
+fn desktop_cancel_update_download(app: tauri::AppHandle) -> Result<(), BridgeError> {
+    let manager = app.state::<update_installer::UpdateManager>();
+    update_installer::cancel_download(&manager)
+}
+
+#[tauri::command(async)]
+fn desktop_install_update(app: tauri::AppHandle) -> Result<(), BridgeError> {
+    let manager = app.state::<update_installer::UpdateManager>();
+    update_installer::install_now(&app, &manager)
 }
 
 #[derive(Debug, Serialize)]
@@ -550,6 +599,7 @@ pub fn run() {
                 instance: Mutex::new(instance),
                 instance_path,
             });
+            app.manage(update_installer::UpdateManager::new());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -577,6 +627,11 @@ pub fn run() {
             desktop_mode_get,
             verify_update_manifest,
             verify_granted_update_artifact,
+            desktop_check_update,
+            desktop_start_update_download,
+            desktop_update_progress,
+            desktop_cancel_update_download,
+            desktop_install_update,
         ])
         .build(tauri::generate_context!())
         .expect("error while running Acme AI Studio desktop shell")

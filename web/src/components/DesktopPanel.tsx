@@ -575,8 +575,12 @@ export function DesktopPanel({ projectId }: { projectId?: string }): JSX.Element
       <section className="deskcard" aria-label="版本与更新">
         <header className="problockhead">
           <b>版本与更新</b>
-          <small>{appInfo === null ? (appInfoError === null ? '读取中…' : '版本未知') : 'v' + appInfo.version + ' · ' + appInfo.target}</small>
+          <small>{appInfo === null ? (appInfoError === null ? '读取中…' : '版本未知') : 'v' + appInfo.version + (appInfo.release_tag ? ' ' + appInfo.release_tag : '') + ' · ' + appInfo.target}</small>
         </header>
+        <div className="online-upd-section">
+          <p className="hint" style={{ marginTop: 0 }}>在线一键升级：点击右上角顶栏的「更新」按钮即可在线检查、后台下载、签名验真并自动重启覆盖安装。首次从 0.2.4 及更早版本升级到 0.2.5，需要先在下方「打开官方下载页面」下载并覆盖安装一次 0.2.5（保留全部项目数据）；安装 0.2.5 后，之后的所有新版本都可以直接点击顶栏「更新」一键升级。</p>
+          <p className="hint"><a className="link" href="https://chuqicloud.github.io/Acme-Ai-Studio/" target="_blank" rel="noreferrer">打开官方下载页面（支持加速镜像与本地验真）</a></p>
+        </div>
         {appInfoError === null ? null : <p className="error-inline" role="alert">{appInfoError}</p>}
         <div className="deskrow">
           <button type="button" className="flat" disabled={policyBusy} onClick={() => void checkPolicy()}>{policyBusy ? '检查中…' : '检查更新策略'}</button>

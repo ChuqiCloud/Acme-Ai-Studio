@@ -71,6 +71,9 @@ jobs:
             const m = JSON.parse(fs.readFileSync("update-manifest.json", "utf8"));
             console.log("update-manifest version:", m.version, "expected base:", expected);
             if (!expected || m.version !== expected) { console.error("Manifest version mismatch"); process.exit(1); }
+            const apkEntry = m.platforms && m.platforms["mobile-android"];
+            if (!apkEntry || !apkEntry.url || apkEntry.url.length < 10) { console.error("Missing mobile-android entry in signed manifest"); process.exit(1); }
+            console.log("Manifest has both windows-x86_64 and mobile-android targets");
           '
       - name: Verify APK signature, package, versionName/versionCode and WebRTC native lib
         working-directory: public-dl
@@ -102,6 +105,9 @@ jobs:
           EXE_PATH="$(ls *windows-x86_64-setup.exe | head -n 1)"
           cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/desktop/core/Cargo.toml" --example verify_manifest -- \
             update-manifest.json update-manifest.json.minisig "$UPDATE_PUBLIC_KEY" windows-x86_64 0.1.0 "$EXE_PATH"
+          APK_PATH="$(ls *android.apk | head -n 1)"
+          cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/desktop/core/Cargo.toml" --example verify_manifest -- \
+            update-manifest.json update-manifest.json.minisig "$UPDATE_PUBLIC_KEY" mobile-android 0.1.0 "$APK_PATH"
       - name: Inspect NSIS installer contents for embedded server, Node runtime and FFmpeg
         working-directory: public-dl
         run: |
@@ -113,3 +119,24 @@ jobs:
           grep -i 'runtime\\node.exe' nsis-list.txt || grep -i 'runtime/node.exe' nsis-list.txt
           grep -i 'ffmpeg\\ffmpeg.exe' nsis-list.txt || grep -i 'ffmpeg/ffmpeg.exe' nsis-list.txt
           echo "PUBLIC_RELEASE_VERIFICATION_OK"
+      - name: Verify GitHub Pages signed feed matches release tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          TAG="$INPUT_TAG"
+          for i in $(seq 1 10); do
+            if curl -fsSL -A "Mozilla/5.0" "https://chuqicloud.github.io/Acme-Ai-Studio/latest/update-manifest.json?_cb=$(date +%s%N)" -o pages-manifest.json; then
+              LIVE="$(node -p "JSON.parse(require('fs').readFileSync('pages-manifest.json','utf8')).release_tag || ''")"
+              echo "Pages latest release_tag: $LIVE (expected: $TAG)"
+              if [ "$LIVE" = "$TAG" ]; then
+                curl -fsSL -A "Mozilla/5.0" "https://chuqicloud.github.io/Acme-Ai-Studio/" -o pages-index.html
+                grep -q "Acme AI Studio" pages-index.html
+                echo "PAGES_PUBLIC_FEED_MATCHES_RELEASE"
+                exit 0
+              fi
+            fi
+            sleep 10
+          done
+          echo "Pages feed release_tag mismatch" >&2
+          exit 1

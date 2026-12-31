@@ -156,6 +156,7 @@ jobs:
         working-directory: desktop/src-tauri
         env:
           ACME_UPDATE_PUBLIC_KEY: ${{ vars.ACME_UPDATE_PUBLIC_KEY }}
+          ACME_RELEASE_TAG: ${{ github.ref_name }}
         run: |
           if (-not $env:ACME_UPDATE_PUBLIC_KEY) { throw "GitHub variable ACME_UPDATE_PUBLIC_KEY is not set" }
           $env:ACME_UPDATE_PUBLIC_KEY = $env:ACME_UPDATE_PUBLIC_KEY.Trim()
@@ -213,7 +214,9 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --tag "$GITHUB_REF_NAME" \
             --artifact-dir dist-release \
-            --platforms "windows-x86_64=setup.exe" \
+            --platforms "windows-x86_64=setup.exe,mobile-android=.apk" \
+            --release-tag "$GITHUB_REF_NAME" \
+            --version-code "$(node -p "require('./mobile/app.json').expo.android.versionCode")" \
             --out-dir dist-manifest
           cp dist-manifest/update-manifest.json dist-manifest/update-manifest.json.minisig dist-release/
           EXE_PATH="$(ls dist-release/*windows-x86_64-setup.exe | head -n 1)"
@@ -224,6 +227,14 @@ jobs:
             windows-x86_64 \
             "0.1.0" \
             "$EXE_PATH"
+          APK_PATH="$(ls dist-release/*android.apk | head -n 1)"
+          cargo run --quiet --locked --manifest-path desktop/core/Cargo.toml --example verify_manifest -- \
+            dist-manifest/update-manifest.json \
+            dist-manifest/update-manifest.json.minisig \
+            "$UPDATE_PUBLIC_KEY" \
+            mobile-android \
+            "0.1.0" \
+            "$APK_PATH"
       - name: Generate SHA256SUMS and release notes (safe file generation)
         run: |
           VERSION="$(node -p "require('./package.json').version")"
@@ -254,3 +265,58 @@ jobs:
           else
             gh release create "$TAG" dist-release/* --repo "$GITHUB_REPOSITORY" --title "Acme AI Studio $TAG" --notes-file release-notes.md "${ARGS[@]}"
           fi
+
+  deploy-pages:
+    name: Publish GitHub Pages download site with new signed manifest
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: [verify-and-publish]
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: https://chuqicloud.github.io/Acme-Ai-Studio/
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v7
+        with:
+          name: signed-release-bundle
+          path: dist-release
+      - name: Assemble Pages static bundle with freshly signed manifest
+        run: |
+          set -euo pipefail
+          node scripts/prepare-pages-dist.mjs dist-pages
+          mkdir -p dist-pages/latest
+          cp dist-release/update-manifest.json dist-pages/latest/update-manifest.json
+          cp dist-release/update-manifest.json.minisig dist-pages/latest/update-manifest.json.minisig
+          touch dist-pages/.nojekyll
+          ls -la dist-pages/latest
+      - name: Run site crypto & manifest tests before deployment
+        run: node --test tests/pages-site.test.mjs tests/update-signing.test.mjs
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist-pages
+      - uses: actions/deploy-pages@v4
+      - name: Verify public Pages manifest converges to this release tag
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 20); do
+            if curl -fsSL -A "AcmePagesVerify" "https://chuqicloud.github.io/Acme-Ai-Studio/latest/update-manifest.json?_cb=$(date +%s%N)" -o pages-live-manifest.json; then
+              LIVE="$(node -p "JSON.parse(require('fs').readFileSync('pages-live-manifest.json','utf8')).release_tag || ''")"
+              echo "Live release_tag: $LIVE (expected $GITHUB_REF_NAME)"
+              if [ "$LIVE" = "$GITHUB_REF_NAME" ]; then
+                echo "PAGES_MANIFEST_LIVE_OK"
+                exit 0
+              fi
+            fi
+            sleep 6
+          done
+          echo "Pages manifest did not converge to $GITHUB_REF_NAME in time" >&2
+          exit 1

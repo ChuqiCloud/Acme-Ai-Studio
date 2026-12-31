@@ -14,7 +14,7 @@ export function sha256Hex(data) {
   return createHash('sha256').update(data).digest('hex');
 }
 
-export function buildReleaseNotes({ version, tag, repo, versionCode = 5, certSha256 = EXPECTED_ANDROID_CERT_SHA256 }) {
+export function buildReleaseNotes({ version, tag, repo, versionCode = 6, certSha256 = EXPECTED_ANDROID_CERT_SHA256 }) {
   const hex = certSha256.toUpperCase().replace(/[^0-9A-F]/g, '');
   const certUpper = hex.match(/.{2}/g).join(':');
   const apkName = 'AcmeAIStudio_' + version + '_android.apk';
@@ -26,6 +26,10 @@ export function buildReleaseNotes({ version, tag, repo, versionCode = 5, certSha
     '预览版发布。本 Release 由 GitHub Actions 自动构建、签名并通过证书/清单校验。',
     '',
     '### 本版本亮点',
+    '- **全新官方下载站（GitHub Pages）**：https://chuqicloud.github.io/Acme-Ai-Studio/ 实时展示最新签名版本、自动识别 Windows/Android 设备、支持多线路加速切换与实时测速、一键复制链接与手机扫码下载，并提供本地拖入文件 SHA-256 验真工具（纯本地计算不上传）。',
+    '- **桌面端一键在线自动更新**：顶栏新增「更新」按钮，自动从 GitHub Pages 拉取签名清单并用编译内置公钥验证 Ed25519 签名；后台流式下载实时显示进度与速度，强制核对 SHA-256，点「立即重启并安装」自动关闭内置服务端并调用 NSIS 原地覆盖安装、保留全部项目数据并自动启动新版；支持开启「检测到新版本自动下载」。'
+    '- **Android App 内在线检查与下载安装**：App 内直接验证官方签名清单，无需跳浏览器找链接；支持下载进度显示与加速镜像切换、分块流式 SHA-256 校验，通过内置原生 FileProvider 正确设置 APK MIME 类型调起系统安装界面覆盖升级。',
+    '- **预览版序号精准比较**：签名更新清单新增 release_tag 与 Android version_code 字段，两个原生版本号相同的预览版（如 preview.1 与 preview.2）也能准确按序号判断升级与防降级。',
     '- **修复内置服务端与手机远程连接报错**：兼容历史 CRLF/LF 迁移校验和（自动升级为规范 LF 哈希，不改动业务数据），并在桌面「连接与桌面」卡片直接展示内置服务端真实错误原因；修复手机远程连接提示 crypto.getRandomValues must be defined 的问题。',
     '- **支持文本模型驱动全流程 Chat Agent**：模型配置现在支持文本模型（DeepSeek、豆包 Pro、Qwen、GLM、GPT-4o 及任意 OpenAI 兼容模型/接入点），可一键设为「对话大脑」，自动补齐 text.chat 能力、token 费率、路由分类与额度；也可以在「对话」页顶部直接一键选模型开聊。',
     '- **全流程智能操作与内置工具/Skill 文档**：Agent 新增直接落盘写工具（写剧本 save_script、建剧集/场次、批量建分镜 create_shots、改分镜 update_shot、建角色/场景/道具资产 create_asset、绑定参考图），并可直接下发图像/视频生成任务（支持参考图与首帧串联）。生图/生视频默认在对话里生成一键「确认生成」卡片（可开启「付费生成免确认」全自动执行）。对话页内置「工具与 Skill 文档」抽屉，Agent 自身也可通过 read_skill_doc / list_studio_tools 随时读取 6 个内置 Skill 的完整规范与工具说明。',
@@ -83,7 +87,7 @@ if (process.argv[1] && process.argv[1].endsWith('write-release-notes.mjs')) {
     process.exit(1);
   }
   const appJson = JSON.parse(readFileSync(join(dirname(dirname(fileURLToPath(import.meta.url))), 'mobile', 'app.json'), 'utf8'));
-  const versionCode = Number(appJson.expo?.android?.versionCode ?? 4);
+  const versionCode = Number(appJson.expo?.android?.versionCode ?? 6);
   const notes = buildReleaseNotes({ version, tag, repo, versionCode });
   writeFileSync(join(dirname(outDir), 'release-notes.md'), notes, 'utf8');
   writeSha256Sums(outDir, join(outDir, 'SHA256SUMS.txt'));

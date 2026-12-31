@@ -47,7 +47,7 @@ export function signMinisignPrehashed(data, kp, comment) {
   ].join('\n') + '\n';
 }
 
-export function buildManifest({ version, notes = '', pubDate, artifacts }) {
+export function buildManifest({ version, notes = '', pubDate, artifacts, releaseTag, versionCode, channel }) {
   if (!/^\d+\.\d+\.\d+([-+][0-9A-Za-z.-]+)?$/.test(version)) throw new Error('Invalid semver: ' + version);
   const platforms = {};
   for (const [target, info] of Object.entries(artifacts)) {
@@ -55,9 +55,21 @@ export function buildManifest({ version, notes = '', pubDate, artifacts }) {
     if (!info.sha256 || info.sha256.length !== 64) throw new Error('Invalid sha256 for ' + target);
     if (!Number.isSafeInteger(info.size) || info.size <= 0) throw new Error('Invalid size for ' + target);
     platforms[target] = { url: info.url, sha256: info.sha256.toLowerCase(), size: info.size };
+    if (target === 'mobile-android' && Number.isSafeInteger(versionCode) && versionCode > 0) {
+      platforms[target].version_code = versionCode;
+    }
   }
   if (Object.keys(platforms).length === 0) throw new Error('No platform artifacts supplied');
-  return JSON.stringify({ version, notes, pub_date: pubDate ?? new Date().toISOString(), platforms }, null, 2) + '\n';
+  const manifest = {
+    version,
+    ...(releaseTag ? { release_tag: String(releaseTag) } : {}),
+    ...(Number.isSafeInteger(versionCode) && versionCode > 0 ? { version_code: versionCode } : {}),
+    ...(channel ? { channel: String(channel) } : {}),
+    notes,
+    pub_date: pubDate ?? new Date().toISOString(),
+    platforms,
+  };
+  return JSON.stringify(manifest, null, 2) + '\n';
 }
 
 export function parsePlatformsSpec(spec) {
@@ -96,12 +108,18 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const tag = argValue('--tag');
   const artifactDir = resolve(argValue('--artifact-dir') ?? 'dist-release');
   const outDir = resolve(argValue('--out-dir') ?? 'dist-manifest');
-  const platformsSpec = parsePlatformsSpec(argValue('--platforms') ?? 'windows-x86_64=.exe');
+  const platformsSpec = parsePlatformsSpec(argValue('--platforms') ?? 'windows-x86_64=.exe,mobile-android=.apk');
+  const versionCodeArg = argValue('--version-code');
+  const versionCode = versionCodeArg !== undefined ? Number(versionCodeArg) : undefined;
+  const releaseTag = argValue('--release-tag') ?? tag;
   const keyFile = argValue('--key-file') ?? process.env.ACME_UPDATE_SIGNING_KEY_FILE;
   const seedBase64 = keyFile ? readFileSync(keyFile, 'utf8') : process.env.ACME_UPDATE_SIGNING_KEY;
   if (!version || !repo || !tag || !seedBase64) {
-    console.error('Usage: node scripts/build-update-manifest.mjs --version X.Y.Z --repo OWNER/REPO --tag TAG --artifact-dir DIR --platforms target=.ext,... (--key-file FILE | env ACME_UPDATE_SIGNING_KEY)');
+    console.error('Usage: node scripts/build-update-manifest.mjs --version X.Y.Z --repo OWNER/REPO --tag TAG --artifact-dir DIR --platforms target=.ext,... [--version-code N] (--key-file FILE | env ACME_UPDATE_SIGNING_KEY)');
     process.exit(1);
+  }
+  if (versionCode !== undefined && (!Number.isSafeInteger(versionCode) || versionCode <= 0)) {
+    throw new Error('Invalid --version-code: ' + versionCodeArg);
   }
   const kp = loadKeyPair(seedBase64);
   const artifacts = {};
@@ -116,6 +134,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   }
   const manifestJson = buildManifest({
     version,
+    releaseTag,
+    ...(versionCode !== undefined ? { versionCode } : {}),
+    channel: tag.includes('-') ? 'preview' : 'stable',
     notes: 'Acme AI Studio ' + tag + ' signed release manifest',
     pubDate: new Date().toISOString(),
     artifacts,

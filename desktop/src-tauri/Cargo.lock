@@ -14,7 +14,7 @@ dependencies = [
 
 [[package]]
 name = "acme-studio-desktop"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "acme-desktop-core",
  "getrandom 0.3.4",

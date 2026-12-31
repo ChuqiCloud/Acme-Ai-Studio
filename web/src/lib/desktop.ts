@@ -70,6 +70,7 @@ export interface DesktopAppVersion {
   version: string;
   target: string;
   platform: string;
+  release_tag?: string | null;
 }
 
 /** Mirrors `VerifiedUpdate` from `acme_desktop_core::update` (snake_case fields cross IPC verbatim). */
@@ -287,6 +288,47 @@ export function verifyUpdateManifest(manifest: string, signature: string): Promi
 /** Streams a granted installer file through SHA-256 and checks it against the signed manifest. */
 export function verifyGrantedUpdateArtifact(path: string, expectedSha256: string, expectedSize: number): Promise<DesktopVerifiedArtifact> {
   return call<DesktopVerifiedArtifact>('verify_granted_update_artifact', { path, expectedSha256, expectedSize });
+}
+
+// ---- Online signed auto-update (GitHub Pages signed feed + NSIS in-place upgrade) ----
+
+export interface DesktopOnlineUpdateInfo {
+  version: string;
+  release_tag: string | null;
+  notes: string;
+  pub_date: string | null;
+  update_available: boolean;
+  size: number;
+  sha256: string;
+}
+
+export interface DesktopUpdateProgress {
+  phase: 'idle' | 'up-to-date' | 'available' | 'downloading' | 'ready' | 'installing' | 'error' | string;
+  downloadedBytes: number;
+  totalBytes: number;
+  speedBps: number;
+  error: string | null;
+  readyToInstall: boolean;
+}
+
+export function checkOnlineUpdate(source?: string): Promise<DesktopOnlineUpdateInfo> {
+  return call<DesktopOnlineUpdateInfo>('desktop_check_update', source ? { source } : {});
+}
+
+export function startOnlineUpdateDownload(preferMirrors = false): Promise<void> {
+  return call<void>('desktop_start_update_download', { preferMirrors });
+}
+
+export function onlineUpdateProgress(): Promise<DesktopUpdateProgress> {
+  return call<DesktopUpdateProgress>('desktop_update_progress');
+}
+
+export function cancelOnlineUpdateDownload(): Promise<void> {
+  return call<void>('desktop_cancel_update_download');
+}
+
+export function installOnlineUpdateNow(): Promise<void> {
+  return call<void>('desktop_install_update');
 }
 
 // ---- embedded local server & connection mode ----

@@ -1,0 +1,72 @@
+name: Deploy Pages Site
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'pages/**'
+      - 'scripts/prepare-pages-dist.mjs'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+    inputs:
+      manifest_tag:
+        description: 'Optional existing release tag to seed latest/update-manifest.json (defaults to newest non-draft release on site when latest is absent).'
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build-and-deploy:
+    name: Build static site & publish to GitHub Pages
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Prepare static Pages bundle (site + initial signed manifest if latest not yet published)
+        env:
+          SEED_TAG: ${{ inputs.manifest_tag }}
+        run: |
+          set -euo pipefail
+          node scripts/prepare-pages-dist.mjs dist-pages
+          # Seed latest/ with a signed manifest from the newest release if none exists in the repo yet.
+          # Pages static directory content is only ever overwritten by our own release.yml on new tags.
+          mkdir -p dist-pages/latest
+          TAG="$SEED_TAG"
+          if [ -z "$TAG" ]; then
+            TAG="$(curl -fsSL -A 'AcmePagesBuilder' 'https://github.com/ChuqiCloud/Acme-Ai-Studio/releases' | grep -o 'href="/ChuqiCloud/Acme-Ai-Studio/releases/tag/[^"]*"' | head -n 1 | sed -E 's/.*tag\/([^"]*)"/\1/')"
+          fi
+          echo "Seeding manifest reference from tag: $TAG"
+          if [ -n "$TAG" ]; then
+            BASE="https://github.com/ChuqiCloud/Acme-Ai-Studio/releases/download/${TAG}"
+            if curl -fsSL -A 'AcmePagesBuilder' "$BASE/update-manifest.json" -o dist-pages/latest/update-manifest.json; then
+              curl -fsSL -A 'AcmePagesBuilder' "$BASE/update-manifest.json.minisig" -o dist-pages/latest/update-manifest.json.minisig || rm -f dist-pages/latest/update-manifest.json
+              echo "Seeded signed manifest from $TAG"
+            fi
+          fi
+          touch dist-pages/.nojekyll
+          ls -la dist-pages dist-pages/latest
+      - name: Run site unit checks (crypto, minisign vectors, QR, manifest fields)
+        run: |
+          node --test tests/pages-site.test.mjs tests/update-signing.test.mjs
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist-pages
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -27,6 +27,8 @@ import { ProjectSyncScreen } from './src/ui/ProjectSyncScreen';
 import { ShotReviewScreen } from './src/ui/ShotReviewScreen';
 import { UploadScreen } from './src/ui/UploadScreen';
 import { LocalStudioHomeScreen, ModeSelectScreen } from './src/ui/LocalStudioScreens';
+import { MobileUpdateCard } from './src/ui/MobileUpdateCard';
+import { checkMobileOnlineUpdate } from './src/lib/mobileUpdateService';
 import { RemoteCreateScreen } from './src/ui/RemoteStudioScreen';
 import { theme } from './src/ui/theme';
 
@@ -72,6 +74,8 @@ export default function App() {
   const [draftCount, setDraftCount] = useState(0);
   const [update, setUpdate] = useState<UpdateAssessment | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
+  const [onlineUpdateInfo, setOnlineUpdateInfo] = useState<string | null>(null);
+  const [updatePanelOpen, setUpdatePanelOpen] = useState(false);
   const [transportMode, setTransportMode] = useState<P2PTransportMode | 'lan'>('connecting');
   const [transportDetail, setTransportDetail] = useState<string>('正在连接…');
   const [pairSessionCleared, setPairSessionCleared] = useState(false);
@@ -240,6 +244,24 @@ export default function App() {
     return () => { cancelled = true; sub.remove(); };
   }, [api, session, appMode]);
 
+  // Official signed manifest check (works in both local and remote modes, independent of server policy).
+  useEffect(() => {
+    let cancelled = false;
+    const run = async (): Promise<void> => {
+      if (Platform.OS !== 'android') return;
+      try {
+        const res = await checkMobileOnlineUpdate();
+        if (cancelled) return;
+        setOnlineUpdateInfo(res.candidate.updateAvailable ? (res.candidate.releaseTag ?? ('v' + res.candidate.version)) : null);
+      } catch {
+        // Offline or unreachable update server: stay quiet on banner, manual button still reports status.
+      }
+    };
+    void run();
+    const timer = setTimeout(() => { void run(); }, 60000);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, []);
+
   // Update policy check for remote sessions
   useEffect(() => {
     if (api === null || appMode !== 'remote') { setUpdate(null); return; }
@@ -364,6 +386,9 @@ export default function App() {
     <SessionContext.Provider value={contextValue}>
       <SafeAreaView style={styles.safe} edges={['top', 'left', 'right', 'bottom']}>
         {statusBar}
+        {updatePanelOpen ? (
+          <MobileUpdateCard compact onClose={() => setUpdatePanelOpen(false)} />
+        ) : null}
         {appMode === 'mode-select' ? (
           <ModeSelectScreen
             pairedUserName={session?.user.displayName ?? null}
@@ -385,6 +410,19 @@ export default function App() {
                 ]} numberOfLines={1}>{transportLabel}</Text>
               ) : null}
               {draftCount > 0 && appMode === 'remote' ? <Text style={{ color: '#f0c97a', fontSize: 12 }}>草稿 {draftCount}</Text> : null}
+              {Platform.OS === 'android' ? (
+                <Pressable
+                  style={styles.modeSwitchBtn}
+                  onPress={() => setUpdatePanelOpen((v) => !v)}
+                  accessibilityRole="button"
+                  accessibilityLabel={onlineUpdateInfo ? '发现新版本，点击查看更新' : '检查应用更新'}
+                >
+                  <View>
+                    <Text style={onlineUpdateInfo ? styles.updateBtnTextActive : styles.privacyText}>{compactTopbar ? '更新' : '更新'}</Text>
+                    {onlineUpdateInfo ? <View style={styles.dotBadge} /> : null}
+                  </View>
+                </Pressable>
+              ) : null}
               <Pressable style={styles.modeSwitchBtn} onPress={() => persistAppMode('mode-select')} accessibilityRole="button">
                 <Text style={styles.privacyText}>模式</Text>
               </Pressable>
@@ -532,4 +570,6 @@ const styles = StyleSheet.create({
   updateBannerText: { flex: 1, color: '#f0c97a', fontSize: theme.font.sm },
   updateBannerActions: { flexDirection: 'row', alignItems: 'center', gap: theme.space.xs },
   updateLink: { minHeight: 40, paddingHorizontal: theme.space.sm, justifyContent: 'center' },
+  updateBtnTextActive: { color: '#f0c97a', fontSize: theme.font.sm, fontWeight: '700' },
+  dotBadge: { position: 'absolute', top: -2, right: -6, width: 7, height: 7, borderRadius: 4, backgroundColor: '#ff6b6b' },
 });

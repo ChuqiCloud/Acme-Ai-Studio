@@ -85,6 +85,8 @@ impl std::error::Error for UpdateError {}
 struct RawManifest {
     version: String,
     #[serde(default)]
+    release_tag: Option<String>,
+    #[serde(default)]
     notes: String,
     #[serde(default)]
     pub_date: Option<String>,
@@ -96,6 +98,8 @@ struct RawPlatform {
     url: String,
     sha256: String,
     size: u64,
+    #[serde(default)]
+    version_code: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -103,11 +107,13 @@ pub struct UpdateArtifact {
     pub url: String,
     pub sha256: String,
     pub size: u64,
+    pub version_code: Option<u64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct UpdateManifest {
     pub version: String,
+    pub release_tag: Option<String>,
     pub notes: String,
     pub pub_date: Option<String>,
     pub platforms: BTreeMap<String, UpdateArtifact>,
@@ -119,6 +125,8 @@ pub struct VerifiedUpdate {
     pub current_version: String,
     pub target: String,
     pub version: String,
+    pub release_tag: Option<String>,
+    pub version_code: Option<u64>,
     pub notes: String,
     pub pub_date: Option<String>,
     pub update_available: bool,
@@ -232,6 +240,52 @@ pub fn compare_versions(left: &str, right: &str) -> Result<Ordering, UpdateError
     Ok(compare_parsed(&parse_version(left)?, &parse_version(right)?))
 }
 
+/// Extracts (base_version, is_preview, sequence) from a release tag such as v0.2.5-preview.1.
+fn parse_release_tag(tag: &str) -> Option<(String, bool, u64)> {
+    let clean = tag.trim().strip_prefix('v').unwrap_or(tag.trim());
+    if let Some((base, rest)) = clean.split_once("-preview.") {
+        if base.is_empty() || rest.is_empty() || !rest.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        return Some((base.to_string(), true, rest.parse::<u64>().ok()?));
+    }
+    if clean.is_empty() || !clean.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        return None;
+    }
+    Some((clean.to_string(), false, u64::MAX))
+}
+
+/// Decides whether latest_version + latest_tag is strictly newer than current_version + current_tag.
+/// Native semver wins first; when native versions are identical (e.g. two preview builds of 0.2.5),
+/// preview sequence numbers from the release tag break the tie.
+pub fn is_newer_release(
+    current_version: &str,
+    current_tag: Option<&str>,
+    latest_version: &str,
+    latest_tag: Option<&str>,
+) -> Result<bool, UpdateError> {
+    let native = compare_versions(latest_version, current_version)?;
+    if native != Ordering::Equal {
+        return Ok(native == Ordering::Greater);
+    }
+    let (Some(cur_t), Some(lat_t)) = (current_tag, latest_tag) else {
+        return Ok(false);
+    };
+    let (Some((cur_base, cur_pre, cur_no)), Some((lat_base, lat_pre, lat_no))) = (parse_release_tag(cur_t), parse_release_tag(lat_t)) else {
+        return Ok(false);
+    };
+    if cur_base != lat_base || cur_base != latest_version {
+        return Ok(false);
+    }
+    let ord = match (cur_pre, lat_pre) {
+        (true, true) => cur_no.cmp(&lat_no),
+        (true, false) => Ordering::Less,
+        (false, true) => Ordering::Greater,
+        (false, false) => Ordering::Equal,
+    };
+    Ok(ord == Ordering::Less)
+}
+
 fn normalize_sha256(raw: &str) -> Option<String> {
     if raw.len() != 64 || !raw.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
@@ -276,9 +330,14 @@ pub fn parse_manifest(json: &str) -> Result<UpdateManifest, UpdateError> {
         if entry.size > MAX_ARTIFACT_BYTES {
             return Err(UpdateError::ArtifactTooLarge);
         }
-        platforms.insert(target, UpdateArtifact { url: entry.url, sha256, size: entry.size });
+        if let Some(vc) = entry.version_code {
+            if vc == 0 {
+                return Err(UpdateError::InvalidManifest("version_code must be positive".to_string()));
+            }
+        }
+        platforms.insert(target, UpdateArtifact { url: entry.url, sha256, size: entry.size, version_code: entry.version_code });
     }
-    Ok(UpdateManifest { version: raw.version, notes: raw.notes, pub_date: raw.pub_date, platforms })
+    Ok(UpdateManifest { version: raw.version, release_tag: raw.release_tag, notes: raw.notes, pub_date: raw.pub_date, platforms })
 }
 
 /// Verifies the detached minisign signature over the exact manifest bytes before parsing them,
@@ -289,6 +348,19 @@ pub fn verify_manifest(
     public_key_base64: &str,
     target: &str,
     current_version: &str,
+) -> Result<VerifiedUpdate, UpdateError> {
+    verify_manifest_with_tag(manifest_json, signature_text, public_key_base64, target, current_version, None)
+}
+
+/// Same as verify_manifest, additionally aware of the running build's release tag so two preview
+/// builds sharing the same native version (0.2.5-preview.1 vs 0.2.5-preview.2) compare by sequence.
+pub fn verify_manifest_with_tag(
+    manifest_json: &str,
+    signature_text: &str,
+    public_key_base64: &str,
+    target: &str,
+    current_version: &str,
+    current_tag: Option<&str>,
 ) -> Result<VerifiedUpdate, UpdateError> {
     if manifest_json.len() > MAX_MANIFEST_BYTES {
         return Err(UpdateError::ManifestTooLarge);
@@ -301,20 +373,22 @@ pub fn verify_manifest(
         _ => UpdateError::InvalidSignature,
     })?;
     let manifest = parse_manifest(manifest_json)?;
-    let current = parse_version(current_version)?;
-    let latest = parse_version(&manifest.version)?;
+    let _ = parse_version(current_version)?;
     let artifact = manifest
         .platforms
         .get(target)
         .cloned()
         .ok_or_else(|| UpdateError::UnsupportedPlatform(target.to_string()))?;
+    let update_available = is_newer_release(current_version, current_tag, &manifest.version, manifest.release_tag.as_deref())?;
     Ok(VerifiedUpdate {
         current_version: current_version.to_string(),
         target: target.to_string(),
         version: manifest.version,
+        release_tag: manifest.release_tag,
+        version_code: artifact.version_code,
         notes: manifest.notes,
         pub_date: manifest.pub_date,
-        update_available: compare_parsed(&latest, &current) == Ordering::Greater,
+        update_available,
         url: artifact.url,
         sha256: artifact.sha256,
         size: artifact.size,

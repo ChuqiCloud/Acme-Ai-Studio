@@ -7,7 +7,7 @@
  * a separate concern: desktop installers are verified against a minisign manifest in the Rust
  * bridge, and Android APKs are signed in CI with a fixed GitHub Secrets keystore.
  */
-export const WEB_APP_VERSION = '0.2.4';
+export const WEB_APP_VERSION = '0.2.5';
 
 export interface ClientChannelPolicy {
   minVersion?: string;

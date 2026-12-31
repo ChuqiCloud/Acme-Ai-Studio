@@ -67,6 +67,31 @@ writeFileSync(join(fixtures, 'update-manifest.json.minisig'), signMinisign(manif
 writeFileSync(join(fixtures, 'update-manifest.legacy.minisig'), signMinisign(manifestBytes, primary, false, comment), 'utf8');
 writeFileSync(join(fixtures, 'update-test.pub'), primary.encoded + '\n', 'utf8');
 writeFileSync(join(fixtures, 'update-other.pub'), other.encoded + '\n', 'utf8');
+// Preview-to-preview upgrade fixture: native version stays 0.2.5 while preview number advances.
+const previewManifest = JSON.stringify({
+  version: '0.2.5',
+  release_tag: 'v0.2.5-preview.2',
+  version_code: 6,
+  channel: 'preview',
+  notes: '预览版序号递进测试',
+  pub_date: '2026-12-31T08:00:00Z',
+  platforms: {
+    'windows-x86_64': {
+      url: 'https://studio.example/downloads/AcmeAIStudio_0.2.5_windows-x86_64-setup.exe',
+      sha256: artifactSha256,
+      size: artifact.length,
+    },
+    'mobile-android': {
+      url: 'https://studio.example/downloads/AcmeAIStudio_0.2.5_android.apk',
+      sha256: artifactSha256,
+      size: artifact.length,
+      version_code: 6,
+    },
+  },
+}, null, 2) + '\n';
+writeFileSync(join(fixtures, 'update-preview2-manifest.json'), previewManifest, 'utf8');
+writeFileSync(join(fixtures, 'update-preview2-manifest.json.minisig'), signMinisign(Buffer.from(previewManifest, 'utf8'), primary, true, 'timestamp:1798694400\tfile:update-manifest.json'), 'utf8');
+
 console.log(JSON.stringify({
   artifactSha256,
   artifactSize: artifact.length,
