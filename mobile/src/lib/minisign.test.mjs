@@ -60,4 +60,12 @@ test('preview sequence and versionCode ordering is exact and prevents downgrades
   assert.equal(m.isReleaseNewer('0.2.5', 'v0.2.5-preview.1', 6, '0.2.5', 'v0.2.5-preview.1', 6), false);
   assert.equal(m.isReleaseNewer('0.2.4', null, 5, '0.2.5', 'v0.2.5-preview.1', 6), true);
   assert.equal(m.isReleaseNewer('0.2.6', 'v0.2.6', 8, '0.2.5', 'v0.2.5-preview.1', 6), false);
+  // Anti-downgrade: never accept a lower versionCode even if tag strings would suggest otherwise.
+  assert.equal(m.isReleaseNewer('0.2.5', null, 7, '0.2.5', 'v0.2.5-preview.2', 6), false);
+  assert.equal(m.isReleaseNewer('0.2.5', 'v0.2.5-preview.2', 7, '0.2.5', 'v0.2.5-preview.2', 7), false);
+  // Preview sequence can still distinguish builds when both sides have tag and versionCode unknown.
+  assert.equal(m.isReleaseNewer('0.2.5', 'v0.2.5-preview.1', null, '0.2.5', 'v0.2.5-preview.2', null), true);
+  // Stable release is newer than preview of the same native version when versionCode ties.
+  assert.equal(m.isReleaseNewer('0.2.5', 'v0.2.5-preview.2', 7, '0.2.5', 'v0.2.5', 7), true);
+  assert.equal(m.isReleaseNewer('0.2.5', 'v0.2.5', 7, '0.2.5', 'v0.2.5-preview.2', 7), false);
 });

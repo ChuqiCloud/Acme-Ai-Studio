@@ -281,7 +281,7 @@ export function App(): JSX.Element {
           <span className="spacer" />
           <span className="who" title={session.user.displayName}>{session.user.displayName}</span>
           <DesktopOnlineUpdateButton />
-          <button className="flat topbar-theme" type="button" onClick={toggleTheme} title="切换深色/浅色外观">{theme === 'dark' ? '☀ 浅色' : '☾ 深色'}</button>
+        <button className="flat topbar-theme" type="button" onClick={toggleTheme} title="切换深色/浅色外观">{theme === 'dark' ? '☀ 浅色' : '☾ 深色'}</button>
           {isAdmin ? (
             <button className="flat" type="button" onClick={() => { setPanel('catalog'); setView('studio'); }}>模型配置</button>
           ) : null}

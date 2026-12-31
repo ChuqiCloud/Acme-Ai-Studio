@@ -394,7 +394,7 @@ main, .footer { position: relative; z-index: 2; }
 .dl-card-meta h3 { margin: 0; font-size: 20px; font-weight: 700; }
 .dl-card-meta p { margin: 3px 0 0; font-size: 12px; color: var(--text-dim); }
 .rec-tag { position: absolute; top: 0; right: 0; font-size: 11px; color: #111a28; background: var(--gold); font-weight: 700; padding: 3px 9px; border-radius: 999px; white-space: nowrap; }
-.dl-spec-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.dl-spec-list { list-style: none; margin: 0; padding: 0 0 6px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
 .dl-spec-list li { display: flex; justify-content: space-between; font-size: 13px; border-bottom: 1px dashed rgba(158, 182, 218, 0.1); padding-bottom: 8px; gap: 12px; }
 .dl-spec-list li span { color: var(--text-dim); white-space: nowrap; }
 .dl-spec-list li b { color: #e2ecfa; font-weight: 600; text-align: right; font-size: 12.5px; }
@@ -591,4 +591,16 @@ main, .footer { position: relative; z-index: 2; }
   .cockpit-head { flex-direction: column; align-items: flex-start; gap: 4px; }
   .hero-stage { margin-top: 24px; height: 530px; transform: scale(0.86); }
   .verify-lab { padding: 30px 20px; min-height: 360px; }
+}
+
+/* Mobile overflow hardening: keep hero grid strictly within viewport */
+@media (max-width: 820px) {
+  html, body { max-width: 100%; overflow-x: clip; }
+  .hero-inner { grid-template-columns: minmax(0, 1fr); width: 100%; }
+  .hero-copy { min-width: 0; width: 100%; max-width: 100%; }
+  .line-serif { font-size: 32px; }
+  .line-sans { font-size: 38px; letter-spacing: -0.02em; }
+  .dl-hero-label b { white-space: normal; }
+  .hero-lead { font-size: 15px; line-height: 1.8; }
+  .hero-stage { width: 100%; min-width: 0; }
 }

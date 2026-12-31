@@ -14,7 +14,7 @@ export function sha256Hex(data) {
   return createHash('sha256').update(data).digest('hex');
 }
 
-export function buildReleaseNotes({ version, tag, repo, versionCode = 6, certSha256 = EXPECTED_ANDROID_CERT_SHA256 }) {
+export function buildReleaseNotes({ version, tag, repo, versionCode = 7, certSha256 = EXPECTED_ANDROID_CERT_SHA256 }) {
   const hex = certSha256.toUpperCase().replace(/[^0-9A-F]/g, '');
   const certUpper = hex.match(/.{2}/g).join(':');
   const apkName = 'AcmeAIStudio_' + version + '_android.apk';
@@ -46,7 +46,8 @@ export function buildReleaseNotes({ version, tag, repo, versionCode = 6, certSha
     '- **Android 手机 App**（包名 com.mryunqi.acmeaistudio）：`' + apkName + '`（版本 `' + version + '`，`versionCode=' + versionCode + '`），已用固定 release keystore 签名（沿用 `v0.2.0-preview.1` 同一把签名，可直接覆盖安装）。',
     '- **Windows 桌面工作台（内置服务端）**：`' + exeName + '`（Tauri 2 NSIS 安装包，编译时已固定更新验签公钥，可直接覆盖安装）。',
     '- **官方下载站与在线更新签名清单**：https://chuqicloud.github.io/Acme-Ai-Studio/ ，以及 `update-manifest.json` + `update-manifest.json.minisig`（同时供桌面端与 Android App 内在线验签更新，以及官网本地验真使用）。',
-    '- **首次升级提示**：0.2.4 及更早版本尚未内置「在线一键下载安装」逻辑，请先从上方官网下载 0.2.5 安装包手动覆盖安装一次（保留全部本地数据与配置）；升级到 0.2.5 后，后续版本即可直接在 App 内一键完成在线更新。',
+    '- **App 内在线更新闭环加固（preview.2）**：安装前强制二次流式核对 APK 大小与 SHA-256（仅允许安装本次会话内通过签名清单验真的安装包），修复取消下载误触发备用线路重试的问题；原生读取当前 versionCode 与构建 release tag，保证 preview.1→preview.2 同原生版本精准升级；桌面端更新源锁定为官方 Pages 地址且后台下载时不会被重复检查覆盖状态。',
+    '- **首次升级提示**：0.2.4 及更早版本尚未内置「在线一键下载安装」逻辑，请先从上方官网下载 0.2.5 安装包手动覆盖安装一次（保留全部本地数据与配置）；升级到 0.2.5-preview.1 或 preview.2 后，后续版本即可直接在 App 内一键完成在线更新。',
 
     '- **SHA256SUMS.txt**：全部发布文件的 SHA-256 校验值。',
     '',
@@ -89,7 +90,7 @@ if (process.argv[1] && process.argv[1].endsWith('write-release-notes.mjs')) {
     process.exit(1);
   }
   const appJson = JSON.parse(readFileSync(join(dirname(dirname(fileURLToPath(import.meta.url))), 'mobile', 'app.json'), 'utf8'));
-  const versionCode = Number(appJson.expo?.android?.versionCode ?? 6);
+  const versionCode = Number(appJson.expo?.android?.versionCode ?? 7);
   const notes = buildReleaseNotes({ version, tag, repo, versionCode });
   writeFileSync(join(dirname(outDir), 'release-notes.md'), notes, 'utf8');
   writeSha256Sums(outDir, join(outDir, 'SHA256SUMS.txt'));

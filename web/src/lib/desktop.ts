@@ -311,8 +311,8 @@ export interface DesktopUpdateProgress {
   readyToInstall: boolean;
 }
 
-export function checkOnlineUpdate(source?: string): Promise<DesktopOnlineUpdateInfo> {
-  return call<DesktopOnlineUpdateInfo>('desktop_check_update', source ? { source } : {});
+export function checkOnlineUpdate(): Promise<DesktopOnlineUpdateInfo> {
+  return call<DesktopOnlineUpdateInfo>('desktop_check_update');
 }
 
 export function startOnlineUpdateDownload(preferMirrors = false): Promise<void> {

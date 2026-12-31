@@ -315,11 +315,19 @@
 
     const win = state.artifacts.windows;
     const and = state.artifacts.android;
-    if ($('#winVersionText')) $('#winVersionText').textContent = win ? (win.version || state.manifest.version) + (state.manifest.release_tag ? ' · ' + state.manifest.release_tag.replace(/^v[\d.]+/, '') : '') : tag;
+    const fallbackVer = String(tag || 'v0.2.5').replace(/^v/, '').replace(/-preview\..*$/, '');
+    if ($('#winVersionText')) {
+      const mVer = state.manifest && state.manifest.version ? state.manifest.version : fallbackVer;
+      const pre = state.manifest && state.manifest.release_tag ? (state.manifest.release_tag.match(/-preview\.\d+$/) || [''])[0] : '';
+      $('#winVersionText').textContent = (win && win.version ? win.version : mVer) + pre;
+    }
     if ($('#winSizeText')) $('#winSizeText').textContent = win ? formatBytes(win.size) : '—';
     if ($('#winHashText')) $('#winHashText').textContent = win ? win.sha256 : '—';
 
-    if ($('#androidVersionText')) $('#androidVersionText').textContent = (and ? (and.version || (state.manifest && state.manifest.version) || tag) : tag) + (and && and.version_code ? ' · versionCode ' + and.version_code : '');
+    if ($('#androidVersionText')) {
+      const mVer = state.manifest && state.manifest.version ? state.manifest.version : fallbackVer;
+      $('#androidVersionText').textContent = ((and && and.version) || mVer) + (and && and.version_code ? ' · versionCode ' + and.version_code : '');
+    }
     if ($('#androidSizeText')) $('#androidSizeText').textContent = and ? formatBytes(and.size) : '—';
     if ($('#androidHashText')) $('#androidHashText').textContent = and ? and.sha256 : '—';
 

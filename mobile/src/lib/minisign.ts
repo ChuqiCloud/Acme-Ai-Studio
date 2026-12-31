@@ -109,7 +109,10 @@ export function compareSemverCore(a: string, b: string): number {
   return 0;
 }
 
-/** True only when candidate is strictly newer (supports preview sequence when native versions match). */
+/**
+ * True only when candidate is strictly newer (supports preview sequence and Android versionCode
+ * when native versions match). Never allows a versionCode downgrade, even when tag strings differ.
+ */
 export function isReleaseNewer(
   currentVersion: string,
   currentTag: string | null,
@@ -120,9 +123,10 @@ export function isReleaseNewer(
 ): boolean {
   const core = compareSemverCore(latestVersion, currentVersion);
   if (core !== 0) return core > 0;
-  // Android versionCode tie-breaker when provided on both sides.
-  if (currentVersionCode !== null && latestVersionCode !== null && latestVersionCode > currentVersionCode) {
-    return true;
+  // Android versionCode: strictly greater wins, strictly lower always refuses (anti-downgrade).
+  if (currentVersionCode !== null && latestVersionCode !== null) {
+    if (latestVersionCode < currentVersionCode) return false;
+    if (latestVersionCode > currentVersionCode) return true;
   }
   if (currentTag && latestTag) {
     const ct = parseTag(currentTag);
@@ -130,8 +134,10 @@ export function isReleaseNewer(
     if (ct && lt && ct.base === lt.base && ct.base === latestVersion) {
       if (ct.isPreview !== lt.isPreview) return ct.isPreview; // preview < stable
       if (ct.isPreview && lt.isPreview) return ct.seq < lt.seq;
+      return false;
     }
   }
+  // Same native version and no higher versionCode to prove this is a newer build -> refuse.
   return false;
 }
 

@@ -297,7 +297,7 @@ fn cache_clear(app: tauri::AppHandle) -> Result<(), BridgeError> {
     *state.hits.lock().map_err(|_| BridgeError::new("LOCKED", "cache is busy"))? = 0;
     *state.misses.lock().map_err(|_| BridgeError::new("LOCKED", "cache is busy"))? = 0;
     *state.evictions.lock().map_err(|_| BridgeError::new("LOCKED", "cache is busy"))? = 0;
-            Ok(())
+    Ok(())
 }
 
 /// The target triple-ish key used in update manifests ("windows-x86_64", "macos-aarch64"...).
@@ -335,19 +335,16 @@ fn app_version() -> AppVersionResponse {
 }
 
 #[tauri::command(async)]
-fn desktop_check_update(
-    app: tauri::AppHandle,
-    source: Option<String>,
-) -> Result<update_installer::VerifiedUpdateDto, BridgeError> {
-    let verified = update_installer::run_check_update(source)?;
+fn desktop_check_update(app: tauri::AppHandle) -> Result<update_installer::VerifiedUpdateDto, BridgeError> {
+    let verified = update_installer::run_check_update()?;
     let manager = app.state::<update_installer::UpdateManager>();
     if let Ok(mut inner) = manager.lock_state() {
-        inner.verified = Some(verified.clone());
-        // Never overwrite an active download/install phase with check status.
+        // Never replace the verified candidate that an active download or pending install is bound to.
         if inner.phase != "downloading" && inner.phase != "ready" && inner.phase != "installing" {
+            inner.verified = Some(verified.clone());
             inner.phase = if verified.update_available { "available".to_string() } else { "up-to-date".to_string() };
+            inner.error = None;
         }
-        inner.error = None;
     }
     Ok(update_installer::VerifiedUpdateDto::from(verified))
 }

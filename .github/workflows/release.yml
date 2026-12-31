@@ -53,6 +53,7 @@ jobs:
         working-directory: mobile
         env:
           CI: '1'
+          ACME_RELEASE_TAG: ${{ github.ref_name }}
         run: npx expo prebuild --platform android --no-install
       - name: Decode release keystore to runner temp dir
         env:
@@ -68,6 +69,7 @@ jobs:
           ACME_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
           ACME_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
           ACME_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+          ACME_RELEASE_TAG: ${{ github.ref_name }}
         run: |
           node ../../scripts/configure-android-release-signing.mjs app/build.gradle
           chmod +x gradlew

@@ -187,20 +187,10 @@ fn public_key() -> Result<&'static str, BridgeError> {
     Ok(key)
 }
 
-pub fn run_check_update(source: Option<String>) -> Result<VerifiedUpdate, BridgeError> {
+pub fn run_check_update() -> Result<VerifiedUpdate, BridgeError> {
     let key = public_key()?;
-    let (m_url, s_url) = if let Some(raw) = source.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
-        let m = raw.strip_suffix(".minisig").map(|s| s.to_string()).unwrap_or(raw);
-        let sig = format!("{}.minisig", m);
-        (m, sig)
-    } else {
-        (DEFAULT_MANIFEST_URL.to_string(), DEFAULT_SIGNATURE_URL.to_string())
-    };
-    for u in [&m_url, &s_url] {
-        if !u.to_ascii_lowercase().starts_with("https://") {
-            return Err(BridgeError::new("INVALID_URL", "更新源地址必须使用 HTTPS"));
-        }
-    }
+    // Fixed compile-time update feed on GitHub Pages: WebView can never redirect the trust root.
+    let (m_url, s_url) = (DEFAULT_MANIFEST_URL.to_string(), DEFAULT_SIGNATURE_URL.to_string());
     let manifest_text = fetch_text(&m_url, MAX_MANIFEST_BYTES, 20)?;
     let signature_text = fetch_text(&s_url, 64 * 1024, 20)?;
     let current_tag = option_env!("ACME_RELEASE_TAG").map(|s| s.trim()).filter(|s| !s.is_empty());
@@ -225,6 +215,9 @@ fn cleanup_old_installers(dir: &Path, keep: &Path) {
 }
 
 pub fn start_download(app: &tauri::AppHandle, manager: &UpdateManager, verified: VerifiedUpdate, prefer_mirrors: bool) -> Result<(), BridgeError> {
+    if !verified.update_available {
+        return Err(BridgeError::new("UPDATE_NOT_AVAILABLE", "当前没有可升级的新版本，已拒绝下载"));
+    }
     {
         let mut inner = manager.lock_state()?;
         if inner.phase == "downloading" || inner.phase == "installing" {

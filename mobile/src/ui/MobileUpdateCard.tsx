@@ -27,6 +27,7 @@ export function MobileUpdateCard({ compact = false, onClose }: Props) {
   const [checking, setChecking] = useState(true);
   const [candidate, setCandidate] = useState<MobileUpdateCandidate | null>(null);
   const [currentVersion, setCurrentVersion] = useState('');
+  const [currentMeta, setCurrentMeta] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [dl, setDl] = useState<MobileDownloadState>({ phase: 'idle', bytesWritten: 0, totalBytes: 0, message: null, localFileUri: null });
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -38,6 +39,7 @@ export function MobileUpdateCard({ compact = false, onClose }: Props) {
       const res = await checkMobileOnlineUpdate();
       setCandidate(res.candidate);
       setCurrentVersion(res.currentVersion);
+      setCurrentMeta('versionCode ' + res.currentVersionCode + (res.currentReleaseTag ? ' · ' + res.currentReleaseTag : ''));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -83,7 +85,7 @@ export function MobileUpdateCard({ compact = false, onClose }: Props) {
           <Text style={styles.linkText}>{checking ? '检查中…' : '重新检查'}</Text>
         </Pressable>
       </View>
-      <Text style={styles.muted}>当前版本 v{currentVersion || '…'} · 签名清单在线验证</Text>
+      <Text style={styles.muted}>当前版本 v{currentVersion || '…'}{currentMeta ? ' · ' + currentMeta : ''} · 签名清单在线验证</Text>
 
       {checking ? (
         <View style={styles.row}><ActivityIndicator color={theme.color.accent} /><Text style={styles.muted}>正在连接更新服务器并验证签名…</Text></View>
