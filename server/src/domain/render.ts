@@ -487,7 +487,7 @@ export async function createRender(ctx: CreateRenderContext): Promise<RenderReco
       const srtBytes = new Uint8Array(Buffer.from(srt, 'utf8'));
       const manifestBytes = new Uint8Array(Buffer.from(JSON.stringify(manifest, null, 2), 'utf8'));
       await persistObject(mediaStore, packageKey, built.zip);
-      await persistObject(mediaStore, srtKey, srtBytes);
+      if (srtBytes.byteLength > 0) await persistObject(mediaStore, srtKey, srtBytes);
       await persistObject(mediaStore, manifestKey, manifestBytes);
       const zipSha = createHash('sha256').update(built.zip).digest('hex');
       const expectedFrames = revision.totalFrames;
@@ -517,7 +517,9 @@ export async function createRender(ctx: CreateRenderContext): Promise<RenderReco
       };
       await db.transaction(async (tx) => {
         await insertOutput(tx, renderId, projectId, 'package', 'project-r' + revision.revisionNo + '.zip', 'application/zip', packageKey, built.zip, completedIso);
-        await insertOutput(tx, renderId, projectId, 'srt', 'subtitles.srt', 'application/x-subrip', srtKey, srtBytes, completedIso);
+        if (srtBytes.byteLength > 0) {
+          await insertOutput(tx, renderId, projectId, 'srt', 'subtitles.srt', 'application/x-subrip', srtKey, srtBytes, completedIso);
+        }
         await insertOutput(tx, renderId, projectId, 'manifest_json', 'manifest.json', 'application/json', manifestKey, manifestBytes, completedIso);
         await insertReport(tx, renderId, projectId, report, completedIso);
         await tx.query("UPDATE render_snapshot SET status = 'succeeded', completed_at = ? WHERE id = ?", [completedIso, renderId]);
