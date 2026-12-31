@@ -53,10 +53,32 @@ test('classifyPulledModels puts LLM/embedding models into other and honors bluep
   ]);
   assert.deepEqual(g.image, ['doubao-seedream-4-5-251128']);
   assert.deepEqual(g.video, ['doubao-seedance-1-5-pro']);
-  assert.deepEqual(g.other, ['deepseek-v3-2', 'doubao-pro-32k', 'text-embedding-3-large']);
+  assert.ok(g.text.includes('deepseek-v3-2'));
+  assert.ok(g.other.includes('text-embedding-3-large'));
   assert.equal(ms.isTextModelName('gpt-4o'), true);
   assert.equal(ms.isTextModelName('qwen-image'), false);
   const epVid = ms.buildCapabilityBlueprint('ep-20251201000000-abcd', 'https://ark.cn-beijing.volces.com/api/v3', '2026-12-31T00:00:00.000Z', 'video');
   assert.equal(epVid.operation, 'video.generate');
   assert.equal(epVid.family, 'video');
+});
+
+test('text models build text.chat blueprint + image/video auxiliary blueprints cover skill reference & first-frame tools', () => {
+  const txt = ms.buildCapabilityBlueprint('deepseek-chat', 'https://api.deepseek.com/v1', '2026-12-31T00:00:00.000Z', 'text');
+  assert.equal(txt.operation, 'text.chat');
+  assert.equal(txt.family, 'text');
+  assert.equal(txt.rateUnit, 'token');
+  assert.equal(txt.routeId, 'deepseek-chat:default:text.chat');
+  assert.equal(ms.buildAuxiliaryBlueprints(txt, 'https://api.deepseek.com/v1').length, 0);
+
+  const img = ms.buildCapabilityBlueprint('doubao-seedream-4-5-251128', 'https://ark.cn-beijing.volces.com/api/v3', '2026-12-31T00:00:00.000Z', 'image');
+  const imgAux = ms.buildAuxiliaryBlueprints(img, 'https://ark.cn-beijing.volces.com/api/v3');
+  assert.equal(imgAux.length, 1);
+  assert.equal(imgAux[0].operation, 'image.reference');
+  assert.ok(imgAux[0].passedTests.includes('image_to_image'));
+  assert.ok(imgAux[0].passedTests.includes('param:references'));
+
+  const vid = ms.buildCapabilityBlueprint('doubao-seedance-1-5-pro', 'https://ark.cn-beijing.volces.com/api/v3', '2026-12-31T00:00:00.000Z', 'video');
+  const vidAux = ms.buildAuxiliaryBlueprints(vid, 'https://ark.cn-beijing.volces.com/api/v3');
+  assert.equal(vidAux.length, 1);
+  assert.equal(vidAux[0].operation, 'video.firstFrame');
 });

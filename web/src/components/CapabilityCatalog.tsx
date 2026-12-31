@@ -8,9 +8,9 @@ import {
   mergeModelRateItems, protocolLabel, yuanToMinor,
 } from '../lib/catalog';
 import {
-  MODEL_PROVIDER_PRESETS, buildCapabilityBlueprint, channelNameForPreset, classifyPulledModels,
-  getModelPreset, isVideoModelName, resolveBackendChannelProtocol,
-  type ModelProviderPreset,
+  MODEL_PROVIDER_PRESETS, buildAuxiliaryBlueprints, buildCapabilityBlueprint, channelNameForPreset,
+  classifyPulledModels, getModelPreset, isTextModelName, isVideoModelName, resolveBackendChannelProtocol,
+  type ModelProviderPreset, type StudioFamily,
 } from '../lib/modelSetup';
 import type {
   Capability, CapabilityStatus, Channel, ContractComboStatus, ContractMatrixRow, ContractRun,
@@ -62,8 +62,12 @@ export function CapabilityCatalog(): JSX.Element {
   const [manualModel, setManualModel] = useState('');
   const [pulled, setPulled] = useState<Array<{ id: string; family: string }> | null>(null);
   const [wizPriceOverride, setWizPriceOverride] = useState('');
-  const [modelKindOverrides, setModelKindOverrides] = useState<Record<string, 'image' | 'video'>>({});
-  const familyOf = (id: string): 'image' | 'video' => modelKindOverrides[id] ?? (isVideoModelName(id) ? 'video' : 'image');
+  const [modelKindOverrides, setModelKindOverrides] = useState<Record<string, StudioFamily>>({});
+  const familyOf = (id: string): StudioFamily => modelKindOverrides[id] ?? (isVideoModelName(id) ? 'video' : isTextModelName(id) ? 'text' : 'image');
+  const [autoSetBrainForText, setAutoSetBrainForText] = useState(true);
+  const [brainPickerOpen, setBrainPickerOpen] = useState(false);
+  const [brainChannelId, setBrainChannelId] = useState('');
+  const [brainModelId, setBrainModelId] = useState('');
   const [wizSkipPrice, setWizSkipPrice] = useState(true);
 
   // ---- Per-channel key editor state ----
@@ -76,6 +80,28 @@ export function CapabilityCatalog(): JSX.Element {
   const rows: ContractMatrixRow[] = matrixEnabled.data?.rows ?? [];
   const runList: ContractRun[] = runs.data?.runs ?? [];
   const preset: ModelProviderPreset = getModelPreset(presetId);
+  const planningConfigs = useQuery({ queryKey: ['admin-agent-planning-config'], queryFn: async () => api.planningConversationConfig() });
+  const brainCandidates = useQuery({ queryKey: ['admin-agent-model-options'], queryFn: async () => api.agentModelOptions(), enabled: brainPickerOpen });
+
+  async function applyBrain(channelId: string, modelId: string): Promise<void> {
+    if (!channelId || !modelId.trim()) { setError('请选择渠道并填写文本模型 ID'); return; }
+    setBusy('brain');
+    setError(null);
+    try {
+      await api.selectAgentModel({ channelId, modelId: modelId.trim() });
+      await refreshAll();
+      await queryClient.invalidateQueries({ queryKey: ['admin-agent-planning-config'] });
+      setBrainPickerOpen(false);
+      setNotice('已将「' + modelId.trim() + '」设为对话 Agent 的大脑模型，已自动配好 text.chat 能力、token 费率、路由分类与可用额度。现在去「对话」页即可直接对话！');
+    } catch (caught) {
+      setError(errorText(caught));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const nextFamilyLabel = (f: StudioFamily): string => f === 'image' ? '图' : f === 'video' ? '视' : '文';
+  const cycleFamily = (cur: StudioFamily): StudioFamily => cur === 'image' ? 'video' : cur === 'video' ? 'text' : 'image';
 
   const activeWizChannel: Channel | undefined = useMemo(() => {
     if (wizardSource === 'existing') {
@@ -112,6 +138,7 @@ export function CapabilityCatalog(): JSX.Element {
       queryClient.invalidateQueries({ queryKey: ['admin-capabilities'] }),
       queryClient.invalidateQueries({ queryKey: ['route-classifications'] }),
       queryClient.invalidateQueries({ queryKey: ['channels'] }),
+      queryClient.invalidateQueries({ queryKey: ['planning'] }),
       ...(showAdvanced ? [
         queryClient.invalidateQueries({ queryKey: ['contract-matrix'] }),
         queryClient.invalidateQueries({ queryKey: ['contract-runs'] }),
@@ -125,7 +152,7 @@ export function CapabilityCatalog(): JSX.Element {
     setWizBaseUrl(p.baseUrl);
     setPulled(null);
     setWizardSource('preset');
-    const first = p.imageModels[0] ?? p.videoModels[0] ?? '';
+    const first = p.imageModels[0] ?? p.textModels[0] ?? p.videoModels[0] ?? '';
     setSelectedModels(first ? [first] : []);
   }
 
@@ -153,9 +180,9 @@ export function CapabilityCatalog(): JSX.Element {
       }
       setPulled(res.models);
       const groups = classifyPulledModels(res.models);
-      const suggested = [...groups.image, ...groups.video];
+      const suggested = [...groups.image, ...groups.text, ...groups.video];
       setSelectedModels(suggested.slice(0, 8));
-      setNotice('成功连接平台，拉到 ' + res.models.length + ' 个模型（图像 ' + res.imageCount + ' · 视频 ' + res.videoCount + '）。默认已帮你勾选前 8 个可用模型，可在第 3 步调整。');
+      setNotice('成功连接平台，拉到 ' + res.models.length + ' 个模型（图像 ' + res.imageCount + ' · 视频 ' + res.videoCount + ' · 其他/文本 ' + Math.max(0, res.models.length - res.imageCount - res.videoCount) + '）。默认已帮你勾选前 8 个可用模型，可在第 3 步调整。');
     } catch (caught) {
       setError(errorText(caught));
     } finally {
@@ -197,25 +224,29 @@ export function CapabilityCatalog(): JSX.Element {
       setError('首次添加该平台模型需要填写有效的 API Key（至少 8 位）'); return;
     }
 
-    // Separate video models and image models because they may use different backend channel protocols
+    // Separate video, image and text models because they use different backend protocols/capabilities
     const imagePicks = picks.filter((m) => familyOf(m) === 'image');
     const videoPicks = picks.filter((m) => familyOf(m) === 'video');
+    const textPicks = picks.filter((m) => familyOf(m) === 'text');
 
-    // Video protocols that have a real Worker adapter: ark_video or xai_video (or mock)
     const vProtoOverride = wizVideoProto === 'auto' ? undefined : wizVideoProto;
     const imageProto = presetId === 'mock' ? 'mock_vendor' : 'openai_compatible';
     const videoProto = presetId === 'mock' ? 'mock_vendor' : resolveBackendChannelProtocol(presetId, 'video', baseUrl, vProtoOverride);
+    const textProto = presetId === 'mock' ? 'mock_vendor' : 'openai_compatible';
 
     setBusy('add');
     setError(null);
     setNotice(null);
     const addedOk: string[] = [];
     const failedItems: string[] = [];
+    const textConfiguredChannels: string[] = [];
+    let firstTextModel = '';
 
     try {
-      const batches: Array<{ family: 'image' | 'video'; proto: string; models: string[] }> = [];
+      const batches: Array<{ family: StudioFamily; proto: string; models: string[] }> = [];
       if (imagePicks.length) batches.push({ family: 'image', proto: imageProto, models: imagePicks });
       if (videoPicks.length) batches.push({ family: 'video', proto: videoProto, models: videoPicks });
+      if (textPicks.length) batches.push({ family: 'text', proto: textProto, models: textPicks });
 
       const existingClassified = new Set((classifications.data?.classifications ?? []).map((c) => c.channelId + '::' + c.routeId));
 
@@ -228,7 +259,7 @@ export function CapabilityCatalog(): JSX.Element {
           ?? channelList.find((c) => normUrl(c.baseUrl) === normUrl(baseUrl) && Boolean(c.keyRef) && c.id !== ch?.id);
 
         if (!ch) {
-          const suffix = batch.family === 'image' ? ' · 图像' : ' · 视频';
+          const suffix = batch.family === 'image' ? ' · 图像' : batch.family === 'video' ? ' · 视频' : ' · 文本';
           let baseName = presetId === 'custom' ? channelNameForPreset(presetId, baseUrl) : getModelPreset(presetId).label.replace(/（.*?）/g, '');
           if (channelList.some((c) => c.protocol !== batch.proto && c.baseUrl.replace(/\/+$/, '') === baseUrl.replace(/\/+$/, ''))) {
             baseName += suffix;
@@ -288,11 +319,35 @@ export function CapabilityCatalog(): JSX.Element {
                 } else throw clsErr;
               }
             }
+            // Auxiliary capabilities (image.reference for character/scene refs, video.firstFrame for shot motion)
+            for (const aux of buildAuxiliaryBlueprints(bp, baseUrl)) {
+              const auxExists = capList.some((c) => c.channelId === batchChannel.id && c.modelId === modelId && c.operation === aux.operation)
+                || addedOk.includes(modelId + '::' + aux.operation);
+              if (!auxExists) {
+                try {
+                  await api.createCapability(batchChannel.id, {
+                    modelId, modelVersion: aux.modelVersion, operation: aux.operation, region: 'cn',
+                    documentationUrl: aux.documentationUrl, status: 'enabled', lastVerifiedAt: aux.lastVerifiedAt,
+                    passedTests: aux.passedTests, limits: aux.limits,
+                  });
+                  addedOk.push(modelId + '::' + aux.operation);
+                } catch { /* auxiliary capability is optional */ }
+              }
+              const auxKey = batchChannel.id + '::' + aux.routeId;
+              if (!existingClassified.has(auxKey)) {
+                try {
+                  await api.createRouteClassification({ routeId: aux.routeId, channelId: batchChannel.id, region: 'cn' });
+                  existingClassified.add(auxKey);
+                } catch { /* already classified */ }
+              }
+            }
+
             // Optional reference pricing (non-blocking: statistics only)
-            if (!wizSkipPrice) {
-              const unit = batch.family === 'image' ? 'image' : 'second';
+            if (!wizSkipPrice || batch.family === 'text') {
+              const unit = batch.family === 'image' ? 'image' : batch.family === 'text' ? 'token' : 'second';
               const dp = defaultPriceFor(modelId, bp.operation);
-              const unitAmount = yuanToMinor(wizPriceOverride.trim() || dp.yuan) ?? 20;
+              const defaultYuan = batch.family === 'text' ? '0.01' : dp.yuan;
+              const unitAmount = yuanToMinor(wizPriceOverride.trim() || defaultYuan) ?? (batch.family === 'text' ? 1 : 20);
               try {
                 const rates = await api.channelRates(batchChannel.id);
                 const latest = rates.versions[0];
@@ -308,17 +363,36 @@ export function CapabilityCatalog(): JSX.Element {
               } catch { /* pricing is optional, never block model usability */ }
             }
             addedOk.push(modelId);
+            if (batch.family === 'text' && textConfiguredChannels.includes(batchChannel.id)) {
+              // already recorded
+            } else if (batch.family === 'text') {
+              textConfiguredChannels.push(batchChannel.id);
+              if (!firstTextModel) firstTextModel = modelId;
+            }
           } catch (mErr) {
             failedItems.push(modelId + '：' + errorText(mErr));
           }
         }
       }
 
+      if (firstTextModel && textConfiguredChannels.length > 0 && autoSetBrainForText) {
+        // Set the first text model (or last picked text model) as the Chat Agent brain
+        const targetModel = textPicks[textPicks.length - 1] || firstTextModel;
+        const batchChId = textConfiguredChannels[0]!;
+        try {
+          await api.selectAgentModel({ channelId: batchChId, modelId: targetModel });
+          addedOk.push('【已设为对话 Agent 大脑】');
+        } catch (brainErr) {
+          failedItems.push('设置对话大脑未完成：' + errorText(brainErr));
+        }
+      }
+
       await refreshAll();
+      const cleanOk = addedOk.filter((x) => !x.includes('::'));
       if (failedItems.length > 0) {
-        setNotice('已添加 ' + addedOk.length + ' 个模型' + (addedOk.length ? '（' + addedOk.slice(0, 5).join('、') + (addedOk.length > 5 ? ' 等' : '') + '）' : '') + '；部分未完成：' + failedItems.slice(0, 3).join('；'));
+        setNotice('已添加 ' + cleanOk.length + ' 个模型' + (addedOk.includes('【已设为对话 Agent 大脑】') ? '，并已设为对话 Agent 大脑' : '') + '；部分未完成：' + failedItems.slice(0, 3).join('；'));
       } else {
-        setNotice('已添加并启用 ' + addedOk.length + ' 个模型（' + addedOk.join('、') + '），API Key 已加密保存。现在电脑专业模式和手机远程都可以直接选用了！');
+        setNotice('已添加并启用 ' + cleanOk.length + ' 个模型（' + cleanOk.slice(0, 6).join('、') + (cleanOk.length > 6 ? ' 等' : '') + '）' + (firstTextModel ? '，已同步设为对话 Agent 大脑，可直接去「对话」页使用！' : '，现在电脑工作台和手机远程都可以直接选用！'));
         setWizardOpen(false);
         setWizKey('');
         setTab('models');
@@ -381,7 +455,7 @@ export function CapabilityCatalog(): JSX.Element {
     } catch (caught) { setError(errorText(caught)); } finally { setBusy(null); }
   }
 
-  const presetQuickModels = [...preset.imageModels, ...preset.videoModels];
+  const presetQuickModels = [...preset.imageModels, ...preset.textModels, ...preset.videoModels];
 
   return (
     <div className="modelhub screenplay" aria-label="模型配置">
@@ -410,6 +484,63 @@ export function CapabilityCatalog(): JSX.Element {
         <div className="mh-stat"><b>{channelList.filter((c) => c.keyRef && c.keyStatus !== 'disabled').length}</b><span>已配密钥的平台</span></div>
         <div className="mh-stat mh-stat-tip">API Key 加密存储在电脑服务端，界面只显示尾号，不会明文回传。</div>
       </div>
+
+      <section className="mh-card mh-brain-card" aria-label="对话 Agent 大脑模型">
+        <div className="mh-brain-main">
+          <span className="mh-eyebrow">对话 Chat 智能大脑</span>
+          <h2>{planningConfigs.data?.config.modelId ? planningConfigs.data.config.modelId : '尚未配置对话文本模型'}</h2>
+          <p className="muted">
+            {planningConfigs.data?.config.modelId
+              ? '驱动工作台「对话」框的智能 Agent（支持剧本/分镜/资产全流程操作与工具调用）。'
+              : '还没有设置驱动「对话」框的文本模型（如 DeepSeek、豆包 Pro、Qwen、GLM、GPT-4o 等）。选择平台里已有的模型或添加文本模型即可启用。'}
+          </p>
+        </div>
+        <div className="mh-brain-actions">
+          {planningConfigs.data?.config.modelId ? (
+            <button type="button" className="flat" onClick={() => { setBrainPickerOpen((v) => !v); setTab('models'); }}>{brainPickerOpen ? '收起' : '更换对话大脑'}</button>
+          ) : null}
+          <button type="button" className="solid" onClick={() => { setBrainPickerOpen((v) => !v); setTab('models'); }}>{planningConfigs.data?.config.modelId ? '切换模型' : '一键配置对话模型'}</button>
+        </div>
+      </section>
+
+      {brainPickerOpen ? (
+        <section className="mh-card" aria-label="选择对话模型">
+          <div className="mh-cardhead"><h2>选择哪个模型来驱动对话 Agent</h2><p className="muted">选中后会自动补齐 text.chat 能力、token 参考价（默认仅计费统计用 0 元费率，也可填写真实价格）、路由分类与预算额度，立即生效。</p></div>
+          {(brainCandidates.data?.candidates.length ?? 0) > 0 ? (
+            <div className="mh-chips" style={{ marginTop: 10 }}>
+              {brainCandidates.data!.candidates.slice(0, 40).map((c) => (
+                <button
+                  key={c.channelId + ':' + c.modelId}
+                  type="button"
+                  className={'mh-mchip' + (c.alreadyConfigured ? ' selected' : '')}
+                  disabled={busy !== null || !c.hasKey}
+                  onClick={() => void applyBrain(c.channelId, c.modelId)}
+                >
+                  {c.channelName} / <b>{c.modelId}</b>{c.alreadyConfigured ? '（当前大脑）' : !c.hasKey ? '（缺 Key）' : ''}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          <div className="mh-formrow" style={{ marginTop: 14 }}>
+            <label className="mh-field">
+              <span>选择平台渠道</span>
+              <select value={brainChannelId || activeWizChannel?.id || channelList.find((c) => c.keyRef && c.protocol !== 'mock_vendor')?.id || ''} onChange={(e) => setBrainChannelId(e.target.value)}>
+                {channelList.map((c) => <option key={c.id} value={c.id} disabled={c.protocol === 'mock_vendor'}>{c.name}{c.keyRef ? '' : '（未配 Key）'}</option>)}
+              </select>
+            </label>
+            <label className="mh-field grow">
+              <span>输入文本模型 ID（如 deepseek-chat / doubao-seed-1-6 / qwen-plus / glm-4.5 / gpt-4o）</span>
+              <div className="mh-keyinput">
+                <input value={brainModelId} onChange={(e) => setBrainModelId(e.target.value)} placeholder="输入文本模型名或接入点 ID" />
+                <button type="button" className="solid" disabled={busy !== null} onClick={() => {
+                  const chId = brainChannelId || activeWizChannel?.id || channelList.find((c) => c.keyRef && c.protocol !== 'mock_vendor')?.id || '';
+                  void applyBrain(chId, brainModelId);
+                }}>设为对话大脑</button>
+              </div>
+            </label>
+          </div>
+        </section>
+      ) : null}
 
       {notice ? <div className="notice mh-alert" role="status">{notice}<button type="button" className="link" onClick={() => setNotice(null)}>知道了</button></div> : null}
       {error ? <div className="error mh-alert" role="alert">{error}<button type="button" className="link" onClick={() => setError(null)}>关闭</button></div> : null}
@@ -523,9 +654,21 @@ export function CapabilityCatalog(): JSX.Element {
                     </div>
                   </div>
                 ) : null}
+                {pulledGroups.text.length > 0 ? (
+                  <div className="mh-chipgroup">
+                    <span className="mh-group-label">文本对话模型 <small className="muted">（可用于驱动 Chat 全流程 Agent）</small></span>
+                    <div className="mh-chips">
+                      {pulledGroups.text.slice(0, 40).map((m) => (
+                        <button key={m} type="button" className={'mh-mchip txt' + (selectedModels.includes(m) ? ' selected' : '')} onClick={() => toggleModelPick(m)} aria-pressed={selectedModels.includes(m)}>
+                          {selectedModels.includes(m) ? '✓ ' : ''}{m}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
                 {pulledGroups.other.length > 0 ? (
                   <details className="mh-more-models">
-                    <summary>查看平台返回的其他模型（文本/嵌入等，{pulledGroups.other.length} 个）</summary>
+                    <summary>查看平台返回的其他模型（嵌入/语音等，{pulledGroups.other.length} 个）</summary>
                     <div className="mh-chips" style={{ marginTop: 8 }}>
                       {pulledGroups.other.slice(0, 80).map((m) => (
                         <button key={m} type="button" className={'mh-mchip' + (selectedModels.includes(m) ? ' selected' : '')} onClick={() => toggleModelPick(m)}>
@@ -543,8 +686,8 @@ export function CapabilityCatalog(): JSX.Element {
             {!pulled && presetQuickModels.length > 0 ? (
               <div className="mh-chips" style={{ marginTop: 8 }}>
                 {presetQuickModels.map((m) => (
-                  <button key={m} type="button" className={'mh-mchip' + (isVideoModelName(m) ? ' vid' : ' img') + (selectedModels.includes(m) ? ' selected' : '')} onClick={() => toggleModelPick(m)} aria-pressed={selectedModels.includes(m)}>
-                    <span className="mh-kindtag">{isVideoModelName(m) ? '视频' : '图像'}</span>{selectedModels.includes(m) ? '✓ ' : ''}{m}
+                  <button key={m} type="button" className={'mh-mchip' + (isVideoModelName(m) ? ' vid' : isTextModelName(m) ? ' txt' : ' img') + (selectedModels.includes(m) ? ' selected' : '')} onClick={() => toggleModelPick(m)} aria-pressed={selectedModels.includes(m)}>
+                    <span className="mh-kindtag">{isVideoModelName(m) ? '视频' : isTextModelName(m) ? '文本' : '图像'}</span>{selectedModels.includes(m) ? '✓ ' : ''}{m}
                   </button>
                 ))}
               </div>
@@ -562,16 +705,16 @@ export function CapabilityCatalog(): JSX.Element {
 
             {selectedModels.length > 0 ? (
               <>
-                <p className="hint" style={{ marginTop: 10 }}>已选清单（点「图/视」可切换该模型按图像还是视频接入，火山方舟 ep- 接入点也适用）：</p>
+                <p className="hint" style={{ marginTop: 10 }}>已选清单（点「图 / 视 / 文」循环切换按图像、视频还是文本模型接入，火山方舟 ep- 接入点也适用）：</p>
                 <div className="mh-selected-tags" aria-label="待添加模型清单">
                   {selectedModels.map((m) => (
                     <span key={m} className="mh-sel-tag">
                       <button
                         type="button"
                         className={'mh-kindbtn ' + familyOf(m)}
-                        title="点击切换图像/视频类型"
-                        onClick={() => setModelKindOverrides((prev) => ({ ...prev, [m]: familyOf(m) === 'image' ? 'video' : 'image' }))}
-                      >{familyOf(m) === 'video' ? '视' : '图'}</button>
+                        title="点击在 图像 / 视频 / 文本 之间切换"
+                        onClick={() => setModelKindOverrides((prev) => ({ ...prev, [m]: cycleFamily(familyOf(m)) }))}
+                      >{nextFamilyLabel(familyOf(m))}</button>
                       {m}
                       <button type="button" className="mh-tagx" aria-label={'移除 ' + m} onClick={() => setSelectedModels((p) => p.filter((x) => x !== m))}>×</button>
                     </span>
@@ -582,6 +725,9 @@ export function CapabilityCatalog(): JSX.Element {
 
             <div className="mh-advrow">
               <label className="mh-checklabel"><input type="checkbox" checked={wizSkipPrice} onChange={(e) => setWizSkipPrice(e.target.checked)} />不填价格直接添加（费用仅作统计，不填不影响生成）</label>
+              {selectedModels.some((m) => familyOf(m) === 'text') ? (
+                <label className="mh-checklabel"><input type="checkbox" checked={autoSetBrainForText} onChange={(e) => setAutoSetBrainForText(e.target.checked)} />文本模型添加后自动设为「对话 Agent 大脑」</label>
+              ) : null}
               {!wizSkipPrice ? (
                 <label className="mh-mini-field">默认单价（元）<input value={wizPriceOverride} onChange={(e) => setWizPriceOverride(e.target.value)} placeholder="如 0.20（图）/ 0.50（视频每秒）" /></label>
               ) : null}
@@ -629,15 +775,18 @@ export function CapabilityCatalog(): JSX.Element {
           ) : null}
           <div className="mh-model-grid">
             {groupedModels.map((group) => {
-              const video = isVideoModelName(group.modelId) || group.caps.every((c) => c.operation.startsWith('video.'));
+              const isTextCap = group.caps.some((c) => c.operation === 'text.chat');
+              const video = !isTextCap && (isVideoModelName(group.modelId) || group.caps.every((c) => c.operation.startsWith('video.')));
               const enabledCount = group.caps.filter((c) => c.status === 'enabled').length;
               const allEnabled = enabledCount > 0;
               const proto = group.channel?.protocol ?? '';
               const workerVideoOk = proto === 'ark_video' || proto === 'xai_video' || proto === 'mock_vendor';
+              const canBeBrain = !video && (isTextCap || group.caps.some((c) => c.operation === 'image.generate') === false) && group.channel !== undefined;
+              const isCurrentBrain = planningConfigs.data?.config.modelId === group.modelId && planningConfigs.data?.config.channelId === group.channel?.id;
               return (
                 <article key={group.modelId + '::' + group.caps[0]?.channelId} className={'mh-model-card' + (allEnabled ? '' : ' is-off')}>
                   <div className="mh-model-top">
-                    <span className={'mh-family-badge ' + (video ? 'vid' : 'img')}>{video ? '视频生成' : '图像生成'}</span>
+                    <span className={'mh-family-badge ' + (video ? 'vid' : isTextCap ? 'txt' : 'img')}>{video ? '视频生成' : isTextCap ? '对话文本' : '图像生成'}</span>
                     <span className={allEnabled ? 'chip ok' : 'chip neutral'}>{allEnabled ? '已启用' : '已停用'}</span>
                   </div>
                   <h3 className="mh-model-title" title={group.modelId}>{group.modelId}</h3>
@@ -656,6 +805,18 @@ export function CapabilityCatalog(): JSX.Element {
                       setPriceEditor({ channelId: group.channel.id, modelId: group.modelId, operation: c.operation });
                       setPriceDraft(defaultPriceFor(group.modelId, c.operation).yuan);
                     }}>设参考价</button>
+                    {canBeBrain && group.channel ? (
+                      isCurrentBrain ? (
+                        <span className="chip ok" style={{ alignSelf: 'center' }}>当前对话大脑</span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="solid"
+                          disabled={busy !== null}
+                          onClick={() => void applyBrain(group.channel!.id, group.modelId)}
+                        >设为对话大脑</button>
+                      )
+                    ) : null}
                   </div>
                   {priceEditor && priceEditor.channelId === group.channel?.id && priceEditor.modelId === group.modelId ? (
                     <div className="mh-inline-editor">

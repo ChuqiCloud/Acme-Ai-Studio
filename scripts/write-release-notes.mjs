@@ -14,7 +14,7 @@ export function sha256Hex(data) {
   return createHash('sha256').update(data).digest('hex');
 }
 
-export function buildReleaseNotes({ version, tag, repo, versionCode = 4, certSha256 = EXPECTED_ANDROID_CERT_SHA256 }) {
+export function buildReleaseNotes({ version, tag, repo, versionCode = 5, certSha256 = EXPECTED_ANDROID_CERT_SHA256 }) {
   const hex = certSha256.toUpperCase().replace(/[^0-9A-F]/g, '');
   const certUpper = hex.match(/.{2}/g).join(':');
   const apkName = 'AcmeAIStudio_' + version + '_android.apk';
@@ -27,6 +27,8 @@ export function buildReleaseNotes({ version, tag, repo, versionCode = 4, certSha
     '',
     '### 本版本亮点',
     '- **修复内置服务端与手机远程连接报错**：兼容历史 CRLF/LF 迁移校验和（自动升级为规范 LF 哈希，不改动业务数据），并在桌面「连接与桌面」卡片直接展示内置服务端真实错误原因；修复手机远程连接提示 crypto.getRandomValues must be defined 的问题。',
+    '- **支持文本模型驱动全流程 Chat Agent**：模型配置现在支持文本模型（DeepSeek、豆包 Pro、Qwen、GLM、GPT-4o 及任意 OpenAI 兼容模型/接入点），可一键设为「对话大脑」，自动补齐 text.chat 能力、token 费率、路由分类与额度；也可以在「对话」页顶部直接一键选模型开聊。',
+    '- **全流程智能操作与内置工具/Skill 文档**：Agent 新增直接落盘写工具（写剧本 save_script、建剧集/场次、批量建分镜 create_shots、改分镜 update_shot、建角色/场景/道具资产 create_asset、绑定参考图），并可直接下发图像/视频生成任务（支持参考图与首帧串联）。生图/生视频默认在对话里生成一键「确认生成」卡片（可开启「付费生成免确认」全自动执行）。对话页内置「工具与 Skill 文档」抽屉，Agent 自身也可通过 read_skill_doc / list_studio_tools 随时读取 6 个内置 Skill 的完整规范与工具说明。',
     '- **全新配色与全局界面优化**：更换深海靛蓝深色主题，顶栏一键切换瓷白浅色主题；所有工作面板、剧本、资产、连续性、专业模式、粗剪、连接与桌面界面统一卡片与配色；自适应顶栏不再重叠挤压，左侧常驻「模型与密钥配置」快捷入口。',
     '- **「模型配置」三步接入与直接配 Key**：① 选平台预设（火山方舟豆包 / 阿里百炼 / 智谱 / 硅基流动 / OpenAI 兼容 / 自定义）→ ② 粘贴 API Key 一键从平台拉取真实模型列表（由电脑服务端内存代拉，明文不回传浏览器）→ ③ 勾选模型一键添加。自动匹配 Worker 支持的协议、自动启用、自动完成路由分类，无需再手动跑付费契约测试（契约矩阵折叠进高级区）。「平台与密钥」标签页可直接给每个渠道配置/更换 Key、查看脱敏尾号；图像与视频协议不同的渠道自动拆分并复用同一平台已保存的 Key。',
     '- **PC 打开即用，内置完整服务端**：Windows 安装包内置 Node 24 运行时、SQLite、后台 Worker 与静态 FFmpeg/FFprobe。双击启动自动拉起本机服务端并自动登录直接进入工作台，无需手填服务器地址；默认只监听 127.0.0.1。',

@@ -569,3 +569,100 @@ input[type="checkbox"] { min-height: 0; width: 15px; height: 15px; accent-color:
 *::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.28); border-radius: 999px; }
 *::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.5); }
 *::-webkit-scrollbar-track { background: transparent; }
+
+
+/* ==========================================================================
+   Chat Agent — brain bar, confirmation cards, tool trace & docs drawer
+   ========================================================================== */
+.cp-chat { position: relative; }
+.cp-brainbar {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;
+  padding: 10px 16px; background: var(--rail); border-bottom: 1px solid var(--line);
+}
+.cp-brain-left { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.cp-brain-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 4px rgba(52, 211, 153, 0.14); flex: none; }
+.cp-brain-dot.off { background: var(--hot); box-shadow: 0 0 0 4px rgba(251, 191, 36, 0.14); }
+.cp-brain-text { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cp-brain-text b { color: var(--ink); }
+.cp-brain-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.cp-mini-btn { min-height: 30px !important; padding: 4px 10px !important; font-size: 12px !important; }
+.cp-autolabel { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); cursor: pointer; padding: 0 4px; }
+
+.cp-brain-setup {
+  margin: 10px 16px 0; padding: 12px 14px; background: var(--panel);
+  border: 1px solid var(--border-selected); border-radius: var(--radius); display: flex; flex-direction: column; gap: 10px;
+}
+.cp-brain-setup-head { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 13px; }
+.cp-brain-setup-head .link { margin-left: auto; }
+.cp-cand-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.cp-cand-chip { min-height: 32px; padding: 4px 10px; font-size: 12.5px; border-radius: 999px; background: var(--surface-subtle); border: 1px solid var(--line); }
+.cp-cand-chip.on { border-color: var(--accent); background: var(--surface-selected); color: var(--accent); }
+.cp-brain-custom { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.cp-brain-custom select { min-width: 130px; max-width: 220px; }
+.cp-brain-custom input { flex: 1 1 200px; min-width: 0; }
+
+.cp-doc-drawer {
+  margin: 10px 16px 0; background: var(--panel); border: 1px solid var(--line);
+  border-radius: var(--radius); overflow: hidden; box-shadow: var(--shadow-soft);
+}
+.cp-doc-tabs { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--rail); }
+.cp-doc-tabs > button:not(.flat) { border: none; background: transparent; min-height: 34px; padding: 5px 12px; color: var(--muted); font-weight: 600; font-size: 12.5px; }
+.cp-doc-tabs > button.on { color: var(--accent); background: var(--surface-selected); border-radius: 8px; }
+.cp-doc-body { max-height: 360px; overflow-y: auto; padding: 14px 16px; }
+.cp-guide h4 { margin: 0 0 8px; color: var(--ink); }
+.cp-guide p { font-size: 13px; color: var(--ink); margin-bottom: 8px; }
+.cp-guide-steps { margin: 0 0 10px; padding-left: 22px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; color: var(--ink); }
+.cp-tooldocs { display: flex; flex-direction: column; gap: 10px; }
+.cp-tooldoc-item { padding: 10px 12px; border: 1px solid var(--line-soft); border-radius: var(--radius-sm); background: var(--surface-subtle); }
+.cp-tooldoc-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 5px; }
+.cp-tooldoc-head code, .cp-tooltitle code, .cp-skilldoc-item code { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--field); color: var(--accent); }
+.cp-tooldoc-item p { font-size: 12.5px; margin-bottom: 4px; }
+.cp-tooldoc-item small { font-size: 12px; }
+.cp-code { margin: 6px 0 0; padding: 7px 9px; border-radius: 6px; background: var(--field); font-size: 11.5px; white-space: pre-wrap; word-break: break-word; color: var(--muted); overflow-x: auto; }
+.cp-skilldocs { display: flex; flex-direction: column; gap: 8px; }
+.cp-skilldoc-item { border: 1px solid var(--line-soft); border-radius: var(--radius-sm); padding: 9px 12px; background: var(--surface-subtle); }
+.cp-skilldoc-item summary { cursor: pointer; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 13px; }
+.cp-markdown { margin: 10px 0 0; padding: 10px 12px; border-radius: 6px; background: var(--field); font-size: 12px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; max-height: 300px; overflow-y: auto; }
+
+.cp-welcome { padding: 18px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-soft); }
+.cp-welcome h3 { margin: 0 0 6px; font-size: 17px; }
+.cp-welcome p { color: var(--muted); font-size: 13px; margin-bottom: 12px; }
+.cp-quick-prompts { display: flex; flex-direction: column; gap: 7px; }
+.cp-quick-btn { text-align: left; min-height: 40px; padding: 8px 12px; border-radius: 10px; background: var(--surface-subtle); border: 1px solid var(--line); font-size: 13px; white-space: normal; }
+.cp-quick-btn:hover:not(:disabled) { border-color: var(--accent); background: var(--surface-selected); }
+
+.cp-tool-note { max-width: 90%; font-size: 12px; color: var(--muted); }
+.cp-tool-note summary { cursor: pointer; }
+.cp-toolbox { display: flex; flex-direction: column; gap: 6px; max-width: 92%; padding: 10px 12px; background: var(--surface-subtle); border: 1px solid var(--line-soft); border-radius: var(--radius); }
+.cp-toolrow { display: flex; align-items: flex-start; gap: 9px; font-size: 12.5px; }
+.cp-toolicon { width: 20px; height: 20px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 11px; flex: none; background: var(--accent-soft); color: var(--accent); }
+.cp-toolrow.is-ok .cp-toolicon { background: var(--ok-bg); color: var(--ok-text); }
+.cp-toolrow.is-err .cp-toolicon { background: var(--danger-bg); color: var(--danger-text); }
+.cp-toolbody { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.cp-tooltitle { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+.cp-tooltitle small { color: var(--muted); font-size: 11.5px; }
+.cp-toolsummary { color: var(--muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+
+.cp-confirm-list { display: flex; flex-direction: column; gap: 10px; }
+.cp-confirm-card { padding: 14px 16px; border-radius: var(--radius); border: 1.5px solid var(--border-selected); background: linear-gradient(135deg, rgba(91, 140, 255, 0.1), transparent), var(--panel); box-shadow: var(--shadow-soft); }
+.cp-confirm-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
+.cp-confirm-head b { font-size: 14.5px; }
+.cp-confirm-summary { white-space: pre-wrap; font-size: 13px; color: var(--ink); background: var(--field); padding: 8px 10px; border-radius: 8px; margin-bottom: 10px; word-break: break-word; }
+.cp-confirm-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+
+.cp-done-note { padding: 10px 12px; border: 1px solid var(--line-soft); border-radius: var(--radius); background: var(--panel); display: flex; flex-direction: column; gap: 8px; }
+.cp-done-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; }
+.cp-media-preview { max-width: min(360px, 100%); max-height: 240px; border-radius: 8px; border: 1px solid var(--line); display: block; background: #000; }
+.cp-media-loading { font-size: 12px; color: var(--muted); }
+
+/* Model Hub text family badges & brain card */
+.mh-family-badge.txt { background: rgba(91, 140, 255, 0.14); color: var(--accent); }
+.mh-mchip.txt.selected { background: rgba(91, 140, 255, 0.15); border-color: var(--accent); color: var(--accent); }
+.mh-kindbtn.text { background: var(--accent-soft); color: var(--accent); border-color: rgba(91, 140, 255, 0.4); }
+.mh-brain-card {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 14px;
+  border-color: rgba(91, 140, 255, 0.35);
+}
+.mh-brain-main h2 { font-size: 18px; margin: 2px 0 4px; }
+.mh-brain-main p { font-size: 13px; }
+.mh-brain-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }

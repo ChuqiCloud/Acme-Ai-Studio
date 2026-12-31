@@ -92,7 +92,9 @@ export type ConversationEventType =
   | 'turn_cancelled'
   | 'turn_replayed'
   | 'planning_blocked'
-  | 'shot_scope_updated';
+  | 'shot_scope_updated'
+  | 'action_requested'
+  | 'action_decided';
 
 export interface ConversationEvent {
   id: string;
@@ -502,8 +504,11 @@ export interface PlanningEnvelope {
     configured: boolean;
     paidAllowed: boolean;
     disabledReason: string | null;
+    modelId?: string | null;
+    route?: { modelId: string; modelVersion: string; channelName: string; channelId: string } | null;
     limits: { conversationCostLimitMinor: number; turnCostLimitMinor: number; maxToolCallsPerTurn: number };
   };
+  autoApprovePaid?: boolean;
   conversationBudget: { allowed: boolean; reason: string | null };
   conversationPlanningCostMinor: number;
   agentEnabled: boolean;
@@ -1896,4 +1901,59 @@ export interface RateVersionView {
   currency: string;
   note: string;
   items: RateVersionItemView[];
+}
+
+
+export interface AgentModelCandidate {
+  channelId: string;
+  channelName: string;
+  protocol: string;
+  baseUrl: string;
+  hasKey: boolean;
+  channelStatus: string;
+  modelId: string;
+  modelVersion: string;
+  region: string;
+  source: 'capability' | 'suggested';
+  alreadyConfigured: boolean;
+}
+
+export interface AgentActionRequest {
+  id: string;
+  conversationId: string;
+  projectId: string;
+  turnId: string | null;
+  toolName: string;
+  title: string;
+  summary: string;
+  args: Record<string, unknown>;
+  status: 'pending' | 'executing' | 'executed' | 'failed' | 'cancelled';
+  result: Record<string, unknown>;
+  errorMessage: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StudioToolDoc {
+  name: string;
+  title: string;
+  group: 'project_read' | 'plan_draft' | 'content_write' | 'media_generate' | 'knowledge';
+  billing: 'none' | 'token' | 'vendor_paid';
+  description: string;
+  usage: string;
+  example: string;
+}
+
+export interface SkillDocItem {
+  packageId: string;
+  version: string;
+  title: string;
+  description: string;
+  kind: string;
+  scope: string;
+  tools: string[];
+  requires: string[];
+  provides: string[];
+  manifest: Record<string, unknown>;
+  instructions?: string;
 }

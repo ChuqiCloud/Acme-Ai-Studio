@@ -5,27 +5,32 @@ import type { ConversationEvent, Message } from '../lib/types';
 
 /**
  * The conversation is driven by its event log, not by optimistic local state.
- *
- * `POST /messages` answers 202 and the turn streams events afterwards, so the only way to know
- * what the Agent said is to follow the cursor. While a turn is in flight the log is polled; when
- * it settles the poll stops. Reloading the page re-reads the same log from seq 0, which is why the
- * chat survives a refresh and why a cancelled or failed turn stays visible.
+ * Re-opening a turn tracks the log cursor of THIS poll session so old turns' settled events
+ * never prematurely stop a new turn's streaming indicator.
  */
 export interface StreamState {
   events: ConversationEvent[];
-  /** Assistant text accumulated from text_delta events of the latest turn. */
+  /** Assistant text accumulated from text_delta events of the current (or latest) turn. */
   streamed: string;
   streaming: boolean;
   latestType: string | null;
+  /** Events belonging to the active turn (or all if none active), for tool call display. */
+  currentTurnEvents: ConversationEvent[];
 }
 
 export function useConversationEvents(conversationId: string | null, active: boolean): StreamState {
   const [events, setEvents] = useState<ConversationEvent[]>([]);
   const cursor = useRef(0);
+  const seenIds = useRef(new Set<string>());
+  const [activeStartSeq, setActiveStartSeq] = useState<number | null>(null);
+  const prevActive = useRef(false);
 
   useEffect(() => {
     setEvents([]);
     cursor.current = 0;
+    seenIds.current = new Set();
+    setActiveStartSeq(null);
+    prevActive.current = false;
   }, [conversationId]);
 
   useEffect(() => {
@@ -33,16 +38,22 @@ export function useConversationEvents(conversationId: string | null, active: boo
     let cancelled = false;
     let timer: number | undefined;
 
+    if (active && !prevActive.current) {
+      // Mark baseline from already loaded events before new send's events arrive.
+      setActiveStartSeq(cursor.current);
+    }
+    prevActive.current = active;
+
     const pull = async (): Promise<void> => {
       try {
         const page = await api.events(conversationId, cursor.current);
         if (cancelled) return;
-        if (page.events.length > 0) {
-          cursor.current = page.events[page.events.length - 1]!.seq;
-          setEvents((prev) => [...prev, ...page.events]);
+        const fresh = page.events.filter((e) => !seenIds.current.has(e.id));
+        if (fresh.length > 0) {
+          for (const e of fresh) seenIds.current.add(e.id);
+          cursor.current = fresh[fresh.length - 1]!.seq;
+          setEvents((prev) => [...prev, ...fresh]);
         }
-        // Keep polling while a turn is still open; a settled turn leaves the log idle until the
-        // next send, which starts a fresh poll through the `active` flag.
         if (page.hasMore || active) timer = window.setTimeout(() => void pull(), 400);
       } catch {
         if (!cancelled) timer = window.setTimeout(() => void pull(), 1500);
@@ -56,26 +67,40 @@ export function useConversationEvents(conversationId: string | null, active: boo
     };
   }, [conversationId, active]);
 
+  const currentTurnEvents = useMemo(() => {
+    if (active && activeStartSeq !== null) {
+      return events.filter((e) => e.seq > activeStartSeq);
+    }
+    // Initial load / idle: restrict to the latest turn so tool badges of ancient turns don't leak
+    const lastTurn = [...events].reverse().find((e) => e.type === 'turn_started');
+    return lastTurn ? events.filter((e) => e.turnId === lastTurn.turnId && e.seq >= lastTurn.seq) : [];
+  }, [events, active, activeStartSeq]);
+
   const streamed = useMemo(() => {
-    // Only the newest turn's deltas matter for the live bubble; completed text is a message row.
-    const lastTurn = [...events].reverse().find((e) => e.type === 'turn_started' || e.type === 'turn_completed' || e.type === 'turn_failed');
+    const scope = currentTurnEvents.length > 0 ? currentTurnEvents : events;
+    const lastTurn = [...scope].reverse().find((e) => e.type === 'turn_started' || e.type === 'turn_completed' || e.type === 'turn_failed');
     if (lastTurn === undefined) return '';
-    return events
+    return scope
       .filter((e) => e.turnId === lastTurn.turnId && e.type === 'text_delta')
       .map((e) => String((e.payload as { delta?: unknown }).delta ?? ''))
       .join('');
-  }, [events]);
+  }, [events, currentTurnEvents]);
 
-  const streaming = useMemo(
-    () => active && !events.some((e) => e.type === 'turn_completed' || e.type === 'turn_failed' || e.type === 'turn_cancelled' || e.type === 'planning_blocked'),
-    [events, active],
-  );
+  const streaming = useMemo(() => {
+    if (!active) return false;
+    // Only settle once the NEW turn has actually emitted turn_started or a terminal event
+    const scope = currentTurnEvents;
+    const hasStarted = scope.some((e) => e.type === 'turn_started');
+    if (!hasStarted) return true;
+    return !scope.some((e) => e.type === 'turn_completed' || e.type === 'turn_failed' || e.type === 'turn_cancelled' || e.type === 'planning_blocked');
+  }, [currentTurnEvents, active]);
 
   return {
     events,
+    currentTurnEvents,
     streamed,
     streaming,
-    latestType: events.length === 0 ? null : events[events.length - 1]!.type,
+    latestType: currentTurnEvents.length === 0 ? null : currentTurnEvents[currentTurnEvents.length - 1]!.type,
   };
 }
 

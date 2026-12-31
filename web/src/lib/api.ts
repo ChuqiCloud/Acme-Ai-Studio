@@ -8,6 +8,7 @@ import type {
   ArtifactVersionList, AssetLockList, AssetLockRecord, ContinuitySettingCard, ImpactPreview, RepairPlan, RepairPlanList,
   UploadCompleteResult, UploadPartResult, UploadSession,
   PairingCreateResult, PairingDetailResult, PairingListResult, SyncOverview, OperationsOverview, MediaObjectItem, RateItemInput, RateVersionView,
+  AgentModelCandidate, AgentActionRequest, StudioToolDoc, SkillDocItem,
 } from './types';
 import type { HealthLive } from './appVersion';
 
@@ -303,6 +304,38 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
 
   async conversation(conversationId: string): Promise<Conversation> {
     return request<Conversation>('/v1/conversations/' + conversationId);
+  },
+
+  async agentModelOptions(): Promise<{ candidates: AgentModelCandidate[] }> {
+    return request('/v1/admin/agent/model-options');
+  },
+
+  async selectAgentModel(input: { channelId: string; modelId: string; modelVersion?: string; region?: string; autoApprovePaid?: boolean; tokenUnitAmountMinor?: number }): Promise<{ config: { modelId: string | null; autoApprovePaid?: boolean }; modelId: string; channelId: string }> {
+    return request('/v1/admin/agent/planning-config/select-model', { method: 'POST', body: input });
+  },
+
+  async updateAgentAutoApprove(autoApprovePaid: boolean): Promise<{ config: { autoApprovePaid?: boolean } }> {
+    return request('/v1/admin/agent/planning-config', { method: 'PUT', body: { autoApprovePaid } });
+  },
+
+  async conversationActions(conversationId: string): Promise<{ actions: AgentActionRequest[] }> {
+    return request('/v1/conversations/' + conversationId + '/actions');
+  },
+
+  async decideConversationAction(conversationId: string, actionId: string, decision: 'approve' | 'cancel'): Promise<{ action: AgentActionRequest }> {
+    return request('/v1/conversations/' + conversationId + '/actions/' + actionId + '/decision', { method: 'POST', body: { decision } });
+  },
+
+  async studioToolDocs(): Promise<{ tools: StudioToolDoc[]; labels: Record<string, string> }> {
+    return request('/v1/agent/tool-docs');
+  },
+
+  async studioSkillDocs(packageId?: string): Promise<{ skills: SkillDocItem[] }> {
+    return request('/v1/agent/skill-docs' + query({ packageId, includeInstructions: 'true' }));
+  },
+
+  async planningConversationConfig(): Promise<{ config: { channelId: string | null; modelId: string | null; modelVersion: string | null; autoApprovePaid?: boolean } }> {
+    return request('/v1/admin/agent/planning-config');
   },
 
   async planning(conversationId: string): Promise<PlanningEnvelope> {

@@ -16,6 +16,7 @@ export interface ModelProviderPreset {
   consoleUrl: string;
   imageModels: string[];
   videoModels: string[];
+  textModels: string[];
   videoProtocol: 'ark_video' | 'xai_video' | 'unsupported';
   note?: string;
 }
@@ -29,6 +30,7 @@ export const MODEL_PROVIDER_PRESETS: ModelProviderPreset[] = [
     consoleUrl: 'https://console.volcengine.com/ark',
     imageModels: ['doubao-seedream-4-5-251128', 'doubao-seedream-4-0-250828'],
     videoModels: ['doubao-seedance-1-5-pro-251215', 'doubao-seedance-1-0-pro-250528'],
+    textModels: ['doubao-seed-1-6-250615', 'doubao-1-5-pro-32k-250115', 'deepseek-v3-2-251201'],
     videoProtocol: 'ark_video',
   },
   {
@@ -39,6 +41,7 @@ export const MODEL_PROVIDER_PRESETS: ModelProviderPreset[] = [
     consoleUrl: 'https://bailian.console.aliyun.com/',
     imageModels: ['wanx2.1-t2i-turbo', 'qwen-image'],
     videoModels: [],
+    textModels: ['qwen-plus', 'qwen-max', 'qwen3-max'],
     videoProtocol: 'unsupported',
     note: '阿里百炼原生视频接口与电脑 Worker 不兼容，图像模型可直接正常使用；手机独立模式支持百炼生图和生视频。',
   },
@@ -50,6 +53,7 @@ export const MODEL_PROVIDER_PRESETS: ModelProviderPreset[] = [
     consoleUrl: 'https://bigmodel.cn/usercenter/proj-mgmt/apikeys',
     imageModels: ['glm-image', 'cogview-4-250304', 'cogview-3-flash'],
     videoModels: [],
+    textModels: ['glm-4.5', 'glm-4.5-air', 'glm-4-flash'],
     videoProtocol: 'unsupported',
   },
   {
@@ -60,6 +64,7 @@ export const MODEL_PROVIDER_PRESETS: ModelProviderPreset[] = [
     consoleUrl: 'https://cloud.siliconflow.cn/account/ak',
     imageModels: ['Kwai-Kolors/Kolors', 'black-forest-labs/FLUX.1-schnell'],
     videoModels: [],
+    textModels: ['deepseek-ai/DeepSeek-V3.2', 'Qwen/Qwen3-235B-A22B', 'deepseek-ai/DeepSeek-R1'],
     videoProtocol: 'unsupported',
   },
   {
@@ -70,6 +75,7 @@ export const MODEL_PROVIDER_PRESETS: ModelProviderPreset[] = [
     consoleUrl: 'https://platform.openai.com/api-keys',
     imageModels: ['gpt-image-1', 'gpt-image-1.5', 'dall-e-3'],
     videoModels: ['grok-imagine-video'],
+    textModels: ['gpt-4o', 'gpt-4.1', 'gpt-4o-mini'],
     videoProtocol: 'xai_video',
   },
   {
@@ -80,6 +86,7 @@ export const MODEL_PROVIDER_PRESETS: ModelProviderPreset[] = [
     consoleUrl: '',
     imageModels: [],
     videoModels: [],
+    textModels: [],
     videoProtocol: 'xai_video',
   },
   {
@@ -90,6 +97,7 @@ export const MODEL_PROVIDER_PRESETS: ModelProviderPreset[] = [
     consoleUrl: '',
     imageModels: ['mock-image'],
     videoModels: ['mock-video'],
+    textModels: ['mock-text'],
     videoProtocol: 'unsupported',
   },
 ];
@@ -132,6 +140,8 @@ export function resolveBackendChannelProtocol(
   return preset.videoProtocol === 'ark_video' ? 'ark_video' : 'xai_video';
 }
 
+export type StudioFamily = 'image' | 'video' | 'text';
+
 export interface CapabilityBlueprint {
   modelVersion: string;
   operation: string;
@@ -141,36 +151,79 @@ export interface CapabilityBlueprint {
   passedTests: string[];
   limits: Record<string, unknown>;
   routeId: string;
-  family: 'image' | 'video';
+  family: StudioFamily;
+  rateUnit: 'token' | 'image' | 'second';
 }
 
 export function buildCapabilityBlueprint(
   modelId: string,
   baseUrl: string,
   nowIso: string = new Date().toISOString(),
-  familyOverride?: 'image' | 'video',
+  familyOverride?: StudioFamily,
 ): CapabilityBlueprint {
   const id = modelId.trim();
-  const video = familyOverride ? familyOverride === 'video' : isVideoModelName(id);
-  const operation = video ? 'video.generate' : 'image.generate';
+  const family: StudioFamily = familyOverride ?? (isVideoModelName(id) ? 'video' : isTextModelName(id) ? 'text' : 'image');
+  const operation = family === 'video' ? 'video.generate' : family === 'text' ? 'text.chat' : 'image.generate';
   const modelVersion = 'default';
-  const passedTests = video
+  const passedTests = family === 'video'
     ? ['video.generate']
-    : ['text_to_image', 'param:size'];
-  const limits = video
+    : family === 'text'
+      ? ['text.chat']
+      : ['text_to_image', 'param:size', 'image_to_image', 'param:references'];
+  const limits = family === 'video'
     ? {}
-    : { sizes: /seedream-4/i.test(id) ? ['2048x2048', '2304x1728', '1728x2304'] : ['1024x1024', '1280x720', '720x1280'] };
+    : family === 'text'
+      ? {}
+      : {
+          sizes: /seedream-4/i.test(id) ? ['2048x2048', '2304x1728', '1728x2304'] : ['1024x1024', '1280x720', '720x1280'],
+          maxReferences: 4,
+        };
   return {
     modelVersion,
     operation,
-    documentationUrl: baseUrl || 'https://docs.local.invalid',
+    documentationUrl: /^https?:\/\//i.test(baseUrl) ? baseUrl : 'https://docs.local.invalid',
     status: 'enabled',
     lastVerifiedAt: nowIso,
     passedTests,
     limits,
     routeId: id + ':' + modelVersion + ':' + operation,
-    family: video ? 'video' : 'image',
+    family,
+    rateUnit: family === 'video' ? 'second' : family === 'text' ? 'token' : 'image',
   };
+}
+
+/** Secondary capability rows so built-in skills (image.reference / video.firstFrame) also resolve a route. */
+export function buildAuxiliaryBlueprints(
+  primary: CapabilityBlueprint,
+  baseUrl: string,
+  nowIso: string = new Date().toISOString(),
+): CapabilityBlueprint[] {
+  const docUrl = /^https?:\/\//i.test(baseUrl) ? baseUrl : 'https://docs.local.invalid';
+  if (primary.family === 'image') {
+    const operation = 'image.reference';
+    return [{
+      ...primary,
+      operation,
+      passedTests: ['image_to_image', 'param:references', 'param:size'],
+      limits: { ...primary.limits, maxReferences: 4 },
+      routeId: primary.routeId.replace(/:image\.generate$/, ':' + operation),
+      rateUnit: 'image',
+      lastVerifiedAt: nowIso,
+    }];
+  }
+  if (primary.family === 'video') {
+    const operation = 'video.firstFrame';
+    return [{
+      ...primary,
+      operation,
+      passedTests: ['video.firstFrame', 'first_frame'],
+      routeId: primary.routeId.replace(/:video\.generate$/, ':' + operation),
+      rateUnit: 'second',
+      lastVerifiedAt: nowIso,
+      documentationUrl: docUrl,
+    }];
+  }
+  return [];
 }
 
 export interface AddModelPlan {
@@ -192,17 +245,19 @@ export function channelNameForPreset(presetId: string, baseUrl: string): string 
   return (label || '模型渠道') + (host && !host.includes('volces') && presetId === 'custom' ? ' · ' + host : '');
 }
 
-export function classifyPulledModels(models: Array<{ id: string; family: string }>): { image: string[]; video: string[]; other: string[] } {
+export function classifyPulledModels(models: Array<{ id: string; family: string }>): { image: string[]; video: string[]; text: string[]; other: string[] } {
   const image: string[] = [];
   const video: string[] = [];
+  const text: string[] = [];
   const other: string[] = [];
   for (const m of models) {
     const fam = String(m.family || '').toLowerCase();
     if (fam === 'video' || isVideoModelName(m.id)) video.push(m.id);
     else if (fam === 'image') image.push(m.id);
+    else if (isTextModelName(m.id)) text.push(m.id);
     else if (fam === 'text' || fam === 'other') other.push(m.id);
     else if (isImageModelName(m.id)) image.push(m.id);
     else other.push(m.id);
   }
-  return { image, video, other };
+  return { image, video, text, other };
 }

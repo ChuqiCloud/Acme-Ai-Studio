@@ -31,6 +31,8 @@ import {
   type PlanningLimits,
 } from '../domain/conversations.js';
 import { runPlanningTurn } from '../domain/agent.js';
+import { listAgentModelCandidates, selectAgentModel } from '../domain/agent-model-setup.js';
+import { STUDIO_TOOL_CATALOG, TOOL_NAME_LABELS, decideActionRequest, listActionRequests, readSkillDocuments } from '../domain/agent-actions.js';
 import {
   auditDetailFor,
   getAgentSafety,
@@ -134,12 +136,17 @@ function parseConfigBody(body: Record<string, unknown>): {
     if (typeof value !== 'number' || !Number.isSafeInteger(value)) throw new DomainError('VALIDATION_FAILED', field + ' must be an integer');
     (input as Record<string, unknown>)[field] = value;
   }
+  if (body.autoApprovePaid !== undefined) {
+    if (typeof body.autoApprovePaid !== 'boolean') throw new DomainError('VALIDATION_FAILED', 'autoApprovePaid must be a boolean');
+    input.autoApprovePaid = body.autoApprovePaid;
+  }
   return { input };
 }
 
 export interface ConversationRouteOptions {
   /** Test hook: replaces the Pi provider stream for planning turns. */
   planningStreamFn?: import('@earendil-works/pi-agent-core').StreamFn;
+  mediaStore?: import('../media/store.js').MediaStore;
 }
 
 export function registerConversationRoutes(app: FastifyInstance, database: Database, box: SecretBox, options: ConversationRouteOptions = {}): void {
@@ -215,7 +222,9 @@ export function registerConversationRoutes(app: FastifyInstance, database: Datab
     const safety = await getAgentSafety(database);
     // The client needs to know the Agent is switched off before it offers a composer, otherwise a
     // member composes a request that can only be refused.
+    const cfgForSwitch = await getPlanningConfig(database);
     return {
+      autoApprovePaid: cfgForSwitch.autoApprovePaid === true,
       subscription,
       conversationBudget: budget,
       conversationPlanningCostMinor: conversation.planningCostMinor,
@@ -447,6 +456,61 @@ export function registerConversationRoutes(app: FastifyInstance, database: Datab
     const query = request.query as Record<string, unknown>;
     const limit = optionalInt(query.limit, 'limit') ?? 50;
     return { audit: await listPlanningConfigAudit(database, limit) };
+  });
+
+  // ---- One-click Chat Agent brain model configuration (admin) ----
+  app.get('/v1/admin/agent/model-options', async (request) => {
+    requireInstanceAdmin(requireActor(request));
+    return listAgentModelCandidates(database);
+  });
+
+  app.post('/v1/admin/agent/planning-config/select-model', async (request) => {
+    const actor = requireActor(request);
+    requireInstanceAdmin(actor);
+    const body = bodyObject(request.body);
+    return selectAgentModel(database, actor, {
+      channelId: requireString(body.channelId, 'channelId'),
+      modelId: requireString(body.modelId, 'modelId'),
+      ...(typeof body.modelVersion === 'string' ? { modelVersion: body.modelVersion } : {}),
+      ...(typeof body.region === 'string' ? { region: body.region } : {}),
+      ...(typeof body.tokenUnitAmountMinor === 'number' ? { tokenUnitAmountMinor: body.tokenUnitAmountMinor } : {}),
+      ...(typeof body.autoApprovePaid === 'boolean' ? { autoApprovePaid: body.autoApprovePaid } : {}),
+      ...(typeof body.conversationCostLimitMinor === 'number' ? { conversationCostLimitMinor: body.conversationCostLimitMinor } : {}),
+      ...(typeof body.turnCostLimitMinor === 'number' ? { turnCostLimitMinor: body.turnCostLimitMinor } : {}),
+    });
+  });
+
+  // ---- Paid action confirmation queue (project-scoped, user-authenticated) ----
+  app.get('/v1/conversations/:conversationId/actions', async (request) => {
+    const actor = requireActor(request);
+    const { conversationId } = request.params as { conversationId: string };
+    return { actions: await listActionRequests(database, actor, conversationId) };
+  });
+
+  app.post('/v1/conversations/:conversationId/actions/:actionId/decision', async (request) => {
+    const actor = requireActor(request);
+    const { conversationId, actionId } = request.params as { conversationId: string; actionId: string };
+    const body = bodyObject(request.body);
+    const decision = body.decision === 'approve' ? 'approve' : body.decision === 'cancel' ? 'cancel' : null;
+    if (!decision) throw new DomainError('VALIDATION_FAILED', 'decision must be approve or cancel');
+    const action = await decideActionRequest(database, actor, conversationId, actionId, decision, options.mediaStore);
+    return { action };
+  });
+
+  // ---- Built-in tool & skill documentation (readable by project members) ----
+  app.get('/v1/agent/tool-docs', async (request) => {
+    requireActor(request);
+    return { tools: STUDIO_TOOL_CATALOG, labels: TOOL_NAME_LABELS };
+  });
+
+  app.get('/v1/agent/skill-docs', async (request) => {
+    const actor = requireActor(request);
+    const query = request.query as Record<string, unknown>;
+    return readSkillDocuments(database, actor, {
+      ...(typeof query.packageId === 'string' && query.packageId ? { packageId: query.packageId } : {}),
+      includeInstructions: query.includeInstructions !== 'false',
+      limit: typeof query.limit === 'string' ? Number.parseInt(query.limit, 10) || 30 : 30,
+    });
   });
 
   // ---- P2-09 agent safety: instance switch, telemetry, metrics ----

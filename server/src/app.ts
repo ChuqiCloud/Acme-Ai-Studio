@@ -173,7 +173,10 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     registerSyncOverviewRoutes(app, options.database, options.mediaStore);
     const opsMediaDir = options.ops?.mediaStorageDir ?? (typeof (options.mediaStore as unknown as { rootDir?: unknown } | undefined)?.rootDir === 'string' ? (options.mediaStore as unknown as { rootDir: string }).rootDir : null);
     registerOperationsRoutes(app, options.database, { ...(options.ops ?? {}), mediaStorageDir: opsMediaDir });
-    registerConversationRoutes(app, options.database, secretBox, { ...(options.planningStreamFn === undefined ? {} : { planningStreamFn: options.planningStreamFn }) });
+    registerConversationRoutes(app, options.database, secretBox, {
+      ...(options.planningStreamFn === undefined ? {} : { planningStreamFn: options.planningStreamFn }),
+      ...(options.mediaStore === undefined ? {} : { mediaStore: options.mediaStore }),
+    });
   }
 
   return app;

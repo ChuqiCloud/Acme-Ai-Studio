@@ -1,0 +1,618 @@
+/**
+ * Full-workflow tools and paid-action confirmation for the Chat Agent.
+ *
+ * Separation of concerns:
+ * - Non-billing write tools (scripts, episodes, scenes, shots, assets) execute immediately on
+ *   the user's behalf inside project ACL ("content_write") and locked-content checks.
+ * - Paid vendor generation tools (image / video) never call upstream blindly. When
+ *   agent_planning_config.auto_approve_paid is 0 (default) they create an agent_action_request
+ *   row and return needsConfirmation=true; a human user clicks confirm in the chat, which calls
+ *   decideActionRequest with THAT user's authenticated Actor (re-checked against content_write).
+ *   When auto_approve_paid is 1 the user has explicitly opted into autonomous paid execution and
+ *   the action runs inline.
+ */
+import { randomUUID } from 'node:crypto';
+import type { Database, DbExecutor } from '../db/database.js';
+import type { Actor } from './identity.js';
+import { DomainError } from './errors.js';
+import { requireProjectPermission } from './projects.js';
+import {
+  createEpisode, listEpisodes, createScene, listScenes,
+  createScriptRevision, listScriptRevisions, getScriptRevision,
+  createShot, updateShot, getShot, listShots,
+  createAsset, updateAsset, createAssetRevision, listAssetRevisions, listAssets,
+  type AssetKind, type ShotPatch, type ShotStatus,
+} from './content.js';
+import { createImageGeneration, listImageGenerations, getImageGeneration } from './image-generation.js';
+import { enqueueJob, listJobs, getJobRecord } from './jobs.js';
+import { getBudgetSummary } from './budget.js';
+import { resolveRouteCapability, getChannel } from './channels.js';
+import { listProjectSkills } from './skills.js';
+import { scopeAllows } from './shot-scope.js';
+import { readShotScope } from './shot-scope.js';
+import { listLockedSpansInternal, listLockedFactsInternal, locksAsInput } from './plan-drafts.js';
+import { checkLockedSpans, checkLockedFacts } from './plan-schema.js';
+import { requireConversationAccess, appendEvent, appendMessage } from './conversations.js';
+import type { MediaStore } from '../media/store.js';
+
+// ---------------- Tool & Skill documentation catalog ----------------
+
+export interface StudioToolDoc {
+  name: string;
+  title: string;
+  group: 'project_read' | 'plan_draft' | 'content_write' | 'media_generate' | 'knowledge';
+  billing: 'none' | 'token' | 'vendor_paid';
+  description: string;
+  usage: string;
+  example: string;
+}
+
+export const STUDIO_TOOL_CATALOG: StudioToolDoc[] = [
+  { name: 'read_project_context', title: '读取项目概览', group: 'project_read', billing: 'none', description: '读取当前项目的名称、画幅、预算余量、分镜列表摘要、资产摘要与最新剧本片段。', usage: '开始动手前先调用它了解项目现状。', example: '{}' },
+  { name: 'list_routes', title: '查看可用模型线路', group: 'project_read', billing: 'none', description: '列出当前项目出境策略允许使用的已分类模型线路（图像/视频/文本）及所属渠道协议。', usage: '生成图片或视频前用它确认哪个模型可用、渠道协议是什么。', example: '{}' },
+  { name: 'list_skills', title: '检索推荐 Skill', group: 'knowledge', billing: 'none', description: '按当前创作意图检索可用的内置/团队 Skill 包，返回用途、输入输出槽位与推荐理由。', usage: '不确定该用哪些 Skill 组合时调用；想知道具体怎么写提示词时传 includeInstructions=true 或调用 read_skill_doc。', example: '{"intent":"角色设定与分镜试拍"}' },
+  { name: 'read_skill_doc', title: '读取 Skill 完整文档', group: 'knowledge', billing: 'none', description: '读取指定内置 Skill（剧本拆镜 breakdown、统一画风 style、角色多视图 character、场景参考 scene、分镜构图 board、镜头试拍 motion）的完整 Markdown 操作规范与验收标准。', usage: '执行对应创作环节前先读它的规范，严格按规范产出提示词与参数。', example: '{"packageId":"builtin.board"}' },
+  { name: 'list_studio_tools', title: '查看全部工具说明', group: 'knowledge', billing: 'none', description: '返回 Agent 所有可用工具的中文说明、计费属性与调用示例。', usage: '忘记工具参数格式或想知道还能做什么操作时调用。', example: '{}' },
+  { name: 'propose_skill_plan', title: '起草 Skill 组合计划', group: 'plan_draft', billing: 'none', description: '把推荐的 Skill 组合保存为会话草案计划，供右侧计划卡片查看。', usage: '制定整体方案时调用；它不会扣费也不会改动正式数据。', example: '{"goal":"完成本集角色设定与首帧","skillPackageIds":["builtin.style","builtin.character"]}' },
+  { name: 'quote_batch', title: '预估批量生成费用', group: 'project_read', billing: 'none', description: '按给定 routeId 和数量估算费用（只读预览，不预扣预算）。', usage: '批量生成前给用户一个费用参考。', example: '{"items":[{"routeId":"<routeId>","quantity":4}]}' },
+  { name: 'get_batch_status', title: '查询生成任务进度', group: 'project_read', billing: 'none', description: '查询项目最近后台任务的运行状态（排队/提交中/运行/成功/失败及错误码）。', usage: '下发图像或视频任务后，用它在后续对话中查看进度与排障。', example: '{"limit":20}' },
+  { name: 'list_shots', title: '列出会话镜头', group: 'project_read', billing: 'none', description: '列出当前会话授权范围内的分镜详情、时长、景别、运镜与绑定资产。', usage: '修改分镜或给分镜生成画面前先读取确认 shotId 和 lockVersion。', example: '{"limit":50}' },
+  { name: 'list_assets', title: '列出项目资产', group: 'project_read', billing: 'none', description: '列出项目内角色、服装、场景、道具资产及最新版本信息。', usage: '复用已有角色/场景设定或绑定分镜前调用。', example: '{}' },
+  { name: 'list_media_objects', title: '查看已生成媒体文件', group: 'project_read', billing: 'none', description: '列出项目媒体库中的图片和视频文件（返回 mediaObjectId 与 fileId），可用于图生图参考图、首帧生视频首帧。', usage: '要把之前生成好的图片作为参考图或首帧时，先调用它拿到 mediaObjectId。', example: '{"kind":"image","limit":30}' },
+  { name: 'pending_review', title: '查看待审镜头', group: 'project_read', billing: 'none', description: '统计镜头状态分布并列出等待审片的镜头。', usage: '用户问“还有哪些镜头没审”时调用。', example: '{}' },
+  { name: 'compile_skill_plan', title: '预编译 Skill 执行图', group: 'plan_draft', billing: 'none', description: '把所选 Skill 编译成依赖图，检查缺失输入槽、冲突与复用关系（只读）。', usage: '走正式技能批次前预检编排是否完整。', example: '{"packageIds":["builtin.style","builtin.board"]}' },
+  { name: 'draft_script_revision', title: '起草剧本修订草案', group: 'plan_draft', billing: 'none', description: '只保存一份剧本草案到会话计划，不写入正式剧本（用于先给用户审阅措辞）。', usage: '用户要求“先给我看看草稿别直接改”时使用；要直接写入剧本请用 save_script。', example: '{"draft":{"title":"第一集修订","paragraphs":[{"text":"..."}]}}' },
+  { name: 'propose_shots', title: '起草分镜草案', group: 'plan_draft', billing: 'none', description: '只保存一份分镜拆分草案，不创建正式分镜。', usage: '用户要求“先出个拆镜方案我看看”时使用；直接建分镜请用 create_shots。', example: '{"draft":{"shots":[{"title":"开场","shotSize":"全景","durationFrames":96}]}}' },
+  { name: 'create_episode', title: '创建剧集/集数', group: 'content_write', billing: 'none', description: '在项目中新建一集（如第 1 集），立即写入项目数据库。', usage: '项目还没有剧集或用户要求新建一集时调用。', example: '{"title":"第1集：初见"}' },
+  { name: 'create_scene', title: '创建场次', group: 'content_write', billing: 'none', description: '在指定剧集下新建场次（含地点、时间、氛围描述）。', usage: '按场景组织剧本和分镜时调用。', example: '{"episodeId":"<剧集ID>","title":"南家客厅·夜","location":"南家客厅","timeOfDay":"夜"}' },
+  { name: 'save_script', title: '写入/修订正式剧本', group: 'content_write', billing: 'none', description: '把完整剧本文本（按空行或段落拆成 paragraphs）保存为正式剧本新版本，立即出现在「编剧」页；自动保护锁定台词与已确认事实不被篡改。', usage: '写完剧本后直接调用它落盘。用户只想先审阅时改用 draft_script_revision。', example: '{"title":"第1集剧本 v1","paragraphs":[{"text":"..."}]}' },
+  { name: 'create_shots', title: '批量创建正式分镜', group: 'content_write', billing: 'none', description: '把拆分好的分镜批量写入正式分镜表（镜号、标题、画面描述、景别、运镜、时长帧数、对白、关联资产）。', usage: '剧本确定后调用它创建分镜，创建后立即出现在「资产/专业模式/粗剪」的镜头列表里。', example: '{"shots":[{"title":"镜头1 夜雨街道","description":"霓虹倒映在积水里，女主撑伞走来","shotSize":"全景","cameraMove":"缓推","durationFrames":125}]}' },
+  { name: 'update_shot', title: '修改分镜内容', group: 'content_write', billing: 'none', description: '修改指定分镜的画面描述、景别、运镜、时长、状态或绑定资产版本。', usage: '用户要求调整某一镜时调用；需先 list_shots 获取 lockVersion（或在当前会话范围内修改）。', example: '{"shotId":"<镜头ID>","description":"改成雨停后的清晨逆光","shotSize":"近景"}' },
+  { name: 'create_asset', title: '创建角色/场景/道具设定', group: 'content_write', billing: 'none', description: '在资产库创建角色（character）、服装（costume）、场景（scene）或道具（prop）资产并写好设定描述与外观属性。', usage: '做角色设定、场景设定时先建资产卡片，再用 generate_image 生成参考图并回填。', example: '{"kind":"character","name":"阿遥","description":"22岁少女，橘色短外套，黑色长发"}' },
+  { name: 'bind_asset_media', title: '绑定资产参考图', group: 'content_write', billing: 'none', description: '把已生成的图片 mediaObjectId 绑定为某个资产（角色/场景/道具）的新参考图版本，后续分镜与图生视频可引用。', usage: '给角色或场景生成好参考图后调用它，把图片正式挂到资产上。', example: '{"assetId":"<资产ID>","mediaObjectIds":["<mediaObjectId>"],"label":"角色定妆v1"}' },
+  { name: 'generate_image', title: '生成图片（文生图/图生图）', group: 'media_generate', billing: 'vendor_paid', description: '调用已配置的图像模型生成图片（支持纯文生图，或传 referenceMediaIds 走参考图生成）。默认在聊天里生成一张确认卡，用户点「确认生成」后后台立即执行并落盘到项目媒体库。', usage: '提示词要具体（主体+外观+构图+景别+光线+画风+材质）。若项目开启了「自动执行付费生成」则立即执行。', example: '{"prompt":"橘色短外套少女站在雨夜霓虹街口，电影感，浅景深","modelId":"doubao-seedream-4-5-251128","candidates":1}' },
+  { name: 'generate_video', title: '生成视频（文生视频/首帧生视频）', group: 'media_generate', billing: 'vendor_paid', description: '调用已配置的视频模型（火山方舟 Seedance / Grok 视频兼容渠道）生成视频，可传 firstFrameMediaId 用首帧图生成。默认先出确认卡。', usage: '建议先用 generate_image 出首帧并确认画面满意后再生视频；提示词写清主体运动、镜头运动和时长。', example: '{"prompt":"镜头缓慢推近，少女抬头看向霓虹灯牌，雨水滴落","modelId":"doubao-seedance-1-5-pro-251215","durationSeconds":5}' },
+];
+
+export const TOOL_NAME_LABELS: Record<string, string> = Object.fromEntries(
+  STUDIO_TOOL_CATALOG.map((t) => [t.name, t.title]),
+);
+
+// ---------------- Skill document reader ----------------
+
+interface SkillReleaseDocRow {
+  package_id: string; version: string; title: string; description: string; kind: string; scope: string;
+  tools: unknown; requires: unknown; provides: unknown; manifest: unknown; instructions: string; status: string;
+}
+
+function parseJsonSafe(value: unknown, fallback: unknown): unknown {
+  if (typeof value !== 'string') return value ?? fallback;
+  try { return JSON.parse(value); } catch { return fallback; }
+}
+
+export async function readSkillDocuments(
+  db: DbExecutor,
+  actor: Actor,
+  input: { projectId?: string; packageId?: string; includeInstructions?: boolean; limit?: number } = {},
+): Promise<{ skills: Array<Record<string, unknown>> }> {
+  const limit = Math.min(40, Math.max(1, input.limit ?? 20));
+  const pkg = input.packageId?.trim();
+  const rows = pkg
+    ? await db.query<SkillReleaseDocRow>(
+        "SELECT package_id, version, title, description, kind, scope, tools, requires, provides, manifest, instructions, status FROM skill_release WHERE package_id = ? AND status = 'published' ORDER BY version DESC",
+        [pkg],
+      )
+    : await db.query<SkillReleaseDocRow>(
+        "SELECT package_id, version, title, description, kind, scope, tools, requires, provides, manifest, instructions, status FROM skill_release WHERE status = 'published' ORDER BY CASE WHEN package_id LIKE 'builtin.%' THEN 0 ELSE 1 END, package_id ASC, version DESC LIMIT ?",
+        [limit],
+      );
+  const seen = new Set<string>();
+  const out: Array<Record<string, unknown>> = [];
+  for (const r of rows.rows) {
+    if (seen.has(r.package_id)) continue;
+    seen.add(r.package_id);
+    const base: Record<string, unknown> = {
+      packageId: r.package_id,
+      version: r.version,
+      title: r.title,
+      description: r.description,
+      kind: r.kind,
+      scope: r.scope,
+      tools: parseJsonSafe(r.tools, []),
+      requires: parseJsonSafe(r.requires, []),
+      provides: parseJsonSafe(r.provides, []),
+      manifest: parseJsonSafe(r.manifest, {}),
+    };
+    if (input.includeInstructions !== false) base.instructions = r.instructions;
+    out.push(base);
+  }
+  if (pkg && out.length === 0) {
+    throw new DomainError('NOT_FOUND', '未找到 Skill 包 ' + pkg, { code: 'SKILL_NOT_FOUND', packageId: pkg });
+  }
+  return { skills: out };
+}
+
+// ---------------- Non-billing write tool execution ----------------
+
+function asRec(v: unknown): Record<string, unknown> {
+  return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+}
+function strOf(v: unknown, max = 200): string | undefined {
+  return typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined;
+}
+function posInt(v: unknown, fallback: number): number {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.round(v) : fallback;
+}
+
+async function resolveEpisodeId(db: DbExecutor, projectId: string, explicit?: string): Promise<string> {
+  if (explicit) {
+    const rows = await db.query<{ id: string }>('SELECT id FROM episode WHERE id = ? AND project_id = ?', [explicit, projectId]);
+    if (!rows.rows[0]) throw new DomainError('NOT_FOUND', '剧集不存在于当前项目', { episodeId: explicit });
+    return rows.rows[0].id;
+  }
+  const eps = await listEpisodes(db, projectId);
+  if (eps.length > 0) return eps[0]!.id;
+  const created = await createEpisode(db, { projectId, episodeNo: 1, title: '第 1 集' });
+  return created.id;
+}
+
+async function latestRevisionIdForAsset(db: DbExecutor, projectId: string, assetId: string): Promise<string> {
+  const revs = await listAssetRevisions(db, projectId, assetId);
+  if (revs.length === 0) throw new DomainError('NOT_FOUND', '资产没有可用版本', { assetId });
+  const sorted = [...revs].sort((a, b) => b.revisionNo - a.revisionNo);
+  return sorted[0]!.id;
+}
+
+async function enforceLocksOnParagraphs(
+  db: DbExecutor,
+  projectId: string,
+  paragraphs: Array<{ text: string }>,
+): Promise<void> {
+  const [spans, facts] = await Promise.all([
+    listLockedSpansInternal(db, projectId),
+    listLockedFactsInternal(db, projectId),
+  ]);
+  const locks = locksAsInput(spans, facts);
+  // Locked facts must still be present somewhere in the new script when they existed before.
+  const factDiffs = checkLockedFacts(locks.facts, locks.facts.map((f) => ({ label: f.label, value: f.value })));
+  void factDiffs;
+  const fullText = paragraphs.map((p) => p.text).join('\n');
+  for (const f of locks.facts) {
+    if (f.value && !fullText.includes(f.value)) {
+      throw new DomainError('CONFLICT', '剧本修订不能丢失或改写已确认事实：「' + f.label + ' = ' + f.value + '」', { code: 'LOCKED_CONTENT_MODIFIED', fact: f.label });
+    }
+  }
+  for (const s of locks.spans) {
+    if (s.excerpt && !fullText.includes(s.excerpt)) {
+      throw new DomainError('CONFLICT', '剧本修订不能改写锁定原文：「' + s.excerpt.slice(0, 80) + '…」', { code: 'LOCKED_CONTENT_MODIFIED', lockId: s.id });
+    }
+  }
+  void checkLockedSpans;
+}
+
+export async function executeWriteTool(
+  db: Database,
+  actor: Actor,
+  conversationId: string,
+  toolName: string,
+  args: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  await requireProjectPermission(db, actor, (await requireConversationAccess(db, actor, conversationId, 'read')).conversation.projectId, 'read');
+  const conv = (await requireConversationAccess(db, actor, conversationId, 'read')).conversation;
+  const projectId = conv.projectId;
+
+  if (toolName === 'list_media_objects') {
+    await requireProjectPermission(db, actor, projectId, 'read');
+    const kind = strOf(args.kind, 20);
+    const limit = Math.min(100, Math.max(1, posInt(args.limit, 30)));
+    const rows = await db.query<{ id: string; file_id: string; kind: string; content_type: string; byte_size: number | string; name: string | null }>(
+      'SELECT mo.id, mo.file_id, mo.kind, mo.content_type, mo.byte_size, pf.name FROM media_object mo LEFT JOIN project_file pf ON pf.id = mo.file_id WHERE mo.project_id = ?' + (kind ? ' AND mo.kind = ?' : '') + ' ORDER BY mo.created_at DESC LIMIT ?',
+      kind ? [projectId, kind, limit] : [projectId, limit],
+    );
+    return {
+      mediaObjects: rows.rows.map((r) => ({ mediaObjectId: r.id, fileId: r.file_id, kind: r.kind, contentType: r.content_type, name: r.name ?? '媒体', byteSize: Number(r.byte_size || 0) })),
+      hint: '把 mediaObjectId 传给 generate_image.referenceMediaIds 作为参考图，或传给 generate_video.firstFrameMediaId 作为首帧。',
+    };
+  }
+
+  // All remaining write tools require content_write on the project
+  await requireProjectPermission(db, actor, projectId, 'content_write');
+
+  if (toolName === 'create_episode') {
+    const title = strOf(args.title, 200) ?? '新剧集';
+    const ep = await createEpisode(db, { projectId, ...(typeof args.episodeNo === 'number' ? { episodeNo: args.episodeNo } : {}), title });
+    return { created: true, episode: ep };
+  }
+
+  if (toolName === 'create_scene') {
+    const episodeId = await resolveEpisodeId(db, projectId, strOf(args.episodeId, 100) ?? conv.episodeId ?? undefined);
+    const scene = await createScene(db, {
+      projectId, episodeId,
+      title: strOf(args.title, 200) ?? '新场次',
+      ...(() => { const v = strOf(args.location, 200); return v ? { location: v } : {}; })(),
+      ...(() => { const v = strOf(args.timeOfDay, 100); return v ? { timeOfDay: v } : {}; })(),
+      ...(() => { const v = strOf(args.description, 5000); return v ? { description: v } : {}; })(),
+    });
+    return { created: true, scene };
+  }
+
+  if (toolName === 'save_script') {
+    let texts: string[] = [];
+    if (Array.isArray(args.paragraphs)) {
+      texts = args.paragraphs.map((p) => typeof p === 'string' ? p.trim() : strOf(asRec(p).text, 50000) ?? '').filter(Boolean);
+    }
+    if (texts.length === 0 && typeof args.text === 'string' && args.text.trim()) {
+      texts = args.text.split(/\n\s*\n/).map((s) => s.trim()).filter(Boolean);
+      if (texts.length === 1 && texts[0].length > 1200) texts = args.text.split(/\n+/).map((s) => s.trim()).filter(Boolean);
+    }
+    if (texts.length === 0) throw new DomainError('VALIDATION_FAILED', 'paragraphs 或 text 不能为空');
+    const episodeId = await resolveEpisodeId(db, projectId, strOf(args.episodeId, 100) ?? conv.episodeId ?? undefined);
+    await enforceLocksOnParagraphs(db, projectId, texts.map((text) => ({ text })));
+    const summaryText = strOf(args.summary, 2000);
+    const rev = await createScriptRevision(db, actor, {
+      projectId, episodeId,
+      title: strOf(args.title, 200) ?? 'Agent 剧本修订',
+      ...(summaryText ? { summary: summaryText } : {}),
+      paragraphs: texts.map((text) => ({ text })),
+    });
+    return {
+      saved: true, revisionId: rev.id, revisionNo: rev.revisionNo, episodeId,
+      paragraphCount: texts.length,
+      message: '剧本已保存为正式版本，可在顶部「编剧」标签页查看。',
+    };
+  }
+
+  if (toolName === 'create_shots') {
+    if (!Array.isArray(args.shots) || args.shots.length === 0) throw new DomainError('VALIDATION_FAILED', 'shots 数组不能为空');
+    if (args.shots.length > 100) throw new DomainError('VALIDATION_FAILED', '单次最多创建 100 个分镜');
+    const episodeIdRaw = strOf(args.episodeId, 100) ?? conv.episodeId;
+    const existingShots = await listShots(db, projectId, {});
+    let nextNo = existingShots.reduce((m, s) => Math.max(m, s.shotNo), 0) + 1;
+    const created: Array<{ shotId: string; shotNo: number; title: string; lockVersion: number }> = [];
+    for (const raw of args.shots) {
+      const item = asRec(raw);
+      const bindings: Array<{ assetRevisionId: string; role: AssetKind }> = [];
+      if (Array.isArray(item.assetIds)) {
+        for (const aid of item.assetIds.slice(0, 12)) {
+          if (typeof aid !== 'string' || !aid) continue;
+          const asset = await db.query<{ id: string; kind: AssetKind }>('SELECT id, kind FROM asset WHERE id = ? AND project_id = ?', [aid, projectId]);
+          if (asset.rows[0]) {
+            bindings.push({ assetRevisionId: await latestRevisionIdForAsset(db, projectId, aid), role: asset.rows[0].kind });
+          }
+        }
+      }
+      const durationSeconds = typeof item.durationSeconds === 'number' ? item.durationSeconds : undefined;
+      const desc = strOf(item.description, 5000);
+      const sSize = strOf(item.shotSize, 50);
+      const cMove = strOf(item.cameraMove, 100);
+      const scId = strOf(item.sceneId, 100);
+      const shot = await createShot(db, actor, {
+        projectId,
+        ...(typeof item.shotNo === 'number' ? { shotNo: item.shotNo } : { shotNo: nextNo }),
+        title: strOf(item.title, 200) ?? ('镜头 ' + nextNo),
+        ...(desc ? { description: desc } : {}),
+        ...(sSize ? { shotSize: sSize } : {}),
+        ...(cMove ? { cameraMove: cMove } : {}),
+        durationFrames: posInt(item.durationFrames, durationSeconds ? Math.round(durationSeconds * 24) : 125),
+        status: 'planned' as ShotStatus,
+        ...(episodeIdRaw ? { episodeId: episodeIdRaw } : {}),
+        ...(scId ? { sceneId: scId } : {}),
+        ...(bindings.length ? { bindings } : {}),
+      });
+      nextNo = Math.max(nextNo, shot.shotNo) + 1;
+      created.push({ shotId: shot.id, shotNo: shot.shotNo, title: shot.title, lockVersion: shot.lockVersion });
+    }
+    return { created: true, count: created.length, shots: created, message: '已创建 ' + created.length + ' 个正式分镜，可在「专业模式」「粗剪」或「编剧」分镜列表查看。' };
+  }
+
+  if (toolName === 'update_shot') {
+    const shotId = strOf(args.shotId, 100);
+    if (!shotId) throw new DomainError('VALIDATION_FAILED', 'shotId 必填');
+    const scope = await readShotScope(db, conversationId);
+    if (!scopeAllows(scope, shotId)) {
+      throw new DomainError('FORBIDDEN', '该镜头不在当前会话的镜头范围内，请先调整会话镜头范围', { code: 'SHOT_OUT_OF_SCOPE', shotId });
+    }
+    const current = await getShot(db, projectId, shotId);
+    const patch: ShotPatch = {};
+    if (typeof args.title === 'string') patch.title = args.title.slice(0, 200);
+    if (typeof args.description === 'string') patch.description = args.description.slice(0, 5000);
+    if (typeof args.shotSize === 'string' || args.shotSize === null) patch.shotSize = args.shotSize as string | null;
+    if (typeof args.cameraMove === 'string' || args.cameraMove === null) patch.cameraMove = args.cameraMove as string | null;
+    if (typeof args.durationFrames === 'number') patch.durationFrames = posInt(args.durationFrames, current.durationFrames);
+    else if (typeof args.durationSeconds === 'number') patch.durationFrames = Math.max(1, Math.round(args.durationSeconds * 24));
+    if (typeof args.status === 'string' && ['planned', 'review', 'approved', 'archived'].includes(args.status)) patch.status = args.status as ShotStatus;
+    if (Array.isArray(args.assetIds)) {
+      const bindings: Array<{ assetRevisionId: string }> = [];
+      for (const aid of args.assetIds.slice(0, 12)) {
+        if (typeof aid !== 'string' || !aid) continue;
+        bindings.push({ assetRevisionId: await latestRevisionIdForAsset(db, projectId, aid) });
+      }
+      patch.bindings = bindings;
+    }
+    const expectedLockVersion = typeof args.expectedLockVersion === 'number' ? args.expectedLockVersion : current.lockVersion;
+    const updated = await updateShot(db, actor, { projectId, shotId, expectedLockVersion, patch, changeSummary: strOf(args.changeSummary, 400) ?? 'Agent 对话修改' });
+    return { updated: true, shot: { shotId: updated.id, shotNo: updated.shotNo, title: updated.title, description: updated.description, shotSize: updated.shotSize, cameraMove: updated.cameraMove, durationFrames: updated.durationFrames, lockVersion: updated.lockVersion } };
+  }
+
+  if (toolName === 'create_asset') {
+    const kind = strOf(args.kind, 20) as AssetKind | undefined;
+    if (!kind || !['character', 'costume', 'scene', 'prop'].includes(kind)) throw new DomainError('VALIDATION_FAILED', 'kind 必须是 character / costume / scene / prop');
+    const name = strOf(args.name, 200);
+    if (!name) throw new DomainError('VALIDATION_FAILED', 'name 必填');
+    const assetDesc = strOf(args.description, 5000);
+    const attrs = asRec(args.attributes);
+    const asset = await createAsset(db, actor, {
+      projectId, kind, name,
+      ...(assetDesc ? { description: assetDesc } : {}),
+      revision: {
+        label: strOf(args.label, 100) ?? '初始设定',
+        ...(assetDesc ? { description: assetDesc } : {}),
+        ...(Object.keys(attrs).length > 0 ? { attributes: attrs } : {}),
+      },
+    });
+    return { created: true, asset: { assetId: asset.id, kind: asset.kind, name: asset.name }, hint: '接下来可用 generate_image 为该设定生成参考图，然后用 bind_asset_media 绑定到 assetId。' };
+  }
+
+  if (toolName === 'bind_asset_media') {
+    const assetId = strOf(args.assetId, 100);
+    const mediaIds = Array.isArray(args.mediaObjectIds) ? args.mediaObjectIds.filter((x): x is string => typeof x === 'string' && x.trim().length > 0) : [];
+    if (!assetId || mediaIds.length === 0) throw new DomainError('VALIDATION_FAILED', 'assetId 与 mediaObjectIds 均不能为空');
+    for (const mid of mediaIds) {
+      const m = await db.query<{ id: string }>("SELECT id FROM media_object WHERE id = ? AND project_id = ? AND kind = 'image'", [mid, projectId]);
+      if (!m.rows[0]) throw new DomainError('VALIDATION_FAILED', '媒体 ' + mid + ' 不是当前项目中的图片');
+    }
+    const revDesc = strOf(args.description, 5000);
+    const attrs = asRec(args.attributes);
+    const rev = await createAssetRevision(db, actor, {
+      projectId, assetId,
+      label: strOf(args.label, 100) ?? 'Agent 参考图版本',
+      ...(revDesc ? { description: revDesc } : {}),
+      ...(Object.keys(attrs).length > 0 ? { attributes: attrs } : {}),
+      media: mediaIds.map((mid, idx) => ({ mediaObjectId: mid, role: 'reference' as const, sortOrder: idx })),
+    });
+    return { updated: true, assetId, assetRevisionId: rev.id, revisionNo: rev.revisionNo };
+  }
+
+  throw new DomainError('VALIDATION_FAILED', '未知的执行工具: ' + toolName);
+}
+
+// ---------------- Paid generation execution & confirmation queue ----------------
+
+function parsePaidPayload(payload: Record<string, unknown>): Record<string, unknown> {
+  return { ...payload };
+}
+
+async function pickVideoChannelAndCapability(
+  db: DbExecutor,
+  modelId?: string,
+): Promise<{ channelId: string; modelId: string; modelVersion: string; region: string; protocol: string; operation: string }> {
+  const caps = await db.query<{ channel_id: string; model_id: string; model_version: string; region: string; operation: string; protocol: string }>(
+    "SELECT c.id AS channel_id, rc.model_id, rc.model_version, rc.region, rc.operation, c.protocol FROM route_capability rc JOIN provider_channel c ON c.id = rc.channel_id WHERE rc.status = 'enabled' AND c.status = 'active' AND c.protocol IN ('ark_video', 'xai_video', 'mock_vendor') AND rc.operation IN ('video.generate', 'video.firstFrame') ORDER BY CASE WHEN rc.operation = 'video.generate' THEN 0 ELSE 1 END, rc.created_at ASC",
+  );
+  const usable = caps.rows.filter((r) => !modelId || r.model_id === modelId);
+  const chosen = usable[0] ?? (modelId ? null : caps.rows[0]);
+  if (!chosen) {
+    throw new DomainError('VALIDATION_FAILED', modelId ? '没有找到模型「' + modelId + '」对应的可用视频渠道（电脑端支持 ark_video 或 Grok 视频协议）' : '还没有启用可用的视频模型渠道（请先在「模型配置」添加火山方舟视频或 Grok 视频模型）', { code: 'VIDEO_ROUTE_NOT_CONFIGURED' });
+  }
+  return { channelId: chosen.channel_id, modelId: chosen.model_id, modelVersion: chosen.model_version, region: chosen.region, protocol: chosen.protocol, operation: chosen.operation };
+}
+
+async function pickImageRoute(
+  db: DbExecutor,
+  modelId: string | undefined,
+  hasReferences: boolean,
+): Promise<{ channelId: string; modelId: string; modelVersion: string; region: string; operation: 'image.generate' | 'image.reference' }> {
+  const rows = await db.query<{ channel_id: string; model_id: string; model_version: string; region: string; operation: string }>(
+    "SELECT rc.channel_id, rc.model_id, rc.model_version, rc.region, rc.operation FROM route_capability rc JOIN provider_channel c ON c.id = rc.channel_id WHERE rc.status = 'enabled' AND c.status = 'active' AND rc.operation IN ('image.generate', 'image.reference') ORDER BY rc.created_at ASC",
+  );
+  const prefOp = hasReferences ? 'image.reference' : 'image.generate';
+  const match = (op: string) => rows.rows.find((r) => r.operation === op && (!modelId || r.model_id === modelId));
+  const chosen = match(prefOp) ?? match('image.generate') ?? rows.rows.find((r) => !modelId || r.model_id === modelId);
+  if (!chosen) {
+    throw new DomainError('VALIDATION_FAILED', modelId ? '没有找到模型「' + modelId + '」的已启用图像能力' : '还没有启用任何图像模型，请先到「模型配置」添加图像模型', { code: 'IMAGE_ROUTE_NOT_CONFIGURED' });
+  }
+  return { channelId: chosen.channel_id, modelId: chosen.model_id, modelVersion: chosen.model_version, region: chosen.region, operation: (hasReferences && chosen.operation === 'image.reference') ? 'image.reference' : chosen.operation === 'image.reference' && hasReferences ? 'image.reference' : (chosen.operation as 'image.generate' | 'image.reference') };
+}
+
+export async function runPaidGeneration(
+  db: Database,
+  actor: Actor,
+  projectId: string,
+  toolName: string,
+  rawArgs: Record<string, unknown>,
+  mediaStore?: MediaStore,
+): Promise<Record<string, unknown>> {
+  await requireProjectPermission(db, actor, projectId, 'content_write');
+  if (toolName === 'generate_image') {
+    const prompt = strOf(rawArgs.prompt, 4000);
+    if (!prompt) throw new DomainError('VALIDATION_FAILED', 'prompt 不能为空');
+    const refMedia = Array.isArray(rawArgs.referenceMediaIds) ? rawArgs.referenceMediaIds.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, 4) : [];
+    const chosen = await pickImageRoute(db, strOf(rawArgs.modelId, 120), refMedia.length > 0);
+    const size = strOf(rawArgs.size, 32);
+    const candidates = Math.min(4, Math.max(1, posInt(rawArgs.candidates, 1)));
+    const shotId = strOf(rawArgs.shotId, 100);
+    const np = strOf(rawArgs.negativePrompt, 2000);
+    const gen = await createImageGeneration(db, actor, projectId, {
+      operation: refMedia.length > 0 ? 'image.reference' : chosen.operation === 'image.reference' && refMedia.length === 0 ? 'image.generate' : chosen.operation,
+      prompt,
+      ...(np ? { negativePrompt: np } : {}),
+      ...(refMedia.length > 0 ? { references: refMedia } : {}),
+      ...(size ? { params: { size } } : {}),
+      candidates,
+      ...(shotId ? { shotId } : {}),
+      route: { channelId: chosen.channelId, modelId: chosen.modelId, modelVersion: chosen.modelVersion, region: chosen.region },
+    });
+    return {
+      submitted: true, kind: 'image', generationId: gen.id, status: gen.status, candidateCount: gen.candidateCount,
+      modelId: chosen.modelId, channelId: chosen.channelId,
+      message: '已提交 ' + candidates + ' 张图片生成任务到电脑后台执行，完成后自动保存到项目媒体库。',
+    };
+  }
+
+  if (toolName === 'generate_video') {
+    const prompt = strOf(rawArgs.prompt, 4000);
+    if (!prompt) throw new DomainError('VALIDATION_FAILED', 'prompt 不能为空');
+    const modelIdArg = strOf(rawArgs.modelId, 120);
+    const picked = await pickVideoChannelAndCapability(db, modelIdArg);
+    const durationSeconds = Math.min(15, Math.max(1, posInt(rawArgs.durationSeconds, 5)));
+    const firstFrameMediaId = strOf(rawArgs.firstFrameMediaId, 120);
+    const operation = firstFrameMediaId ? 'video.firstFrame' : 'video.generate';
+    const routeId = picked.modelId + ':' + picked.modelVersion + ':' + operation;
+    // Verify route resolution & classification before enqueueing (fail fast with a readable message)
+    await resolveRouteCapability(db, {
+      channelId: picked.channelId, modelId: picked.modelId, modelVersion: picked.modelVersion,
+      operation: 'video.generate', region: picked.region, projectId,
+    });
+    const payload: Record<string, unknown> = {
+      model: picked.modelId,
+      modelVersion: picked.modelVersion,
+      operation,
+      prompt,
+      durationSeconds,
+      routeId,
+      ...(firstFrameMediaId ? { firstFrameRef: firstFrameMediaId } : {}),
+      ...(strOf(rawArgs.shotId, 100) ? { shotId: strOf(rawArgs.shotId, 100) } : {}),
+    };
+    void mediaStore;
+    void parsePaidPayload;
+    const enq = await enqueueJob(db, {
+      projectId,
+      kind: 'video.generate',
+      idempotencyKey: 'agent-' + randomUUID(),
+      channelId: picked.channelId,
+      payload,
+    });
+    return {
+      submitted: true, kind: 'video', jobId: enq.job.id, state: enq.job.state,
+      modelId: picked.modelId, durationSeconds,
+      message: '已提交视频生成任务（' + durationSeconds + ' 秒）到电脑后台执行，完成后自动保存到项目媒体库并支持放进粗剪时间线。',
+    };
+  }
+  throw new DomainError('VALIDATION_FAILED', '不是付费生成工具: ' + toolName);
+}
+
+export type ActionRequestRecord = {
+  id: string;
+  conversationId: string;
+  projectId: string;
+  turnId: string | null;
+  toolName: string;
+  title: string;
+  summary: string;
+  args: Record<string, unknown>;
+  status: 'pending' | 'executing' | 'executed' | 'failed' | 'cancelled';
+  result: Record<string, unknown>;
+  errorMessage: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+interface ActionRow {
+  id: string; conversation_id: string; project_id: string; turn_id: string | null;
+  tool_name: string; title: string; summary: string; args_json: unknown; status: ActionRequestRecord['status'];
+  result_json: unknown; error_message: string | null; created_at: string | Date; updated_at: string | Date;
+}
+
+function isoOf(v: string | Date): string { return v instanceof Date ? v.toISOString() : String(v); }
+function mapAction(r: ActionRow): ActionRequestRecord {
+  return {
+    id: r.id, conversationId: r.conversation_id, projectId: r.project_id, turnId: r.turn_id,
+    toolName: r.tool_name, title: r.title, summary: r.summary,
+    args: asRec(parseJsonSafe(r.args_json, {})), status: r.status,
+    result: asRec(parseJsonSafe(r.result_json, {})), errorMessage: r.error_message,
+    createdAt: isoOf(r.created_at), updatedAt: isoOf(r.updated_at),
+  };
+}
+
+export function describePaidAction(toolName: string, args: Record<string, unknown>): { title: string; summary: string } {
+  const modelText = strOf(args.modelId, 120) ? '模型：' + strOf(args.modelId, 120) : '自动选用当前已启用的模型';
+  if (toolName === 'generate_video') {
+    const secs = posInt(args.durationSeconds, 5);
+    return { title: '生成视频 · ' + secs + ' 秒', summary: modelText + (args.firstFrameMediaId ? '（首帧生视频）' : '（文生视频）') + '\n提示词：' + String(args.prompt ?? '').slice(0, 220) };
+  }
+  const n = Math.min(4, Math.max(1, posInt(args.candidates, 1)));
+  return { title: '生成图片 · ' + n + ' 张', summary: modelText + (Array.isArray(args.referenceMediaIds) && args.referenceMediaIds.length ? '（参考图生成）' : '（文生图）') + '\n提示词：' + String(args.prompt ?? '').slice(0, 220) };
+}
+
+export async function createActionRequest(
+  db: Database,
+  input: { conversationId: string; projectId: string; turnId?: string | null; actorUserId: string; toolName: string; args: Record<string, unknown> },
+): Promise<ActionRequestRecord> {
+  const { title, summary } = describePaidAction(input.toolName, input.args);
+  const id = randomUUID();
+  const nowIso = new Date().toISOString();
+  await db.query(
+    'INSERT INTO agent_action_request (id, conversation_id, project_id, turn_id, requested_by, tool_name, title, summary, args_json, status, result_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    [id, input.conversationId, input.projectId, input.turnId ?? null, input.actorUserId, input.toolName, title, summary, JSON.stringify(input.args), 'pending', '{}', nowIso, nowIso],
+  );
+  return mapAction((await db.query<ActionRow>('SELECT * FROM agent_action_request WHERE id = ?', [id])).rows[0]!);
+}
+
+export async function listActionRequests(
+  db: DbExecutor,
+  actor: Actor,
+  conversationId: string,
+  limit = 30,
+): Promise<ActionRequestRecord[]> {
+  await requireConversationAccess(db, actor, conversationId, 'read');
+  const rows = await db.query<ActionRow>('SELECT * FROM agent_action_request WHERE conversation_id = ? ORDER BY created_at DESC LIMIT ?', [conversationId, Math.min(100, Math.max(1, limit))]);
+  return rows.rows.map(mapAction);
+}
+
+export async function decideActionRequest(
+  db: Database,
+  actor: Actor,
+  conversationId: string,
+  actionId: string,
+  decision: 'approve' | 'cancel',
+  mediaStore?: MediaStore,
+): Promise<ActionRequestRecord> {
+  const { conversation } = await requireConversationAccess(db, actor, conversationId, 'content_write');
+  const found = await db.query<ActionRow>('SELECT * FROM agent_action_request WHERE id = ? AND conversation_id = ?', [actionId, conversationId]);
+  const row = found.rows[0];
+  if (!row) throw new DomainError('NOT_FOUND', '确认单不存在', { actionId });
+  if (row.status === 'executed' || row.status === 'failed' || row.status === 'cancelled') {
+    return mapAction(row); // idempotent re-click never runs twice
+  }
+  const nowIso = new Date().toISOString();
+  if (decision === 'cancel') {
+    await db.query("UPDATE agent_action_request SET status = 'cancelled', updated_at = ? WHERE id = ? AND status = 'pending'", [nowIso, actionId]);
+    const updated = mapAction((await db.query<ActionRow>('SELECT * FROM agent_action_request WHERE id = ?', [actionId])).rows[0]!);
+    await appendEvent(db, { conversationId, turnId: row.turn_id, type: 'action_decided', payload: { actionId, status: updated.status, toolName: updated.toolName } });
+    await appendMessageSafe(db, conversationId, row.turn_id, '已取消本次生成：' + row.title + '（未产生任何上游调用或扣费）。');
+    return updated;
+  }
+  // Approve: serialize concurrent clicks via conditional transition
+  await db.query("UPDATE agent_action_request SET status = 'executing', updated_at = ? WHERE id = ? AND status = 'pending'", [nowIso, actionId]);
+  const claimed = (await db.query<{ status: string }>('SELECT status FROM agent_action_request WHERE id = ?', [actionId])).rows[0]?.status;
+  if (claimed !== 'executing') {
+    return mapAction((await db.query<ActionRow>('SELECT * FROM agent_action_request WHERE id = ?', [actionId])).rows[0]!);
+  }
+  // Also project-level budget guard (informational limit is enforced if set and exceeded)
+  const budget = await getBudgetSummary(db, conversation.projectId).catch(() => null);
+  try {
+    if (budget && budget.budgetLimit > 0 && budget.available <= 0) {
+      throw new DomainError('FORBIDDEN', '项目预算已用尽（剩余 ' + (budget.available / 100).toFixed(2) + ' 元），请在预算设置中追加预算后再生成', { code: 'BUDGET_EXHAUSTED' });
+    }
+    const result = await runPaidGeneration(db, actor, conversation.projectId, row.tool_name, asRec(parseJsonSafe(row.args_json, {})), mediaStore);
+    const doneIso = new Date().toISOString();
+    await db.query("UPDATE agent_action_request SET status = 'executed', result_json = ?, updated_at = ? WHERE id = ?", [JSON.stringify(result), doneIso, actionId]);
+    await appendEvent(db, { conversationId, turnId: row.turn_id, type: 'action_decided', payload: { actionId, status: 'executed', toolName: row.tool_name, result } });
+    await appendMessageSafe(db, conversationId, row.turn_id, '已确认并开始执行：' + row.title + '\n' + String(result.message ?? ''));
+    return mapAction((await db.query<ActionRow>('SELECT * FROM agent_action_request WHERE id = ?', [actionId])).rows[0]!);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : '执行失败';
+    await db.query("UPDATE agent_action_request SET status = 'failed', error_message = ?, updated_at = ? WHERE id = ?", [msg, new Date().toISOString(), actionId]);
+    await appendEvent(db, { conversationId, turnId: row.turn_id, type: 'action_decided', payload: { actionId, status: 'failed', toolName: row.tool_name, error: msg } });
+    await appendMessageSafe(db, conversationId, row.turn_id, '本次生成执行失败：' + row.title + '\n原因：' + msg);
+    return mapAction((await db.query<ActionRow>('SELECT * FROM agent_action_request WHERE id = ?', [actionId])).rows[0]!);
+  }
+}
+
+async function appendMessageSafe(db: Database, conversationId: string, turnId: string | null, content: string): Promise<void> {
+  try {
+    await appendMessage(db, { conversationId, turnId, role: 'assistant', content });
+  } catch { /* never fail a confirmed job on notification message failure */ }
+}
+
+export { listImageGenerations, getImageGeneration, getJobRecord, listJobs, getChannel, listProjectSkills };

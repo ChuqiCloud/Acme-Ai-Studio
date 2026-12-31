@@ -460,7 +460,13 @@ export function App(): JSX.Element {
           </p>
         ) : (
           <>
-            <ChatPanel conversationId={conversation.id} planning={planningData} />
+            <ChatPanel
+              conversationId={conversation.id}
+              planning={planningData}
+              projectId={project?.id}
+              isAdmin={isAdmin}
+              onOpenPanel={(target) => { setPanel(target); }}
+            />
             <div className="side">
               {notice === null ? null : (
                 <p className="notice" role="status">

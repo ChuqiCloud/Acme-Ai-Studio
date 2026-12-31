@@ -56,6 +56,8 @@ export const CONVERSATION_EVENT_TYPES = [
   'turn_replayed',
   'planning_blocked',
   'shot_scope_updated',
+  'action_requested',
+  'action_decided',
 ] as const;
 export type ConversationEventType = (typeof CONVERSATION_EVENT_TYPES)[number];
 
@@ -1227,6 +1229,7 @@ export interface PlanningConfigRecord {
   modelVersion: string | null;
   region: string | null;
   operation: string;
+  autoApprovePaid?: boolean;
   limits: PlanningLimits;
   updatedBy: string | null;
   updatedAt: string | null;
@@ -1247,6 +1250,7 @@ interface PlanningConfigRow {
   conversation_cost_limit_minor: number | string; turn_cost_limit_minor: number | string;
   max_context_chars: number | string; max_tool_calls_per_turn: number | string;
   max_output_tokens: number | string; turn_timeout_ms: number | string;
+  auto_approve_paid?: number | string | null;
   updated_by: string | null; updated_at: string | Date;
 }
 
@@ -1254,6 +1258,7 @@ function mapPlanningConfig(row: PlanningConfigRow | undefined): PlanningConfigRe
   if (!row) {
     return {
       channelId: null, modelId: null, modelVersion: null, region: null, operation: AGENT_OPERATION,
+      autoApprovePaid: false,
       limits: { ...DEFAULT_PLANNING_LIMITS }, updatedBy: null, updatedAt: null,
     };
   }
@@ -1263,6 +1268,7 @@ function mapPlanningConfig(row: PlanningConfigRow | undefined): PlanningConfigRe
     modelVersion: row.model_version,
     region: row.region,
     operation: row.operation,
+    autoApprovePaid: row.auto_approve_paid !== undefined && row.auto_approve_paid !== null && toNumber(row.auto_approve_paid) === 1,
     limits: {
       conversationCostLimitMinor: toNumber(row.conversation_cost_limit_minor),
       turnCostLimitMinor: toNumber(row.turn_cost_limit_minor),
@@ -1308,11 +1314,15 @@ export async function updatePlanningConfig(
     maxToolCallsPerTurn?: number;
     maxOutputTokens?: number;
     turnTimeoutMs?: number;
+    autoApprovePaid?: boolean;
     note?: string;
   },
   now: Date = new Date(),
 ): Promise<{ config: PlanningConfigRecord; changed: boolean; audit: PlanningConfigAuditRecord | null }> {
   if (actor.instanceRole !== 'admin') throw new DomainError('FORBIDDEN', 'instance administrator required');
+  if (input.autoApprovePaid !== undefined && typeof input.autoApprovePaid !== 'boolean') {
+    throw new DomainError('VALIDATION_FAILED', 'autoApprovePaid must be a boolean');
+  }
   const current = await getPlanningConfig(db);
   const clean = (value: string | null | undefined, field: string, max: number): string | null | undefined => {
     if (value === undefined) return undefined;
@@ -1335,6 +1345,7 @@ export async function updatePlanningConfig(
     modelVersion: modelVersion === undefined ? current.modelVersion : modelVersion,
     region: region === undefined ? current.region : region,
     operation,
+    autoApprovePaid: input.autoApprovePaid === undefined ? (current.autoApprovePaid ?? false) : input.autoApprovePaid,
     limits: {
       conversationCostLimitMinor: input.conversationCostLimitMinor === undefined ? current.limits.conversationCostLimitMinor : requireNonNegativeInt(input.conversationCostLimitMinor, 'conversationCostLimitMinor'),
       turnCostLimitMinor: input.turnCostLimitMinor === undefined ? current.limits.turnCostLimitMinor : requireNonNegativeInt(input.turnCostLimitMinor, 'turnCostLimitMinor'),
@@ -1369,6 +1380,7 @@ export async function updatePlanningConfig(
         next.limits.maxToolCallsPerTurn, next.limits.maxOutputTokens, next.limits.turnTimeoutMs, actor.userId, nowIso,
       ],
     );
+    await tx.query('UPDATE agent_planning_config SET auto_approve_paid = ? WHERE id = ?', [next.autoApprovePaid ? 1 : 0, 'default']);
     const auditId = randomUUID();
     // Two updates can land in the same millisecond (SQLite stores millisecond text); keep the
     // audit trail strictly ordered by moving created_at past the previous row when needed.
