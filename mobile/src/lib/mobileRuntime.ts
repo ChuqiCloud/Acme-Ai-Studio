@@ -1,3 +1,4 @@
+import './p2p/polyfillCrypto';
 import { getRandomValues as expoGetRandomValues } from 'expo-crypto';
 import { RTCPeerConnection, registerGlobals } from 'react-native-webrtc';
 import { setRandomBytesProvider } from './p2p/shared/crypto';

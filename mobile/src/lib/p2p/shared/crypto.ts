@@ -78,7 +78,10 @@ export interface TunnelKeyPair {
 }
 
 export function generateTunnelKeyPair(): TunnelKeyPair {
-  const priv = p256.utils.randomSecretKey();
+  // Never use p256.utils.randomSecretKey(): @noble caches globalThis.crypto at module load time,
+  // which is undefined in React Native Hermes. Always draw from our explicit CSPRNG provider.
+  let priv = randomBytes(32);
+  while (!p256.utils.isValidSecretKey(priv)) priv = randomBytes(32);
   const pub = p256.getPublicKey(priv, false);
   return { secretKey: priv, publicKeyBase64: bytesToBase64(pub) };
 }

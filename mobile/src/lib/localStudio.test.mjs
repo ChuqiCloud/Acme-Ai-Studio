@@ -84,6 +84,13 @@ test('joinApiUrl never duplicates or clobbers version segments across vendor bas
   assert.equal(ls.joinApiUrl('https://api.minimaxi.com/v1/video_generation', '/v1', '/video_generation'), 'https://api.minimaxi.com/v1/video_generation');
 });
 
+test('P2P ECDH key generation never relies on @noble cached globalThis.crypto (Hermes compatibility)', () => {
+  const cryptoTs = readFileSync(join(root, 'src', 'lib', 'p2p', 'shared', 'crypto.ts'), 'utf8');
+  assert.ok(!cryptoTs.includes('randomSecretKey'), 'must not call @noble randomSecretKey');
+  const entry = readFileSync(join(root, 'index.ts'), 'utf8');
+  assert.ok(entry.indexOf("./src/lib/p2p/polyfillCrypto") < entry.indexOf('expo'), 'polyfill must run before any other imports in index.ts');
+});
+
 test('all 9 provider presets resolve /models URLs that actually exist on each platform', () => {
   const expected = {
     ark: 'https://ark.cn-beijing.volces.com/api/v3/models',
