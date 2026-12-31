@@ -46,6 +46,7 @@ use local_server::LocalServerHandle;
 
 struct DesktopState {
     local_server: Mutex<Option<LocalServerHandle>>,
+    last_local_error: Mutex<Option<String>>,
     external_instance: Mutex<String>,
     desktop_mode: Mutex<String>,
     grants: Mutex<GrantStore>,
@@ -341,24 +342,34 @@ struct LocalServerStatus {
     error: Option<String>,
 }
 
-fn ensure_local_server(app: &tauri::AppHandle) -> Option<()> {
-    let state = app.try_state::<DesktopState>()?;
+fn record_local_error(state: &DesktopState, err: Option<String>) {
+    if let Ok(mut slot) = state.last_local_error.lock() { *slot = err; }
+}
+
+fn ensure_local_server(app: &tauri::AppHandle) -> Result<(), BridgeError> {
+    let state = app.try_state::<DesktopState>()
+        .ok_or_else(|| BridgeError::new("NOT_READY", "桌面服务状态尚未初始化"))?;
     {
-        let guard = state.local_server.lock().ok()?;
+        let guard = state.local_server.lock().map_err(|_| BridgeError::new("LOCKED", "本地服务端锁忙"))?;
         let alive = guard.as_ref().map(|h| h.is_alive()).unwrap_or(false);
-        drop(guard);
         if alive {
-            return Some(());
+            record_local_error(&state, None);
+            return Ok(());
         }
     }
     // Child crashed or exited: restart it once against the same data dir and persistent linkSecret.
     let data_dir = app.path().app_data_dir().unwrap_or_else(|_| PathBuf::from(".acme-desktop"));
-    if let Ok(handle) = local_server::start_local_server(app, data_dir) {
-        if let Ok(mut guard) = state.local_server.lock() {
-            *guard = Some(handle);
+    match local_server::start_local_server(app, data_dir) {
+        Ok(handle) => {
+            if let Ok(mut guard) = state.local_server.lock() { *guard = Some(handle); }
+            record_local_error(&state, None);
+            Ok(())
+        }
+        Err(err) => {
+            record_local_error(&state, Some(err.clone()));
+            Err(BridgeError::new("LOCAL_SERVER_START_FAILED", err))
         }
     }
-    Some(())
 }
 
 fn persist_desktop_mode(state: &DesktopState, mode: &str, external_url: &str) {
@@ -376,9 +387,9 @@ fn local_status_of(app: &tauri::AppHandle) -> LocalServerStatus {
     };
     let guard = state.local_server.lock().ok();
     let ext = state.external_instance.lock().map(|v| v.clone()).unwrap_or_default();
-    match guard.and_then(|g| g.as_ref().map(|h| h.info.clone())) {
+    match guard.as_ref().and_then(|g| g.as_ref().map(|h| h.info.clone())) {
         Some(info) => LocalServerStatus {
-            running: true,
+            running: guard.as_ref().and_then(|g| g.as_ref().map(|h| h.is_alive())).unwrap_or(false),
             loopback_url: Some(info.loopback_url),
             port: Some(info.port),
             lan_urls: info.lan_urls,
@@ -393,7 +404,7 @@ fn local_status_of(app: &tauri::AppHandle) -> LocalServerStatus {
             lan_urls: vec![],
             link_secret: None,
             external_url: ext,
-            error: None,
+            error: state.last_local_error.lock().ok().and_then(|e| e.clone()),
         },
     }
 }
@@ -402,11 +413,11 @@ fn local_status_of(app: &tauri::AppHandle) -> LocalServerStatus {
 /// The token comes from the server's real auth_session table; nothing bypasses API auth.
 #[tauri::command]
 fn local_server_session(app: tauri::AppHandle) -> Result<serde_json::Value, BridgeError> {
-    ensure_local_server(&app).ok_or_else(|| BridgeError::new("STATE_UNAVAILABLE", "desktop state not ready"))?;
+    ensure_local_server(&app)?;
     { let st = state_of(&app)?; persist_desktop_mode(&st, "local", ""); }
     let state = state_of(&app)?;
     let guard = state.local_server.lock().map_err(|_| BridgeError::new("LOCKED", "local server lock is busy"))?;
-    let handle = guard.as_ref().ok_or_else(|| BridgeError::new("LOCAL_SERVER_STOPPED", "内置服务端未运行"))?;
+    let handle = guard.as_ref().ok_or_else(|| BridgeError::new("LOCAL_SERVER_STOPPED", "内置服务端未运行（句柄为空）"))?;
     handle.current_session().map_err(|e| BridgeError::new("LOCAL_SESSION_FAILED", e))
 }
 
@@ -421,10 +432,10 @@ fn local_server_status(app: tauri::AppHandle) -> LocalServerStatus {
 fn select_desktop_mode(app: tauri::AppHandle, mode: String, external_url: Option<String>) -> Result<serde_json::Value, BridgeError> {
     let state = state_of(&app)?;
     if mode == "local" {
-        ensure_local_server(&app);
+        ensure_local_server(&app)?;
         let state = state_of(&app)?;
         let guard = state.local_server.lock().map_err(|_| BridgeError::new("LOCKED", "local server lock is busy"))?;
-        let handle = guard.as_ref().ok_or_else(|| BridgeError::new("LOCAL_SERVER_STOPPED", "内置服务端未运行"))?;
+        let handle = guard.as_ref().ok_or_else(|| BridgeError::new("LOCAL_SERVER_STOPPED", "内置服务端未运行（句柄为空）"))?;
         let s = handle.current_session().map_err(|e| BridgeError::new("LOCAL_SESSION_FAILED", e))?;
         if let Ok(mut cache) = state.cache.lock() { cache.clear(); }
         persist_desktop_mode(&state, "local", "");
@@ -504,14 +515,14 @@ pub fn run() {
                 .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
                 .and_then(|v| v.get("mode").and_then(|m| m.as_str()).map(|s| s.to_string()))
                 .unwrap_or_else(|| "local".to_string());
-            let local_handle = if saved_mode == "external" {
-                None
+            let (local_handle, initial_local_error) = if saved_mode == "external" {
+                (None, None)
             } else {
                 match local_server::start_local_server(app.handle(), data_dir.clone()) {
-                    Ok(h) => Some(h),
+                    Ok(h) => (Some(h), None),
                     Err(err) => {
                         eprintln!("[acme-desktop] failed to start embedded local server: {err}");
-                        None
+                        (None, Some(err))
                     }
                 }
             };
@@ -527,6 +538,7 @@ pub fn run() {
                 .unwrap_or_default();
             app.manage(DesktopState {
                 local_server: Mutex::new(local_handle),
+                last_local_error: Mutex::new(initial_local_error),
                 external_instance: Mutex::new(instance.clone()),
                 desktop_mode: Mutex::new(saved_mode),
                 grants: Mutex::new(grants),

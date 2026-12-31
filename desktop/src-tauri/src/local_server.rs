@@ -302,6 +302,16 @@ fn spawn_server_child(
         }
     });
 
+    let read_log_tail = |p: &Path| -> String {
+        std::fs::read_to_string(p).ok()
+            .map(|s| {
+                let lines: Vec<&str> = s.lines()
+                    .filter(|l| !l.contains("ExperimentalWarning") && !l.contains("trace-warnings") && !l.trim().is_empty())
+                    .collect();
+                lines.iter().rev().take(8).rev().cloned().collect::<Vec<_>>().join(" | ")
+            })
+            .unwrap_or_default()
+    };
     // Poll readiness + child liveness every 200ms; fail fast if child exits so user never waits 90s on a crash.
     let deadline = std::time::Instant::now() + Duration::from_secs(60);
     loop {
@@ -309,14 +319,14 @@ fn spawn_server_child(
         if remaining.is_zero() {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(format!("内置服务端 60 秒内未就绪，请查看日志 {}", log_path.display()));
+            let tail = read_log_tail(&log_path); return Err(format!("内置服务端 60 秒内未就绪。日志：{}。最近错误：{}", log_path.display(), tail));
         }
         match rx.recv_timeout(Duration::from_millis(200)) {
             Ok(port) => return Ok((child, port)),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                 match child.try_wait() {
                     Ok(Some(status)) => {
-                        return Err(format!("内置服务端进程提前退出（{}），请查看日志 {}", status, log_path.display()));
+                        let tail = read_log_tail(&log_path); return Err(format!("内置服务端进程提前退出（{}）。最近错误：{}（完整日志：{}）", status, tail, log_path.display()));
                     }
                     Ok(None) => {}
                     Err(e) => {

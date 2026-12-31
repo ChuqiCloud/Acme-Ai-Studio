@@ -6,7 +6,10 @@ import type pg from 'pg';
 
 export interface MigrationFile {
   version: string;
+  /** SHA-256 of canonical LF-normalized SQL text. */
   checksum: string;
+  /** Legacy SHA-256 of CRLF text (older Windows autocrlf builds stored this; accepted once then migrated to LF). */
+  crlfChecksum: string;
   sql: string;
 }
 
@@ -26,9 +29,11 @@ export async function loadMigrations(dir: string = defaultMigrationsDir()): Prom
   const names = (await readdir(dir)).filter((name) => name.endsWith('.sql')).sort();
   const files: MigrationFile[] = [];
   for (const name of names) {
-    const sql = await readFile(join(dir, name), 'utf8');
-    const checksum = createHash('sha256').update(sql).digest('hex');
-    files.push({ version: name.replace(/\.sql$/, ''), checksum, sql });
+    const raw = await readFile(join(dir, name), 'utf8');
+    const sql = raw.replace(/\r\n/g, '\n');
+    const checksum = createHash('sha256').update(sql, 'utf8').digest('hex');
+    const crlfChecksum = createHash('sha256').update(sql.replace(/\n/g, '\r\n'), 'utf8').digest('hex');
+    files.push({ version: name.replace(/\.sql$/, ''), checksum, crlfChecksum, sql });
   }
   return files;
 }
@@ -60,11 +65,17 @@ export async function runMigrations(pool: pg.Pool, dir: string = defaultMigratio
     for (const file of files) {
       const known = appliedByVersion.get(file.version);
       if (known !== undefined) {
-        if (known !== file.checksum) {
-          throw new Error(`migration ${file.version} checksum changed; refusing to continue`);
+        if (known === file.checksum) {
+          report.skipped.push(file.version);
+          continue;
         }
-        report.skipped.push(file.version);
-        continue;
+        // EOL-only normalization: a previous build stored the hash of CRLF bytes for identical SQL.
+        if (known === file.crlfChecksum) {
+          await client.query('UPDATE schema_migrations SET checksum = $1 WHERE version = $2', [file.checksum, file.version]);
+          report.skipped.push(file.version);
+          continue;
+        }
+        throw new Error(`migration ${file.version} checksum changed; refusing to continue`);
       }
       await client.query('BEGIN');
       try {

@@ -133,6 +133,9 @@ export function DesktopConnectionCard({ compact = false }: { compact?: boolean }
           {status.lan_urls.length > 0 ? '（若已与电脑同一局域网并开启局域网直连：' + status.lan_urls.join('、') + '）' : ''}
         </p>
       ) : null}
+      {mode === 'local' && status && !status.running && status.error ? (
+        <p className="error-inline" role="alert">内置服务端启动异常：{status.error}</p>
+      ) : null}
       {error === null ? null : <p className="error-inline" role="alert">{error}</p>}
       {okMsg === null ? null : <p className="hint ok" role="status">{okMsg}</p>}
     </section>

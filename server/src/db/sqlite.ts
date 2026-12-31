@@ -53,11 +53,17 @@ export function createSqliteDatabase(path: string): SqliteDatabase {
     for (const file of files) {
       const previous = known.get(file.version);
       if (previous !== undefined) {
-        if (previous !== file.checksum) {
-          throw new Error(`migration ${file.version} checksum changed; refusing to continue`);
+        if (previous === file.checksum) {
+          report.skipped.push(file.version);
+          continue;
         }
-        report.skipped.push(file.version);
-        continue;
+        // Accept legacy CRLF-only checksum and rewrite it to canonical LF checksum.
+        if (previous === file.crlfChecksum) {
+          db.prepare('UPDATE schema_migrations SET checksum = ? WHERE version = ?').run(file.checksum, file.version);
+          report.skipped.push(file.version);
+          continue;
+        }
+        throw new Error(`migration ${file.version} checksum changed; refusing to continue`);
       }
       // SQLite table rebuilds (DROP TABLE + RENAME in the 0006 migration) must not fire
       // ON DELETE CASCADE on child tables; foreign keys are validated explicitly before commit.
