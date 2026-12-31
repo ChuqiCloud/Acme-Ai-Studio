@@ -270,6 +270,9 @@ jobs:
   deploy-pages:
     name: Publish GitHub Pages download site with new signed manifest
     runs-on: ubuntu-latest
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     timeout-minutes: 15
     needs: [verify-and-publish]
     if: startsWith(github.ref, 'refs/tags/v')
@@ -308,6 +311,9 @@ jobs:
         with:
           path: dist-pages
       - uses: actions/deploy-pages@v4
+        env:
+          # Unique build version per run so tag releases never reuse an earlier main push deployment on the same commit
+          GITHUB_SHA: ${{ github.sha }}-r${{ github.run_id }}-a${{ github.run_attempt }}
       - name: Verify public Pages manifest converges to this release tag
         run: |
           set -euo pipefail
