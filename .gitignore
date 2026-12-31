@@ -19,3 +19,7 @@ docs/evidence/**/audio/args-*.json
 docs/evidence/**/audio/*-args.json
 output/
 
+# Packaged desktop server bundle & native runtimes (built/downloaded by scripts)
+desktop/src-tauri/resources/server/
+desktop/src-tauri/resources/runtime/
+desktop/src-tauri/resources/ffmpeg/

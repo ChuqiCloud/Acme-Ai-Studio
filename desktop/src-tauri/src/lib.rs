@@ -40,7 +40,14 @@ const UPDATE_PUBLIC_KEY: &str = match option_env!("ACME_UPDATE_PUBLIC_KEY") {
     None => "",
 };
 
+mod local_server;
+
+use local_server::LocalServerHandle;
+
 struct DesktopState {
+    local_server: Mutex<Option<LocalServerHandle>>,
+    external_instance: Mutex<String>,
+    desktop_mode: Mutex<String>,
     grants: Mutex<GrantStore>,
     grants_path: PathBuf,
     cache: Mutex<DiskCache>,
@@ -323,6 +330,140 @@ fn app_version() -> AppVersionResponse {
     }
 }
 
+#[derive(Debug, Serialize)]
+struct LocalServerStatus {
+    running: bool,
+    loopback_url: Option<String>,
+    port: Option<u16>,
+    lan_urls: Vec<String>,
+    link_secret: Option<String>,
+    external_url: String,
+    error: Option<String>,
+}
+
+fn ensure_local_server(app: &tauri::AppHandle) -> Option<()> {
+    let state = app.try_state::<DesktopState>()?;
+    {
+        let guard = state.local_server.lock().ok()?;
+        let alive = guard.as_ref().map(|h| h.is_alive()).unwrap_or(false);
+        drop(guard);
+        if alive {
+            return Some(());
+        }
+    }
+    // Child crashed or exited: restart it once against the same data dir and persistent linkSecret.
+    let data_dir = app.path().app_data_dir().unwrap_or_else(|_| PathBuf::from(".acme-desktop"));
+    if let Ok(handle) = local_server::start_local_server(app, data_dir) {
+        if let Ok(mut guard) = state.local_server.lock() {
+            *guard = Some(handle);
+        }
+    }
+    Some(())
+}
+
+fn persist_desktop_mode(state: &DesktopState, mode: &str, external_url: &str) {
+    if let Ok(mut m) = state.desktop_mode.lock() {
+        *m = mode.to_string();
+    }
+    let dir = state.instance_path.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from("."));
+    let payload = serde_json::json!({ "mode": mode, "externalUrl": external_url });
+    let _ = std::fs::write(dir.join("desktop-mode.json"), payload.to_string());
+}
+
+fn local_status_of(app: &tauri::AppHandle) -> LocalServerStatus {
+    let Some(state) = app.try_state::<DesktopState>() else {
+        return LocalServerStatus { running: false, loopback_url: None, port: None, lan_urls: vec![], link_secret: None, external_url: String::new(), error: Some("state not ready".into()) };
+    };
+    let guard = state.local_server.lock().ok();
+    let ext = state.external_instance.lock().map(|v| v.clone()).unwrap_or_default();
+    match guard.and_then(|g| g.as_ref().map(|h| h.info.clone())) {
+        Some(info) => LocalServerStatus {
+            running: true,
+            loopback_url: Some(info.loopback_url),
+            port: Some(info.port),
+            lan_urls: info.lan_urls,
+            link_secret: Some(info.link_secret),
+            external_url: ext,
+            error: None,
+        },
+        None => LocalServerStatus {
+            running: false,
+            loopback_url: None,
+            port: None,
+            lan_urls: vec![],
+            link_secret: None,
+            external_url: ext,
+            error: None,
+        },
+    }
+}
+
+/// Issues a real local session on the embedded server and returns it together with its URL.
+/// The token comes from the server's real auth_session table; nothing bypasses API auth.
+#[tauri::command]
+fn local_server_session(app: tauri::AppHandle) -> Result<serde_json::Value, BridgeError> {
+    ensure_local_server(&app).ok_or_else(|| BridgeError::new("STATE_UNAVAILABLE", "desktop state not ready"))?;
+    { let st = state_of(&app)?; persist_desktop_mode(&st, "local", ""); }
+    let state = state_of(&app)?;
+    let guard = state.local_server.lock().map_err(|_| BridgeError::new("LOCKED", "local server lock is busy"))?;
+    let handle = guard.as_ref().ok_or_else(|| BridgeError::new("LOCAL_SERVER_STOPPED", "内置服务端未运行"))?;
+    handle.current_session().map_err(|e| BridgeError::new("LOCAL_SESSION_FAILED", e))
+}
+
+#[tauri::command]
+fn local_server_status(app: tauri::AppHandle) -> LocalServerStatus {
+    local_status_of(&app)
+}
+
+/// Selects either the embedded local server or an external server URL. Switching clears
+/// stored session-specific server pointers in the WebView (handled by the caller).
+#[tauri::command]
+fn select_desktop_mode(app: tauri::AppHandle, mode: String, external_url: Option<String>) -> Result<serde_json::Value, BridgeError> {
+    let state = state_of(&app)?;
+    if mode == "local" {
+        ensure_local_server(&app);
+        let state = state_of(&app)?;
+        let guard = state.local_server.lock().map_err(|_| BridgeError::new("LOCKED", "local server lock is busy"))?;
+        let handle = guard.as_ref().ok_or_else(|| BridgeError::new("LOCAL_SERVER_STOPPED", "内置服务端未运行"))?;
+        let s = handle.current_session().map_err(|e| BridgeError::new("LOCAL_SESSION_FAILED", e))?;
+        if let Ok(mut cache) = state.cache.lock() { cache.clear(); }
+        persist_desktop_mode(&state, "local", "");
+        return Ok(s);
+    }
+    if mode == "external" {
+        let raw = external_url.unwrap_or_default();
+        let normalized = normalize_instance_url(&raw)?;
+        if normalized.is_empty() {
+            return Err(BridgeError::new("INVALID_URL", "外部服务器地址不能为空"));
+        }
+        if let Ok(mut ext) = state.external_instance.lock() {
+            *ext = normalized.clone();
+            let payload = serde_json::json!({ "apiBaseUrl": normalized });
+            let _ = std::fs::write(&state.instance_path, payload.to_string());
+        }
+        if let Ok(mut cache) = state.cache.lock() { cache.clear(); }
+        persist_desktop_mode(&state, "external", &normalized);
+        return Ok(serde_json::json!({ "mode": "external", "instanceUrl": normalized, "externalUrl": normalized }));
+    }
+    Err(BridgeError::new("VALIDATION_FAILED", "mode must be 'local' or 'external'"))
+}
+
+#[derive(Debug, Serialize)]
+struct DesktopModeResponse {
+    mode: String,
+    external_url: String,
+}
+
+#[tauri::command]
+fn desktop_mode_get(app: tauri::AppHandle) -> DesktopModeResponse {
+    if let Some(state) = app.try_state::<DesktopState>() {
+        let mode = state.desktop_mode.lock().map(|m| m.clone()).unwrap_or_else(|_| "local".to_string());
+        let ext = state.external_instance.lock().map(|e| e.clone()).unwrap_or_default();
+        return DesktopModeResponse { mode, external_url: ext };
+    }
+    DesktopModeResponse { mode: "local".to_string(), external_url: String::new() }
+}
+
 /// Verifies a detached minisign signature over an update manifest and resolves the installer
 /// entry for this desktop target. Fails closed when no public key was pinned at build time.
 #[tauri::command]
@@ -358,6 +499,22 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let data_dir = app.path().app_data_dir().unwrap_or_else(|_| PathBuf::from(".acme-desktop"));
+            std::fs::create_dir_all(&data_dir).ok();
+            let saved_mode = std::fs::read_to_string(data_dir.join("desktop-mode.json")).ok()
+                .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+                .and_then(|v| v.get("mode").and_then(|m| m.as_str()).map(|s| s.to_string()))
+                .unwrap_or_else(|| "local".to_string());
+            let local_handle = if saved_mode == "external" {
+                None
+            } else {
+                match local_server::start_local_server(app.handle(), data_dir.clone()) {
+                    Ok(h) => Some(h),
+                    Err(err) => {
+                        eprintln!("[acme-desktop] failed to start embedded local server: {err}");
+                        None
+                    }
+                }
+            };
             let grants_path = data_dir.join("grants.json");
             let grants = GrantStore::load(&grants_path);
             let cache = DiskCache::open(&data_dir.join("cache"), 512, 2 * 1024 * 1024 * 1024)
@@ -369,6 +526,9 @@ pub fn run() {
                 .and_then(|value| value.get("apiBaseUrl").and_then(|item| item.as_str()).map(|item| item.to_string()))
                 .unwrap_or_default();
             app.manage(DesktopState {
+                local_server: Mutex::new(local_handle),
+                external_instance: Mutex::new(instance.clone()),
+                desktop_mode: Mutex::new(saved_mode),
                 grants: Mutex::new(grants),
                 grants_path,
                 cache: Mutex::new(cache),
@@ -399,9 +559,24 @@ pub fn run() {
             instance_get,
             instance_set,
             app_version,
+            local_server_session,
+            local_server_status,
+            select_desktop_mode,
+            desktop_mode_get,
             verify_update_manifest,
             verify_granted_update_artifact,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Acme AI Studio desktop shell");
+        .build(tauri::generate_context!())
+        .expect("error while running Acme AI Studio desktop shell")
+        .run(|app_handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                if let Some(state) = app_handle.try_state::<DesktopState>() {
+                    if let Ok(guard) = state.local_server.lock() {
+                        if let Some(handle) = guard.as_ref() {
+                            handle.shutdown();
+                        }
+                    }
+                }
+            }
+        });
 }

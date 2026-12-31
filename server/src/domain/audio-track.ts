@@ -156,8 +156,8 @@ export async function analyzeVideoAudio(input: {
   ffmpegPath?: string;
   ffprobePath?: string;
 }): Promise<AudioTrackAnalysis> {
-  const ffprobe = input.ffprobePath ?? 'ffprobe';
-  const ffmpeg = input.ffmpegPath ?? 'ffmpeg';
+  const ffprobe = input.ffprobePath ?? (process.env.ACME_FFPROBE_PATH || 'ffprobe');
+  const ffmpeg = input.ffmpegPath ?? (process.env.ACME_FFMPEG_PATH || 'ffmpeg');
   const dir = mkdtempSync(join(tmpdir(), 'acme-audio-probe-'));
   try {
     const src = join(dir, 'source' + (input.extension ?? '.mp4'));
@@ -211,8 +211,8 @@ export async function extractVideoAudioTrack(
   const source = await readSourceBytes(db, store, input.projectId, input);
   const analysis = await analyzeVideoAudio({
     bytes: source.bytes,
-    ...(input.options?.ffmpegPath !== undefined ? { ffmpegPath: input.options.ffmpegPath } : {}),
-    ...(input.options?.ffprobePath !== undefined ? { ffprobePath: input.options.ffprobePath } : {}),
+    ...(input.options?.ffmpegPath !== undefined ? { ffmpegPath: input.options.ffmpegPath } : (process.env.ACME_FFMPEG_PATH ? { ffmpegPath: process.env.ACME_FFMPEG_PATH } : {})),
+    ...(input.options?.ffprobePath !== undefined ? { ffprobePath: input.options.ffprobePath } : (process.env.ACME_FFPROBE_PATH ? { ffprobePath: process.env.ACME_FFPROBE_PATH } : {})),
   });
   if (!analysis.hasAudio) {
     throw new DomainError('CONFLICT', 'source video has no audio track to extract', { code: 'AUDIO_TRACK_MISSING' });
@@ -253,7 +253,7 @@ export async function extractVideoAudioTrack(
       ...(format === 'wav' ? ['-ac', '1', '-ar', '24000', '-c:a', 'pcm_s16le'] : ['-ac', '1', '-ar', '24000', '-c:a', 'libmp3lame', '-q:a', '3']),
       out,
     ];
-    const run = execTool(input.options?.ffmpegPath ?? 'ffmpeg', args);
+    const run = execTool(input.options?.ffmpegPath ?? (process.env.ACME_FFMPEG_PATH || 'ffmpeg'), args);
     if (run.status !== 0) {
       throw new DomainError('INTERNAL_ERROR', 'ffmpeg audio extraction failed: ' + run.stderr.trim().slice(0, 300), { code: 'AUDIO_EXTRACT_FAILED' });
     }

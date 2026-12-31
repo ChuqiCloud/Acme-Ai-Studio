@@ -288,3 +288,58 @@ export function verifyUpdateManifest(manifest: string, signature: string): Promi
 export function verifyGrantedUpdateArtifact(path: string, expectedSha256: string, expectedSize: number): Promise<DesktopVerifiedArtifact> {
   return call<DesktopVerifiedArtifact>('verify_granted_update_artifact', { path, expectedSha256, expectedSize });
 }
+
+// ---- embedded local server & connection mode ----
+
+export interface LocalServerStatusPayload {
+  running: boolean;
+  loopback_url: string | null;
+  port: number | null;
+  lan_urls: string[];
+  link_secret: string | null;
+  external_url: string;
+  error: string | null;
+}
+
+export interface LocalServerSessionPayload {
+  token: string;
+  csrfToken?: string;
+  expiresAt: string;
+  user: { id: string; username: string; displayName: string; instanceRole: 'admin' | 'member' };
+  session: { id: string };
+  instanceUrl: string;
+  linkSecret?: string;
+  mode?: 'local';
+}
+
+export interface SelectDesktopModeResult {
+  mode: 'local' | 'external';
+  instanceUrl: string;
+  token?: string;
+  csrfToken?: string;
+  expiresAt?: string;
+  user?: { id: string; username: string; displayName: string; instanceRole: 'admin' | 'member' };
+  session?: { id: string };
+  linkSecret?: string;
+}
+
+export interface DesktopModePreference {
+  mode: string;
+  external_url: string;
+}
+
+export function localServerStatus(): Promise<LocalServerStatusPayload> {
+  return call<LocalServerStatusPayload>('local_server_status');
+}
+
+export function localServerSession(): Promise<LocalServerSessionPayload> {
+  return call<LocalServerSessionPayload>('local_server_session');
+}
+
+export function selectDesktopMode(mode: 'local' | 'external', externalUrl?: string): Promise<SelectDesktopModeResult> {
+  return call<SelectDesktopModeResult>('select_desktop_mode', { mode, externalUrl: externalUrl ?? null });
+}
+
+export function desktopModeGet(): Promise<DesktopModePreference> {
+  return call<DesktopModePreference>('desktop_mode_get');
+}

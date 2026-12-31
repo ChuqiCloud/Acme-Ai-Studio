@@ -24,11 +24,22 @@ export function normalizePairingCode(raw: string): string | null {
   return cleaned;
 }
 
-/** The QR payload scanned by the phone app: acme-studio://pair?code=ABC-DEF. */
-export function pairingQrPayload(code: string): string {
+/**
+ * The QR payload scanned by the phone app. Bare call keeps the legacy code-only payload
+ * (acme-studio://pair?code=ABC-DEF). When P2P linkSecret is provided, extra query params are
+ * appended so scanning once gives the phone both the one-time code and the P2P tunnel address.
+ */
+export function pairingQrPayload(code: string, extras?: { linkSecret?: string | null; url?: string | null }): string {
   const normalized = normalizePairingCode(code);
   const value = normalized ?? code.trim();
-  return PAIRING_CUSTOM_SCHEME + '://pair?code=' + encodeURIComponent(formatPairingCode(value));
+  let out = PAIRING_CUSTOM_SCHEME + '://pair?code=' + encodeURIComponent(formatPairingCode(value));
+  if (extras?.linkSecret) {
+    out += '&p2p=1&secret=' + encodeURIComponent(extras.linkSecret);
+  }
+  if (extras?.url) {
+    out += '&url=' + encodeURIComponent(extras.url);
+  }
+  return out;
 }
 
 /** Seconds left until a pairing code expires, clamped to >= 0. Unparseable dates count as expired. */

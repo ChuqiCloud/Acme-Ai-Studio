@@ -53,7 +53,7 @@ small, .muted { color: var(--muted); font-size: 12px; }
 .brand .mark { width: 16px; height: 16px; border-radius: 4px; background: linear-gradient(135deg, var(--accent), #e0793d); display: inline-block; }
 .brand.big { font-size: 15px; margin-bottom: 2px; }
 .mode { font-size: 11px; color: var(--accent); border: 1px solid #4a3a26; background: #241c12; border-radius: 10px; padding: 1px 8px; }
-.project { display: flex; flex-direction: column; line-height: 1.2; }
+.project { display: flex; flex-direction: column; align-items: flex-start; text-align: left; line-height: 1.2; }
 .project small { font-size: 11px; }
 .spacer { flex: 1; }
 .budgetchip { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.2; font-size: 12px; color: var(--muted); }
@@ -652,6 +652,7 @@ button, .modeswitch button, .presetbtn, input, select, textarea { touch-action: 
   .promonitorscreen, .promonitorframe { min-width: 0; }
 }
 
+.topbar button, .topbar .brand, .topbar .who, .topbar .mode, .topbar .budgetchip { white-space: nowrap; flex-shrink: 0; }
 /* Small screens: the topbar wraps and the panel tablist gets its own scrollable row, so tabs
    never overlap the project name or the account buttons at 320px. */
 @media (max-width: 640px) {

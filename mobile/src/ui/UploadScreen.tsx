@@ -11,6 +11,7 @@ import { createDeviceUploadSource } from '../native/files';
 import { theme } from './theme';
 
 export interface UploadScreenProps {
+  partSizeOverride?: number;
   api: ApiClient;
   projectId: string;
   onDone(result: UploadCompleteResult): void;
@@ -103,7 +104,7 @@ export function UploadScreen(props: UploadScreenProps) {
     const controller = new AbortController();
     abortRef.current = controller;
     try {
-      const chunkSize = Math.min(MAX_PART_BYTES, Math.max(1, pick.byteSize));
+      const chunkSize = Math.min(props.partSizeOverride ?? MAX_PART_BYTES, Math.max(1, pick.byteSize));
       const source = await createDeviceUploadSource({ ...pick, chunkSize });
       const completed = await runResumableUpload({
         projectId, source, api, signal: controller.signal, onProgress: setProgress,

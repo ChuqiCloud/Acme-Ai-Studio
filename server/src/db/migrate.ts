@@ -11,6 +11,9 @@ export interface MigrationFile {
 }
 
 export function defaultMigrationsDir(): string {
+  // Bundled desktop builds point ACME_MIGRATIONS_DIR at the packaged migrations directory.
+  const override = process.env.ACME_MIGRATIONS_DIR?.trim();
+  if (override) return override;
   // src/db -> ../../migrations at dev time; dist/db -> ../../migrations after tsc build.
   return join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'migrations');
 }

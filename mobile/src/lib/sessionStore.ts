@@ -19,6 +19,7 @@ export interface StoredSession {
   user: { id: string; username: string; displayName: string; instanceRole: 'admin' | 'member' };
   sessionId: string;
   instanceUrl: string;
+  p2pLinkSecret?: string;
 }
 
 /** Serialises only the non-secret fields a restore needs; the token is stored beside them. */
@@ -49,6 +50,7 @@ export function decodeStoredSession(raw: string | null): StoredSession | null {
     expiresAt: p.expiresAt,
     sessionId: p.sessionId,
     instanceUrl: p.instanceUrl,
+    ...(typeof p.p2pLinkSecret === 'string' && p.p2pLinkSecret.length >= 16 ? { p2pLinkSecret: p.p2pLinkSecret } : {}),
     user: {
       id: user.id,
       username: user.username,

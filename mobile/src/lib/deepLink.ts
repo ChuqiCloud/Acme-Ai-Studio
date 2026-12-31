@@ -12,7 +12,7 @@
  */
 
 export type DeepLinkTarget =
-  | { kind: 'pair'; code: string | null }
+  | { kind: 'pair'; code: string | null; linkSecret?: string; url?: string }
   | { kind: 'shot'; projectId: string; shotId: string; candidateId: string | null }
   | { kind: 'notifications' };
 
@@ -76,7 +76,14 @@ export function parseDeepLink(url: string | null | undefined): DeepLinkTarget | 
   const head = segments[0]!.toLowerCase();
   if (head === 'pair') {
     const code = queryParam(split.query, 'code');
-    return { kind: 'pair', code: code === null || code.length === 0 ? null : code };
+    const secret = queryParam(split.query, 'secret') ?? queryParam(split.query, 'linkSecret');
+    const url = queryParam(split.query, 'url');
+    return {
+      kind: 'pair',
+      code: code === null || code.length === 0 ? null : code,
+      ...(secret && secret.length >= 16 ? { linkSecret: secret } : {}),
+      ...(url && /^https?:\/\//i.test(url) ? { url } : {}),
+    };
   }
   if (head === 'notifications') return { kind: 'notifications' };
   if (head === 'shot' && segments.length >= 3) {

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type JSX, type KeyboardEvent } from 'react';
 import qrcode from 'qrcode-generator';
 import { api } from '../lib/api';
+import { desktopAvailable, localServerStatus, localServerSession } from '../lib/desktop';
 import { trapTabIndex } from '../lib/a11y';
 import {
   countdownLabel, formatPairingCode, PAIRING_POLL_MS, pairingIsLive, pairingQrPayload, pairingSecondsLeft,
@@ -39,6 +40,9 @@ export function PairingDialog({ onClose }: { onClose: () => void }): JSX.Element
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState<number>(() => Date.now());
+  const [linkSecret, setLinkSecret] = useState<string | null>(null);
+  const [p2pBroker, setP2pBroker] = useState<string>('connecting');
+  const [copyMsg, setCopyMsg] = useState<string | null>(null);
 
   const dialogRef = useRef<HTMLElement | null>(null);
   const openerRef = useRef<HTMLElement | null>(typeof document === 'undefined' ? null : document.activeElement instanceof HTMLElement ? document.activeElement : null);
@@ -72,6 +76,37 @@ export function PairingDialog({ onClose }: { onClose: () => void }): JSX.Element
   }, []);
 
   // Issue the first code once per opening (StrictMode may run this effect twice in development).
+  useEffect(() => {
+    if (!desktopAvailable()) return;
+    let alive = true;
+    const readRealBrokerStatus = async (fallbackSession?: { token?: string; instanceUrl?: string } | null) => {
+      try {
+        const s = await localServerStatus();
+        if (!alive) return;
+        if (s.link_secret) setLinkSecret(s.link_secret);
+        if (!s.running) { setP2pBroker('offline'); return; }
+        const ses = fallbackSession?.token && fallbackSession?.instanceUrl
+          ? fallbackSession
+          : await localServerSession().catch(() => null);
+        if (!alive || !ses?.token || !ses?.instanceUrl) return;
+        const res = await fetch(ses.instanceUrl.replace(/\/+$/, '') + '/__acme_local/status', {
+          headers: { authorization: 'Bearer ' + ses.token, accept: 'application/json' },
+        });
+        if (!alive || !res.ok) return;
+        const body = await res.json() as { p2p?: { brokerStatus?: string } | null };
+        const b = body.p2p?.brokerStatus;
+        if (b === 'online' || b === 'connecting' || b === 'offline') setP2pBroker(b);
+      } catch { /* keep previous status */ }
+    };
+    void (async () => {
+      await readRealBrokerStatus();
+    })();
+    const timer = window.setInterval(() => {
+      void readRealBrokerStatus();
+    }, 4000);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, []);
+
   useEffect(() => {
     if (startedRef.current) return;
     startedRef.current = true;
@@ -138,7 +173,17 @@ export function PairingDialog({ onClose }: { onClose: () => void }): JSX.Element
   const claimed = summary?.status === 'claimed';
   const secondsLeft = code === null ? 0 : pairingSecondsLeft(code.expiresAt, now);
   const expired = code !== null && secondsLeft <= 0;
-  const qr = code === null ? null : buildQr(pairingQrPayload(code.code));
+  const qrPayload = code === null ? '' : pairingQrPayload(code.code, linkSecret ? { linkSecret } : undefined);
+  const qr = code === null ? null : buildQr(qrPayload);
+
+  async function copyPairLink(): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(qrPayload);
+      setCopyMsg('已复制配对链接，发给自己手机粘贴即可自动配对');
+    } catch {
+      setCopyMsg(qrPayload);
+    }
+  }
 
   return (
     <section className="wizard pairing" role="dialog" aria-modal="true" aria-labelledby="pairing-title" ref={dialogRef} onKeyDown={onDialogKeyDown}>
@@ -186,7 +231,17 @@ export function PairingDialog({ onClose }: { onClose: () => void }): JSX.Element
               ) : (
                 <p className="muted" role="status">剩余 <b className="pairingtimer">{countdownLabel(secondsLeft)}</b> 后失效，只能使用一次。</p>
               )}
-              <p className="hint">在手机 App 里点「扫码」扫这个二维码，或直接输入上面的 6 位短码。</p>
+              {linkSecret ? (
+                <p className="hint" style={{ color: '#7fd4a8' }}>
+                  支持跨网络远程配对与控制：二维码已内置 P2P 加密通道密钥，扫码后自动优先 P2P 打洞直连，打不通自动切换端到端加密中继。信令网络状态：{p2pBroker === 'online' ? '已连接' : '连接中…'}。
+                </p>
+              ) : (
+                <p className="hint">在手机 App 里点「扫码」扫这个二维码，或直接输入上面的 6 位短码（同一实例地址下）。</p>
+              )}
+              <div className="deskrow" style={{ marginTop: 8 }}>
+                <button className="flat" type="button" onClick={() => void copyPairLink()}>复制一键配对链接</button>
+              </div>
+              {copyMsg === null ? null : <p className="hint" role="status" style={{ wordBreak: 'break-all' }}>{copyMsg}</p>}
             </div>
           </div>
           <div className="wizardfoot">

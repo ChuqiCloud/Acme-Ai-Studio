@@ -20,7 +20,10 @@ const DESKTOP_ORIGINS = new Set([
 
 export function isAllowedDesktopOrigin(origin: string | undefined): boolean {
   if (origin === undefined) return false;
-  return DESKTOP_ORIGINS.has(origin);
+  if (DESKTOP_ORIGINS.has(origin)) return true;
+  // Embedded local server in the desktop shell can also serve the bundled web UI from a
+  // loopback origin; only loopback origins are accepted (never arbitrary websites).
+  return /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin);
 }
 
 export function registerDesktopCors(app: FastifyInstance): void {

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type JSX } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, ApiError, currentToken, setApiBaseUrl, setToken, setUnauthorizedHandler } from './lib/api';
+import { api, ApiError, currentToken, setToken, setUnauthorizedHandler } from './lib/api';
 import { useStudio } from './state/store';
 import { Login } from './components/Login';
 import { ChatPanel } from './components/ChatPanel';
@@ -19,7 +19,9 @@ import { ProWorkspace } from './components/ProWorkspace';
 import { CutWorkspace } from './components/CutWorkspace';
 import { DesktopPanel } from './components/DesktopPanel';
 import { PairingDialog } from './components/PairingDialog';
-import { cacheClear, desktopAvailable, instanceGet } from './lib/desktop';
+import { cacheClear, desktopAvailable } from './lib/desktop';
+import { bootDesktopConnection } from './lib/desktopConnection';
+import { createDesktopDeps, DesktopConnectionCard } from './components/DesktopConnectionCard';
 import { WEB_APP_VERSION, evaluateUpdatePolicy, parseHealthLive, type UpdateAssessment } from './lib/appVersion';
 import { money } from './lib/format';
 import { onTablistKeyDown } from './lib/tablist';
@@ -72,23 +74,27 @@ export function App(): JSX.Element {
     return () => { setUnauthorizedHandler(null); };
   }, [desktop, queryClient, setSession]);
 
-  // The desktop shell persists the instance base URL in Rust; restore it before any request is
-  // made so a stored session revalidates against the right instance (a no-op in a browser).
+  // Desktop shell: boot straight into the embedded local server by default (no server address
+  // prompt, no login form on a fresh install). Only an explicitly chosen external server waits
+  // for external login — and even then never inherits the local token.
   const [instanceReady, setInstanceReady] = useState<boolean>(() => !desktop);
   useEffect(() => {
     if (!desktop) return;
     let alive = true;
-    instanceGet()
-      .then((base) => {
+    void bootDesktopConnection(createDesktopDeps(queryClient))
+      .then((result) => {
         if (!alive) return;
-        if (base.length > 0) setApiBaseUrl(base);
+        if (result.session) setSession(result.session);
+        else if (result.error) setBootError('内置服务端启动失败：' + result.error);
         setInstanceReady(true);
       })
-      .catch(() => {
-        if (alive) setInstanceReady(true);
+      .catch((err: unknown) => {
+        if (!alive) return;
+        setBootError(err instanceof Error ? err.message : String(err));
+        setInstanceReady(true);
       });
     return () => { alive = false; };
-  }, [desktop]);
+  }, [desktop, queryClient, setSession]);
 
   // P4-05 update policy: GET /health/live advertises the server version and the per-channel
   // policy. A client below minVersion must upgrade; below latestVersion gets a dismissible notice.
@@ -111,6 +117,7 @@ export function App(): JSX.Element {
   // the login form rather than a shell that fails every request.
   useEffect(() => {
     if (!instanceReady) return;
+    if (desktop && session !== null) return;
     const token = currentToken();
     if (token === null) return;
     let alive = true;
@@ -132,7 +139,7 @@ export function App(): JSX.Element {
     return () => {
       alive = false;
     };
-  }, [instanceReady, queryClient, setSession]);
+  }, [instanceReady, desktop, session, queryClient, setSession]);
 
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects, enabled: session !== null });
 
@@ -238,6 +245,13 @@ export function App(): JSX.Element {
       <>
         {bootError === null ? null : <p className="error boot" role="alert">{bootError}</p>}
         <Login />
+        {desktop ? (
+          <div className="auth" style={{ paddingTop: 0 }}>
+            <div className="authcard" style={{ width: '100%', maxWidth: 460 }}>
+              <DesktopConnectionCard compact />
+            </div>
+          </div>
+        ) : null}
         {updateBanner}
       </>
     );
@@ -260,6 +274,9 @@ export function App(): JSX.Element {
           {isAdmin ? (
             <button className="flat" type="button" onClick={() => { setPanel('catalog'); setView('studio'); }}>能力目录</button>
           ) : null}
+          {desktop ? (
+            <button className="flat" type="button" onClick={() => { setPanel('desktop'); setView('studio'); }}>连接与桌面</button>
+          ) : null}
           {hasProjects ? (
             <button className="flat" type="button" onClick={() => setView('studio')}>返回工作台</button>
           ) : null}
@@ -275,7 +292,11 @@ export function App(): JSX.Element {
           )}
           {wizardTemplate === null ? null : <ImportWizard templateId={wizardTemplate} />}
           {pairingOpen ? <PairingDialog onClose={() => setPairingOpen(false)} /> : null}
-          <ProjectHome />
+          {desktop && panel === 'desktop' ? <DesktopPanel projectId={project?.id} /> : null}
+          {desktop && panel === 'desktop' ? (
+            <p><button type="button" className="flat" onClick={() => { setPanel('chat'); setView('home'); }}>返回项目首页</button></p>
+          ) : null}
+          {!(desktop && panel === 'desktop') ? <ProjectHome /> : null}
         </main>
       </div>
       {updateBanner}
@@ -312,9 +333,9 @@ export function App(): JSX.Element {
                 {panelTab('continuity', '连续性')}
                 {panelTab('pro', '专业模式')}
                 {panelTab('cut', '粗剪')}
-                {desktop ? panelTab('desktop', '桌面端') : null}
               </>
             )}
+            {desktop ? panelTab('desktop', '桌面端') : null}
             {isAdmin ? panelTab('catalog', '能力目录') : null}
             {isAdmin ? panelTab('ops', '运维基线') : null}
           </span>
@@ -406,7 +427,7 @@ export function App(): JSX.Element {
         {wizardTemplate === null ? null : <ImportWizard templateId={wizardTemplate} />}
         {pairingOpen ? <PairingDialog onClose={() => setPairingOpen(false)} /> : null}
         {panel === 'desktop' && desktop ? (
-          project === undefined ? <p className="empty big">桌面端面板需要先有一个项目。</p> : <DesktopPanel projectId={project.id} />
+          <DesktopPanel projectId={project?.id} />
         ) : panel === 'cut' && project !== undefined ? (
           <CutWorkspace projectId={project.id} />
         ) : panel === 'pro' && project !== undefined ? (

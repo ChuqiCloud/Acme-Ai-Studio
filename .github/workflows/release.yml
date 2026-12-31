@@ -22,7 +22,7 @@ jobs:
   android-apk:
     name: Android release APK (signed, package com.mryunqi.acmeaistudio)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -30,14 +30,20 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: mobile/package-lock.json
-      - name: Set up JDK 17
+      - name: Set up JDK 21 (required by AGP 9 / Gradle 9)
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
       - name: Install mobile dependencies
         working-directory: mobile
         run: npm ci --no-audit --no-fund
+      - name: Ensure Android SDK platform, build-tools and NDK required by RN 0.88
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$(command -v sdkmanager || echo "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager")"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.1.12297006"
       - name: Typecheck and unit-test mobile before packaging
         working-directory: mobile
         run: |
@@ -90,6 +96,9 @@ jobs:
           head -n 3 badging.txt
           grep -F -q "package: name='com.mryunqi.acmeaistudio'" badging.txt
           grep -F -q "versionName='${VERSION}'" badging.txt
+          grep -F -q "versionCode='2'" badging.txt
+          echo "=== verify WebRTC native library bundled ==="
+          unzip -l "$OUT_APK" 'lib/arm64-v8a/libjingle_peerconnection_so.so' | grep -F 'lib/arm64-v8a/libjingle_peerconnection_so.so'
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v7
         with:
@@ -98,9 +107,9 @@ jobs:
           if-no-files-found: error
 
   desktop-windows:
-    name: Windows desktop installer (Tauri NSIS, update pubkey pinned)
+    name: Windows desktop installer (Tauri NSIS, embedded server, update pubkey pinned)
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -109,23 +118,50 @@ jobs:
           cache: npm
           cache-dependency-path: |
             package-lock.json
+            server/package-lock.json
             web/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop/src-tauri
-      - name: Install web dependencies and build frontend
-        working-directory: web
+      - name: Install root, server and web dependencies
+        shell: pwsh
         run: |
           npm ci --no-audit --no-fund
-          npm run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Push-Location server; npm ci --no-audit --no-fund; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; Pop-Location
+          Push-Location web; npm ci --no-audit --no-fund; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; Pop-Location
+      - name: Build web frontend and embedded server bundle
+        shell: pwsh
+        run: |
+          npm --prefix web run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/build-desktop-server.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Prepare and verify Node + FFmpeg runtime binaries
+        shell: pwsh
+        env:
+          ACME_RUNTIME_CACHE: ${{ runner.temp }}/acme-desktop-runtime
+        run: |
+          node scripts/prepare-desktop-runtime.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Smoke-test embedded server with bundled node.exe before packaging
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          node scripts/smoke-desktop-server.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build Tauri Windows NSIS installer with pinned update public key
         working-directory: desktop/src-tauri
         env:
           ACME_UPDATE_PUBLIC_KEY: ${{ vars.ACME_UPDATE_PUBLIC_KEY }}
         run: |
           if (-not $env:ACME_UPDATE_PUBLIC_KEY) { throw "GitHub variable ACME_UPDATE_PUBLIC_KEY is not set" }
-          npx --yes @tauri-apps/cli@2 build --bundles nsis --ci --config '{"build":{"beforeBuildCommand":""}}'
+          $env:ACME_UPDATE_PUBLIC_KEY = $env:ACME_UPDATE_PUBLIC_KEY.Trim()
+          # ACME_UPDATE_PUBLIC_KEY must be visible during cargo/rustc build so option_env! embeds it.
+          Set-Content -Encoding utf8 -Path "$env:RUNNER_TEMP/tauri-build-override.json" -Value '{"build":{"beforeBuildCommand":""}}'
+          npx --yes @tauri-apps/cli@2 build --bundles nsis --ci --config "$env:RUNNER_TEMP/tauri-build-override.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Collect installer into deterministic filename
         shell: pwsh
         run: |

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { api, ApiError, getApiBaseUrl, resolveApiUrl, setApiBaseUrl } from '../lib/api';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { api, ApiError, getApiBaseUrl, resolveApiUrl } from '../lib/api';
 import {
   appVersion, cacheClear, cacheStats, desktopAvailable, desktopErrorText, grantsSnapshot,
-  instanceGet, instanceSet, listGrantedDirectory, pickGrantDirectory, pickGrantFile, planGrantedUpload,
+  instanceGet, listGrantedDirectory, pickGrantDirectory, pickGrantFile, planGrantedUpload,
   readGrantedFile, readGrantedFileBase64, readGrantedUploadPart, revokeGrant, verifyGrantedUpdateArtifact,
   verifyUpdateManifest, writeGrantedFile,
   type DesktopAppVersion, type DesktopCacheStats, type DesktopImportedFile, type DesktopListing, type DesktopUpdateVerification,
@@ -14,6 +14,8 @@ import { evaluateUpdatePolicy, parseHealthLive, type UpdateAssessment } from '..
 import { UploadCancelledError, runResumableUpload, type UploadProgress } from '../lib/uploadDriver';
 import { baseName, contentTypeForName } from '../lib/uploadPlan';
 import { mediaCache } from '../lib/mediaCache';
+import { DesktopConnectionCard, createDesktopDeps } from './DesktopConnectionCard';
+import { switchDesktopConnection } from '../lib/desktopConnection';
 import { useStudio } from '../state/store';
 
 /**
@@ -29,7 +31,8 @@ function errorLine(error: unknown): string {
   return desktopErrorText(error);
 }
 
-export function DesktopPanel({ projectId }: { projectId: string }): JSX.Element {
+export function DesktopPanel({ projectId }: { projectId?: string }): JSX.Element {
+  const queryClient = useQueryClient();
   const setNotice = useStudio((state) => state.setNotice);
   const notice = useStudio((state) => state.notice);
 
@@ -45,15 +48,13 @@ export function DesktopPanel({ projectId }: { projectId: string }): JSX.Element 
     setInstanceMsg(null);
     const base = instance.trim().replace(/\/+$/, '');
     try {
-      if (base.length > 0) {
-        const saved = await instanceSet(base);
-        setApiBaseUrl(saved);
-        setInstance(saved);
-      }
+      // Probe health WITHOUT credentials first; only change active base after clearing local token.
       const response = await fetch(base + '/health/live');
       if (!response.ok) throw new Error('HTTP ' + response.status);
       const body = await response.json() as { status?: string };
-      setInstanceMsg('连接成功：' + (body.status ?? 'ok'));
+      await switchDesktopConnection('external', base, createDesktopDeps(queryClient));
+      setInstance(base);
+      setInstanceMsg('连接成功：' + (body.status ?? 'ok') + '，请登录该服务器。');
     } catch (error) {
       setInstanceError('无法连接实例：' + (error instanceof Error ? error.message : String(error)));
     } finally {
@@ -178,7 +179,7 @@ export function DesktopPanel({ projectId }: { projectId: string }): JSX.Element 
   }
 
   async function upload(): Promise<void> {
-    if (plan === null || uploading) return;
+    if (plan === null || uploading || !projectId) return;
     const controller = new AbortController();
     controllerRef.current = controller;
     setUploading(true);
@@ -220,12 +221,12 @@ export function DesktopPanel({ projectId }: { projectId: string }): JSX.Element 
   }
 
   // ---- editing handoff export ----
-  const renders = useQuery({ queryKey: ['renders', projectId], queryFn: async () => api.renders(projectId) });
+  const renders = useQuery({ queryKey: ['renders', projectId], queryFn: async () => api.renders(projectId!), enabled: Boolean(projectId) });
   const [renderId, setRenderId] = useState('');
   const renderDetail = useQuery({
     queryKey: ['render', projectId, renderId],
-    queryFn: async () => api.render(projectId, renderId),
-    enabled: renderId !== '',
+    queryFn: async () => api.render(projectId!, renderId),
+    enabled: renderId !== '' && Boolean(projectId),
   });
   const [outputId, setOutputId] = useState('');
   const [exportDir, setExportDir] = useState('');
@@ -242,7 +243,7 @@ export function DesktopPanel({ projectId }: { projectId: string }): JSX.Element 
   }, [dirs, exportDir]);
 
   async function exportOutput(): Promise<void> {
-    if (selectedOutput === null || exportDir === '') return;
+    if (selectedOutput === null || exportDir === '' || !projectId) return;
     setExporting(true);
     setExportError(null);
     setExported(null);
@@ -401,6 +402,8 @@ export function DesktopPanel({ projectId }: { projectId: string }): JSX.Element 
           <button type="button" className="link" onClick={() => setNotice(null)}>知道了</button>
         </p>
       )}
+
+      <DesktopConnectionCard />
 
       <section className="deskcard" aria-label="实例地址">
         <header className="problockhead"><b>实例地址</b><small>当前：{resolveApiUrl('/') === '/' ? '未设置' : getApiBaseUrl()}</small></header>

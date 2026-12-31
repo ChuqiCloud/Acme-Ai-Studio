@@ -123,6 +123,7 @@ export function registerPairingRoutes(app: FastifyInstance, database: Database, 
         code: body.code,
         ...(body.deviceName === undefined ? {} : { deviceName: body.deviceName }),
         ...(body.platform === undefined ? {} : { platform: body.platform }),
+        sessionTtlMs: 90 * 24 * 60 * 60 * 1000,
         now: clock(),
       });
       throttle.clear(address);
