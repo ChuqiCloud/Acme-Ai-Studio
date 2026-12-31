@@ -205,13 +205,13 @@ export function DesktopOnlineUpdateButton(): JSX.Element | null {
       >
         <span className="upd-pill-icon" aria-hidden="true">
           {downloading ? (
-            <svg viewBox="0 0 20 20" width="14" height="14" className="upd-pill-spin"><circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="30 14" stroke-linecap="round" /></svg>
+            <svg viewBox="0 0 20 20" width="14" height="14" className="upd-pill-spin"><circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" strokeWidth="2" stroke-dasharray="30 14" strokeLinecap="round" /></svg>
           ) : ready ? (
-            <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3v9M6.2 9.2 10 13l3.8-3.8M4 16h12" /></svg>
+            <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M10 3v9M6.2 9.2 10 13l3.8-3.8M4 16h12" /></svg>
           ) : hasNew ? (
-            <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3v9M6.2 9.2 10 13l3.8-3.8M4 16h12" /></svg>
+            <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M10 3v9M6.2 9.2 10 13l3.8-3.8M4 16h12" /></svg>
           ) : (
-            <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16.2 10.6a6.2 6.2 0 1 1-2-4.9M16.2 3.6v3.6h-3.6" /></svg>
+            <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M16.2 10.6a6.2 6.2 0 1 1-2-4.9M16.2 3.6v3.6h-3.6" /></svg>
           )}
         </span>
         <span className="upd-pill-label">
@@ -224,14 +224,14 @@ export function DesktopOnlineUpdateButton(): JSX.Element | null {
         <div className="upd-panel" id="acme-update-panel" role="dialog" aria-label="桌面版在线更新" style={{ top: coords.top, right: coords.right }}>
           <div className="upd-panel-head">
             <span className="upd-panel-icon" aria-hidden="true">
-              <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3v9M6.2 9.2 10 13l3.8-3.8M4 16h12" /></svg>
+              <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M10 3v9M6.2 9.2 10 13l3.8-3.8M4 16h12" /></svg>
             </span>
             <div className="upd-panel-title">
               <b>桌面版更新</b>
               <small>当前 {currentLabel}{appInfo?.target ? ' · ' + appInfo.target : ''}</small>
             </div>
             <button type="button" className="upd-panel-close" onClick={() => setOpen(false)} aria-label="关闭更新面板">
-              <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" /></svg>
+              <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" /></svg>
             </button>
           </div>
 
@@ -249,7 +249,7 @@ export function DesktopOnlineUpdateButton(): JSX.Element | null {
                 <>
                   <div className="upd-version-row">
                     <span className="upd-version-tag">{currentLabel}</span>
-                    <svg viewBox="0 0 20 12" width="18" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 6h17M13.5 1.5 18 6l-4.5 4.5" /></svg>
+                    <svg viewBox="0 0 20 12" width="18" height="11" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M1 6h17M13.5 1.5 18 6l-4.5 4.5" /></svg>
                     <span className="upd-version-tag new">{info.release_tag ?? 'v' + info.version}</span>
                     <span className="upd-version-size">{formatBytes(info.size)}</span>
                   </div>

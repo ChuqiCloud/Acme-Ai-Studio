@@ -281,6 +281,13 @@ export function App(): JSX.Element {
     enabled: conversation !== undefined,
   });
 
+  // Reset workbench scroll position when switching studio panels so each page opens at its header.
+  useEffect(() => {
+    for (const sel of ['.studio-with-chat-main', '.proworkspace', '.cutworkspace']) {
+      document.querySelectorAll<HTMLElement>(sel).forEach((el) => { el.scrollTop = 0; });
+    }
+  }, [panel, projectId]);
+
   async function signOut(): Promise<void> {
     await api.logout().catch(() => undefined);
     mediaCache.clear();
@@ -381,13 +388,6 @@ export function App(): JSX.Element {
       </>
     );
   }
-
-  // Reset workbench scroll position when switching studio panels so each page opens at its header.
-  useEffect(() => {
-    for (const sel of ['.studio-with-chat-main', '.proworkspace', '.cutworkspace']) {
-      document.querySelectorAll<HTMLElement>(sel).forEach((el) => { el.scrollTop = 0; });
-    }
-  }, [panel, projectId]);
 
   const panelTab = (id: typeof panel, label: string): JSX.Element => (
     <button
