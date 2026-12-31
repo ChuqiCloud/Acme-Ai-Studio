@@ -5,6 +5,7 @@ import { App } from './App';
 import './styles.css';
 import './styles-theme.css';
 import './styles-update.css';
+import './styles-chat.css';
 
 const client = new QueryClient({
   defaultOptions: {

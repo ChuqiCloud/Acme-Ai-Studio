@@ -59,9 +59,13 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
   const [activeTurn, setActiveTurn] = useState(false);
   const [turnError, setTurnError] = useState<string | null>(null);
   const [openDocTab, setOpenDocTab] = useState<'guide' | 'tools' | 'skills' | null>(null);
-  const [showBrainSetup, setShowBrainSetup] = useState(false);
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const [modelSearch, setModelSearch] = useState('');
   const [brainChannelId, setBrainChannelId] = useState('');
   const [brainModelText, setBrainModelText] = useState('');
+  const [showCustomModel, setShowCustomModel] = useState(false);
+  const modelMenuRef = useRef<HTMLDivElement>(null);
+  const modelSearchRef = useRef<HTMLInputElement>(null);
   const stream = useConversationEvents(conversationId, activeTurn);
   const bottom = useRef<HTMLDivElement>(null);
   const clientIdsRef = useRef(createChatClientIdStore());
@@ -74,7 +78,7 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
   const brainOptions = useQuery({
     queryKey: ['admin-agent-model-options'],
     queryFn: async () => api.agentModelOptions(),
-    enabled: canConfigure && (showBrainSetup || !brainModelId || planning?.agentEnabled === false),
+    enabled: canConfigure,
   });
 
   const actionsQuery = useQuery({
@@ -101,10 +105,34 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
     [actions],
   );
 
+  const availableModels = useMemo(() => (brainOptions.data?.candidates ?? []).filter((c) => c.hasKey), [brainOptions.data]);
+  const filteredModels = useMemo(() => {
+    const q = modelSearch.trim().toLowerCase();
+    if (!q) return availableModels;
+    return availableModels.filter((c) => c.modelId.toLowerCase().includes(q) || c.channelName.toLowerCase().includes(q));
+  }, [availableModels, modelSearch]);
+
   useEffect(() => {
     const decided = stream.events.some((e) => e.type === 'action_requested' || e.type === 'action_decided');
     if (decided) void queryClient.invalidateQueries({ queryKey: ['conversation-actions', conversationId] });
   }, [stream.events, conversationId, queryClient]);
+
+  useEffect(() => {
+    if (!modelMenuOpen) return;
+    const onDown = (ev: MouseEvent): void => {
+      if (modelMenuRef.current && !modelMenuRef.current.contains(ev.target as Node)) setModelMenuOpen(false);
+    };
+    const onKey = (ev: KeyboardEvent): void => {
+      if (ev.key === 'Escape') setModelMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    window.setTimeout(() => modelSearchRef.current?.focus(), 30);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [modelMenuOpen]);
 
   const closed = planning !== undefined && (!planning.agentEnabled || !planning.subscription.paidAllowed || !planning.conversationBudget.allowed);
 
@@ -122,7 +150,9 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
     mutationFn: async (input: { channelId: string; modelId: string }) => api.selectAgentModel(input),
     onSuccess: async () => {
       setTurnError(null);
-      setShowBrainSetup(false);
+      setModelMenuOpen(false);
+      setShowCustomModel(false);
+      setModelSearch('');
       await refreshBrain();
     },
     onError: (err: unknown) => setTurnError(err instanceof Error ? err.message : '配置对话模型失败'),
@@ -164,7 +194,7 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
           payload?.code === 'AGENT_DISABLED'
             ? '实例已关闭 Agent。'
             : payload?.code === 'PLANNING_ROUTE_NOT_CONFIGURED'
-              ? '尚未配置对话文本模型，请在上方「对话大脑」处一键选择模型。'
+              ? '尚未配置对话文本模型，请在下方模型处选择。'
               : error.message,
         );
         void queryClient.invalidateQueries({ queryKey: ['planning', conversationId] });
@@ -239,99 +269,21 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
     send.mutate(t);
   };
 
-  const defaultChannel = brainOptions.data?.candidates.find((c) => c.hasKey)?.channelId ?? '';
+  const defaultChannel = availableModels.find((c) => c.hasKey)?.channelId ?? '';
   const effectiveChannelId = brainChannelId || defaultChannel;
+
+  const statusLine = planning === undefined
+    ? '读取规划配置…'
+    : !planning.agentEnabled
+      ? '实例已关闭 Agent'
+      : !planning.subscription.paidAllowed
+        ? '未启用对话模型：在下方模型处选一个文本模型即可'
+        : !planning.conversationBudget.allowed
+          ? '本对话费用额度已用尽'
+          : (planning.autoApprovePaid ? '自动执行：可直接生成图片和视频' : '确认模式：生图/生视频先问你确认') + ' · 已用 token 费 ' + planning.conversationPlanningCostMinor + ' 分';
 
   return (
     <section className="chat cp-chat" aria-label="普通模式对话">
-      {/* Brain status bar */}
-      <div className={'cp-brainbar' + (closed ? ' is-off' : '')}>
-        <div className="cp-brain-left">
-          <BrandLogo brand={brainModelId ? brandFromModelId(brainModelId) : 'acme'} size={32} rounded={9} />
-          <span className={'cp-brain-dot' + (closed ? ' off' : '')} aria-hidden="true" />
-          <div className="cp-brain-text">
-            {brainModelId ? (
-              <>
-                <b>对话大脑：{brainModelId}</b>
-                {brainChannelName ? <small> · {brainChannelName}</small> : null}
-              </>
-            ) : (
-              <b>还没给对话配文本模型（Chat 大脑）</b>
-            )}
-          </div>
-        </div>
-        <div className="cp-brain-actions">
-          {canConfigure && brainModelId ? (
-            <button type="button" className="flat cp-mini-btn" onClick={() => setShowBrainSetup((v) => !v)}>换模型</button>
-          ) : null}
-          {canConfigure && !brainModelId ? (
-            <button type="button" className="solid cp-mini-btn" onClick={() => setShowBrainSetup((v) => !v)}>一键选模型启用</button>
-          ) : null}
-          {canConfigure ? (
-            <label className="cp-autolabel" title="开启后 Agent 调用生图/生视频不再逐次询问确认，直接在电脑后台执行">
-              <input
-                type="checkbox"
-                checked={planning?.autoApprovePaid === true}
-                disabled={autoApproveMutation.isPending}
-                onChange={(e) => autoApproveMutation.mutate(e.target.checked)}
-              />
-              付费生成免确认
-            </label>
-          ) : null}
-          <button type="button" className="flat cp-mini-btn" onClick={() => setOpenDocTab((cur) => (cur ? null : 'guide'))}>工具与 Skill 文档</button>
-        </div>
-      </div>
-
-      {/* Inline brain model quick selector */}
-      {showBrainSetup || (!brainModelId && canConfigure) ? (
-        <div className="cp-brain-setup">
-          <div className="cp-brain-setup-head">
-            <b>{brainModelId ? '切换对话大脑模型' : '选择驱动对话的文本模型'}</b>
-            <span className="hint">选中后自动配好 text.chat 能力、token 费率与路由，马上就能聊</span>
-            {brainModelId ? <button type="button" className="link" onClick={() => setShowBrainSetup(false)}>收起</button> : null}
-          </div>
-          {canConfigure ? (
-            <>
-              {(brainOptions.data?.candidates.length ?? 0) > 0 ? (
-                <div className="cp-cand-chips">
-                  {brainOptions.data!.candidates.filter((c) => c.hasKey).slice(0, 16).map((c) => (
-                    <button
-                      key={c.channelId + ':' + c.modelId}
-                      type="button"
-                      className={'cp-cand-chip' + (c.alreadyConfigured ? ' on' : '')}
-                      disabled={selectBrainMutation.isPending}
-                      onClick={() => selectBrainMutation.mutate({ channelId: c.channelId, modelId: c.modelId })}
-                    ><BrandLogo brand={brandFromModelId(c.modelId)} size={20} rounded={6} /><span>{c.modelId}</span> <small>（{c.channelName}）</small></button>
-                  ))}
-                </div>
-              ) : (
-                <p className="hint" style={{ marginTop: 8 }}>还没有可选的已配 Key 模型？先添加一个文本模型（如 DeepSeek、豆包 Pro、Qwen）即可。{onOpenPanel ? <button type="button" className="link" onClick={() => onOpenPanel('catalog')}>去「模型配置」添加 →</button> : null}</p>
-              )}
-              <div className="cp-brain-custom">
-                <select value={effectiveChannelId} onChange={(e) => setBrainChannelId(e.target.value)} aria-label="选择渠道">
-                  {(brainOptions.data?.candidates ?? []).filter((c) => c.hasKey).map((c) => (
-                    <option key={c.channelId + ':' + c.modelId} value={c.channelId}>{c.channelName}</option>
-                  ))}
-                </select>
-                <input
-                  value={brainModelText}
-                  onChange={(e) => setBrainModelText(e.target.value)}
-                  placeholder="或手输模型 ID，如 deepseek-chat / doubao-seed-1-6"
-                />
-                <button
-                  type="button"
-                  className="solid"
-                  disabled={selectBrainMutation.isPending || !effectiveChannelId || !brainModelText.trim()}
-                  onClick={() => selectBrainMutation.mutate({ channelId: effectiveChannelId, modelId: brainModelText.trim() })}
-                >{selectBrainMutation.isPending ? '配置中…' : '设为大脑'}</button>
-              </div>
-            </>
-          ) : (
-            <p className="hint">请联系管理员在「模型配置」中添加并设置对话模型。</p>
-          )}
-        </div>
-      ) : null}
-
       {/* Documentation drawer */}
       {openDocTab ? (
         <div className="cp-doc-drawer">
@@ -353,7 +305,7 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
                   <li><b>剧本创作与修订</b>：说「帮我写第 1 集悬疑短剧剧本并保存」，Agent 调用 save_script 写入正式剧本 → 到顶部「<b>编剧</b>」页查看。</li>
                   <li><b>拆镜分镜</b>：说「按剧本拆成 8 个分镜，标明景别和运镜」，Agent 调用 create_shots 创建正式分镜 → 到「<b>专业模式</b>」「<b>粗剪</b>」查看镜头。</li>
                   <li><b>角色 / 场景设定</b>：说「建 3 个角色设定并生成定妆照」，Agent 先建资产卡片（「资产」页可见），再按角色多视图 Skill 规范写提示词生图。</li>
-                  <li><b>生图与视频</b>：默认每次会弹出<b>确认卡</b>（下方点击「确认生成」才扣费调用上游）。勾选右上角「付费生成免确认」后，Agent 可自行一路做完。</li>
+                  <li><b>生图与视频</b>：默认每次会弹出<b>确认卡</b>（下方点击「确认生成」才扣费调用上游）。勾选输入框底部「免确认」后，Agent 可自行一路做完。</li>
                   <li><b>参考图与首帧串联</b>：Agent 可用 list_media_objects 找到刚生成的图片 mediaObjectId，作为图生图参考或首帧生视频输入，实现「文生图 → 首帧生视频」闭环。</li>
                 </ol>
                 <p className="hint">安全说明：剧本锁定台词与已确认事实不会被改写；镜头修改限制在当前会话的镜头范围内；Agent 永远无法读取或输出你的 API Key 明文。</p>
@@ -434,6 +386,11 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
         {/* Live tool timeline */}
         {toolTimeline.length > 0 && !persisted ? (
           <div className="cp-toolbox" aria-label="Agent 工具调用过程">
+            <div className="cp-toolbox-head">
+              <span className="cp-toolbox-spark" aria-hidden="true">✦</span>
+              <span>思考与执行中</span>
+              <span className="cp-toolbox-progress" aria-hidden="true" />
+            </div>
             {toolTimeline.map((t) => (
               <div key={t.id} className={'cp-toolrow' + (t.isError ? ' is-err' : t.done ? ' is-ok' : ' is-running')}>
                 <span className="cp-toolicon">{t.isError ? '!' : t.done ? '✓' : '◌'}</span>
@@ -516,46 +473,172 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
       </div>
 
       <form
-        className="composer"
+        className="composer cp-composer"
         onSubmit={(event) => {
           event.preventDefault();
           submitDraft(draft);
         }}
       >
-        <textarea
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.shiftKey) {
-              event.preventDefault();
-              submitDraft(draft);
-            }
-          }}
-          placeholder={closed ? '先在上方选择对话模型（或点击模型配置添加文本模型）' : '例如：帮我把第一集剧本写出来并拆成 6 个分镜，再给主角出张定妆照…（Enter 发送，Shift+Enter 换行）'}
-          disabled={closed || activeTurn}
-          rows={3}
-          aria-label="对话输入"
-        />
-        <div className="composerbar">
-          <span className={closed ? 'warn' : 'muted'}>
-            {planning === undefined
-              ? '读取规划配置…'
-              : !planning.agentEnabled
-                ? '实例已关闭 Agent'
-                : !planning.subscription.paidAllowed
-                  ? '未启用对话模型：点上方「一键选模型启用」'
-                  : !planning.conversationBudget.allowed
-                    ? '本对话费用额度已用尽'
-                    : (planning.autoApprovePaid ? '自动执行模式：Agent 可直接生成图片和视频' : '确认模式：剧本/分镜直接执行，生图/生视频先问你确认') + ' · 已用 token 费 ' + planning.conversationPlanningCostMinor + ' 分'}
-          </span>
-          {activeTurn && runningTurnId !== null ? (
-            <button type="button" className="flat" onClick={() => cancel.mutate({ id: runningTurnId } as Turn)} disabled={cancel.isPending}>
-              停止
-            </button>
-          ) : null}
-          <button className="solid" type="submit" disabled={closed || send.isPending || activeTurn || draft.trim().length === 0}>
-            {activeTurn ? '思考中…' : send.isPending ? '发送中…' : '发送'}
-          </button>
+        <div className="cp-composer-box">
+          <textarea
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                submitDraft(draft);
+              }
+            }}
+            placeholder={closed ? '在下方选择对话模型后开始聊天…' : '描述你想写的剧本、分镜或画面，Enter 发送，Shift+Enter 换行'}
+            disabled={closed || activeTurn}
+            rows={2}
+            aria-label="对话输入"
+          />
+          <div className="cp-composer-bar">
+            <div className="cp-composer-left">
+              <div className="cp-model-wrap" ref={modelMenuRef}>
+                <button
+                  type="button"
+                  className={'cp-model-trigger' + (modelMenuOpen ? ' is-open' : '') + (!brainModelId ? ' is-missing' : '')}
+                  onClick={() => { setModelMenuOpen((v) => !v); if (!modelMenuOpen && canConfigure) void brainOptions.refetch(); }}
+                  title="选择对话文本模型"
+                  aria-haspopup="listbox"
+                  aria-expanded={modelMenuOpen}
+                >
+                  <BrandLogo brand={brainModelId ? brandFromModelId(brainModelId) : 'acme'} size={18} rounded={5} />
+                  <span className="cp-model-name">{brainModelId ?? '选择对话模型'}</span>
+                  {brainChannelName && brainModelId ? <span className="cp-model-chan">{brainChannelName}</span> : null}
+                  <svg className="cp-model-caret" viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                </button>
+
+                {modelMenuOpen ? (
+                  <div className="cp-model-menu" role="listbox" aria-label="选择对话模型">
+                    <div className="cp-model-search">
+                      <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><circle cx="7" cy="7" r="4.4" fill="none" stroke="currentColor" stroke-width="1.4" /><path d="M10.4 10.4L14 14" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
+                      <input
+                        ref={modelSearchRef}
+                        value={modelSearch}
+                        onChange={(e) => setModelSearch(e.target.value)}
+                        placeholder="搜索模型或平台…"
+                        aria-label="搜索对话模型"
+                        onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }}
+                      />
+                    </div>
+                    <div className="cp-model-list">
+                      {filteredModels.length === 0 ? (
+                        <div className="cp-model-empty">
+                          <p>{availableModels.length === 0 ? '还没有已配置 Key 的文本模型。' : '没有匹配的模型。'}</p>
+                          {availableModels.length === 0 && onOpenPanel ? (
+                            <button type="button" className="flat cp-mini-btn" onClick={() => { setModelMenuOpen(false); onOpenPanel('catalog'); }}>去「模型配置」添加</button>
+                          ) : null}
+                        </div>
+                      ) : filteredModels.map((c) => {
+                        const selected = c.modelId === brainModelId;
+                        return (
+                          <button
+                            key={c.channelId + ':' + c.modelId + ':' + c.modelVersion}
+                            type="button"
+                            role="option"
+                            aria-selected={selected}
+                            className={'cp-model-opt' + (selected ? ' is-on' : '')}
+                            disabled={selectBrainMutation.isPending}
+                            onClick={() => { setModelMenuOpen(false); selectBrainMutation.mutate({ channelId: c.channelId, modelId: c.modelId }); }}
+                          >
+                            <BrandLogo brand={brandFromModelId(c.modelId)} size={22} rounded={6} />
+                            <span className="cp-model-opt-text">
+                              <b>{c.modelId}</b>
+                              <small>{c.channelName}{c.alreadyConfigured ? ' · 当前使用' : ''}</small>
+                            </span>
+                            {selected ? (
+                              <svg className="cp-model-check" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 8.4l3.2 3.2L13 4.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                            ) : null}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {canConfigure ? (
+                      <div className="cp-model-foot">
+                        <button type="button" className="cp-model-custom-toggle" onClick={() => setShowCustomModel((v) => !v)}>
+                          {showCustomModel ? '收起手动填写' : '手动填写模型 ID'}
+                        </button>
+                        {showCustomModel ? (
+                          <div className="cp-model-custom">
+                            <select value={effectiveChannelId} onChange={(e) => setBrainChannelId(e.target.value)} aria-label="选择渠道">
+                              {availableModels.map((c) => (
+                                <option key={c.channelId + ':' + c.modelId} value={c.channelId}>{c.channelName}</option>
+                              ))}
+                            </select>
+                            <input
+                              value={brainModelText}
+                              onChange={(e) => setBrainModelText(e.target.value)}
+                              placeholder="如 deepseek-chat / doubao-seed-1-6"
+                              onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }}
+                            />
+                            <button
+                              type="button"
+                              className="solid"
+                              disabled={selectBrainMutation.isPending || !effectiveChannelId || !brainModelText.trim()}
+                              onClick={() => selectBrainMutation.mutate({ channelId: effectiveChannelId, modelId: brainModelText.trim() })}
+                            >{selectBrainMutation.isPending ? '配置中…' : '设为大脑'}</button>
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+
+              {canConfigure ? (
+                <label
+                  className={'cp-switch' + (planning?.autoApprovePaid === true ? ' is-on' : '')}
+                  title="开启后 Agent 调用生图/生视频不再逐次询问确认，直接在电脑后台执行"
+                >
+                  <input
+                    type="checkbox"
+                    checked={planning?.autoApprovePaid === true}
+                    disabled={autoApproveMutation.isPending}
+                    onChange={(e) => autoApproveMutation.mutate(e.target.checked)}
+                  />
+                  <span className="cp-switch-track" aria-hidden="true"><span className="cp-switch-thumb" /></span>
+                  <span>付费免确认</span>
+                </label>
+              ) : null}
+            </div>
+
+            <div className="cp-composer-right">
+              <button
+                type="button"
+                className={'cp-icon-btn' + (openDocTab ? ' is-on' : '')}
+                onClick={() => setOpenDocTab((cur) => (cur ? null : 'guide'))}
+                title="工具与 Skill 文档"
+                aria-label="工具与 Skill 文档"
+              >
+                <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H9v12H5.5A1.5 1.5 0 0 1 4 14.5zM16 5.5A1.5 1.5 0 0 0 14.5 4H11v12h3.5a1.5 1.5 0 0 0 1.5-1.5z" /></svg>
+              </button>
+              {activeTurn && runningTurnId !== null ? (
+                <button type="button" className="flat cp-stop-btn" onClick={() => cancel.mutate({ id: runningTurnId } as Turn)} disabled={cancel.isPending}>
+                  停止
+                </button>
+              ) : null}
+              <button
+                className="cp-send-btn"
+                type="submit"
+                disabled={closed || send.isPending || activeTurn || draft.trim().length === 0}
+                aria-label={activeTurn ? '思考中' : '发送'}
+                title={activeTurn ? '思考中…' : '发送'}
+              >
+                {activeTurn ? (
+                  <span className="cp-send-spin" aria-hidden="true" />
+                ) : (
+                  <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 15V5M5 9.5L10 4.5l5 5" /></svg>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+        <div className="cp-composer-meta">
+          <span className={closed ? 'warn' : 'muted'}>{statusLine}</span>
+          {!canConfigure ? <span className="muted">请联系管理员在「模型配置」中添加并设置对话模型。</span> : null}
         </div>
       </form>
     </section>

@@ -10,22 +10,22 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.mryunqi.acmeaistudio",
-      "buildNumber": "9",
+      "buildNumber": "10",
       "icon": "./assets/icon.png"
     },
     "android": {
       "package": "com.mryunqi.acmeaistudio",
-      "versionCode": 9,
+      "versionCode": 10,
       "icon": "./assets/icon.png",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundImage": "./assets/adaptive-background.png",
-        "backgroundColor": "#1D4ED8",
+        "backgroundColor": "#141a21",
         "monochromeImage": "./assets/adaptive-monochrome.png"
       },
       "notification": {
         "icon": "./assets/notification-icon.png",
-        "color": "#2B5CE6"
+        "color": "#141a21"
       }
     },
     "web": {

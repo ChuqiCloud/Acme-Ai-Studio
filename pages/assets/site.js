@@ -100,7 +100,7 @@
     verified: false,
     manifest: null,
     artifacts: { windows: null, android: null },
-    tag: 'v0.2.5-preview.4',
+    tag: 'v0.2.5-preview.5',
   };
 
   function formatBytes(n) {
@@ -127,7 +127,7 @@
     const art = state.artifacts[platform];
     const r = route || activeRoute;
     if (art && art.url) return mirrorUrl(r, art.url);
-    const tag = state.tag || 'v0.2.5-preview.4';
+    const tag = state.tag || 'v0.2.5-preview.5';
     const ver = tag.replace(/^v/, '').replace(/-preview\..*$/, '');
     const fallback = platform === 'android'
       ? 'https://github.com/' + CFG.repo + '/releases/download/' + tag + '/AcmeAIStudio_' + ver + '_android.apk'

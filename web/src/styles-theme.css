@@ -202,7 +202,6 @@ input[type="checkbox"] { min-height: 0; width: 15px; height: 15px; accent-color:
 .bubble { background: var(--panel); border: 1px solid var(--line-soft); border-radius: var(--radius); box-shadow: var(--shadow-soft); }
 .bubble.user { background: rgba(59, 111, 245, 0.14); border-color: rgba(59, 111, 245, 0.28); }
 .bubble.live { border-color: var(--accent); }
-.composer { background: var(--rail); border-top: 1px solid var(--line); }
 
 .plan, .quote, .batch, .sceditor, .scblock, .alnew, .deskcard, .syncpanel, .synccard, .syncset, .home, .acard, .arev, .tplcard, .authcard, .problock, .settingcard {
   background: var(--panel);
@@ -458,7 +457,6 @@ input[type="checkbox"] { min-height: 0; width: 15px; height: 15px; accent-color:
 
 /* Chat & bubbles & composer */
 .chat { background: var(--bg); }
-.composer { background: var(--rail); }
 .bubble { background: var(--panel); border-color: var(--line); }
 .bubble.user { background: var(--surface-selected); border-color: var(--border-selected); }
 .bubble.live { border-color: var(--accent); }
