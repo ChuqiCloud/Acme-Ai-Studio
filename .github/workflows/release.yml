@@ -239,13 +239,12 @@ jobs:
         run: |
           VERSION="$(node -p "require('./package.json').version")"
           node scripts/write-release-notes.mjs "$VERSION" "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY" dist-release
+          cp release-notes.md dist-release/release-notes.md
       - name: Upload complete signed bundle as workflow artifact
         uses: actions/upload-artifact@v7
         with:
           name: signed-release-bundle
-          path: |
-            dist-release/*
-            release-notes.md
+          path: dist-release
           if-no-files-found: error
       - name: Publish GitHub Release (only for v* tag refs)
         if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (inputs.publish == true && startsWith(github.ref, 'refs/tags/v'))
@@ -293,8 +292,11 @@ jobs:
           set -euo pipefail
           node scripts/prepare-pages-dist.mjs dist-pages
           mkdir -p dist-pages/latest
-          cp dist-release/update-manifest.json dist-pages/latest/update-manifest.json
-          cp dist-release/update-manifest.json.minisig dist-pages/latest/update-manifest.json.minisig
+          M_SRC="$(find dist-release -type f -name update-manifest.json | head -n 1)"
+          S_SRC="$(find dist-release -type f -name update-manifest.json.minisig | head -n 1)"
+          test -n "$M_SRC" && test -n "$S_SRC"
+          cp "$M_SRC" dist-pages/latest/update-manifest.json
+          cp "$S_SRC" dist-pages/latest/update-manifest.json.minisig
           touch dist-pages/.nojekyll
           ls -la dist-pages/latest
       - name: Run site crypto & manifest tests before deployment
