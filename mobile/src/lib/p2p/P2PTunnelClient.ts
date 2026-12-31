@@ -407,7 +407,7 @@ export class P2PTunnelClient {
     if (this.punchingSince === 0) return;
     const remaining = this.iceTimeoutMs - (Date.now() - this.punchingSince);
     if (remaining <= 150) return;
-    const deadline = Date.now() + Math.min(remaining, 8000);
+    const deadline = Date.now() + Math.min(remaining, 9500);
     await new Promise<void>((resolve) => {
       const check = () => {
         if (this.closed || this.isDataChannelOpen() || this.punchingSince === 0 || Date.now() >= deadline) {

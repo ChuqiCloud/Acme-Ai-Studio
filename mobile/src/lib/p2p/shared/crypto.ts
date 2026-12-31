@@ -1,6 +1,6 @@
 import { p256 } from '@noble/curves/nist.js';
 import { gcm } from '@noble/ciphers/aes.js';
-import { sha256Bytes, sha256HexBytes } from './sha256.js';
+import { sha256Bytes, sha256HexBytes } from './sha256';
 
 /**
  * End-to-end encryption for the P2P / relay tunnel.

@@ -110,7 +110,8 @@ test('fetchRemoteModels pulls real /models endpoints per provider with Bearer au
     return new Response(JSON.stringify({ data: [{ id: 'gpt-4o' }, { id: 'doubao-seedream-4-5-251128' }, { id: 'ep-202512310001-abcde' }, { id: 'doubao-seedance-1-5-pro-251215' }] }), { status: 200 });
   };
   const fs = makeMemFs(fakeFetch);
-  const keys = ls.createSecureByokKeyStore(makeKeys({ 'acme.byok.apikey.image.v1': 'sk-saved' }));
+  const kv = makeKeys({ 'acme.byok.apikey.image.v1': 'sk-saved', 'acme.byok.apikey.origin.image.v1': 'https://ark.cn-beijing.volces.com' });
+  const keys = ls.createSecureByokKeyStore(kv);
   const engine = ls.createLocalStudioEngine({ fs, keys, fetchImpl: fakeFetch, sleep: async () => {} });
   const r = await engine.fetchRemoteModels({ scope: 'image', baseUrl: 'https://ark.cn-beijing.volces.com/api/v3', provider: 'ark' });
   assert.equal(seen[0].url, 'https://ark.cn-beijing.volces.com/api/v3/models');
@@ -119,6 +120,11 @@ test('fetchRemoteModels pulls real /models endpoints per provider with Bearer au
   assert.ok(r.models.includes('ep-202512310001-abcde'), 'endpoint IDs are preserved for user');
   await engine.fetchRemoteModels({ scope: 'image', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', provider: 'zhipu', apiKey: 'zk' });
   assert.equal(seen[1].url, 'https://open.bigmodel.cn/api/paas/v4/models');
+  await assert.rejects(
+    () => engine.fetchRemoteModels({ scope: 'image', baseUrl: 'https://attacker.example/v1', provider: 'custom' }),
+    /Key/
+  );
+  assert.equal(seen.length, 2, 'no request was sent to unbound origin with stored key');
 });
 
 test('BYOK keys live only in SecureStore port; local image & video work with PC completely offline and survive engine restart', async () => {

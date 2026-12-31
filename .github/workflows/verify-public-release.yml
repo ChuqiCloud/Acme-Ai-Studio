@@ -1,0 +1,86 @@
+name: Verify Public Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Published release tag, e.g. v0.2.1-preview.1'
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify-public:
+    name: Anonymous download from GitHub public release & verify signatures
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      EXPECTED_CERT_SHA256: b980ec9ed3874e15d85b691e9cb903da40d28a839a6f7e75833d6624b53ecb67
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Download all release assets anonymously via public HTTPS
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p public-dl
+          cd public-dl
+          API="https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}"
+          curl -fsSL "$API" -o release.json
+          node -e '
+            const fs = require("fs");
+            const r = JSON.parse(fs.readFileSync("release.json", "utf8"));
+            if (!Array.isArray(r.assets) || r.assets.length < 5) { console.error("Too few assets", r.assets?.map(a=>a.name)); process.exit(1); }
+            fs.writeFileSync("asset-urls.txt", r.assets.map(a => a.browser_download_url).join("\n") + "\n");
+            console.log("prerelease:", r.prerelease, "draft:", r.draft, "tag:", r.tag_name);
+            for (const a of r.assets) console.log("asset:", a.name, a.size, a.browser_download_url);
+          '
+          while IFS= read -r url; do
+            echo "Downloading $url"
+            curl -fSL --retry 3 -o "$(basename "$url")" "$url"
+          done < asset-urls.txt
+      - name: Verify SHA256SUMS.txt checksums
+        working-directory: public-dl
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS.txt
+      - name: Verify APK signature, package, versionCode and WebRTC native lib
+        working-directory: public-dl
+        run: |
+          set -euo pipefail
+          APK="$(ls AcmeAIStudio_*_android.apk)"
+          BUILD_TOOLS_DIR="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+          "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$APK" | tee apksigner.txt
+          FOUND="$(grep -E '(Signer #1 certificate SHA-256 digest:|certificate SHA-256 digest:)' apksigner.txt | head -n 1 | awk '{print $NF}' | tr '[:upper:]' '[:lower:]' | tr -d ':')"
+          test "$FOUND" = "$EXPECTED_CERT_SHA256"
+          "$BUILD_TOOLS_DIR/aapt" dump badging "$APK" | head -n 3 | tee badging.txt
+          grep -F -q "package: name='com.mryunqi.acmeaistudio'" badging.txt
+          grep -F -q "versionName='0.2.1'" badging.txt
+          grep -F -q "versionCode='2'" badging.txt
+          unzip -l "$APK" 'lib/arm64-v8a/libjingle_peerconnection_so.so' | grep -F 'lib/arm64-v8a/libjingle_peerconnection_so.so'
+      - name: Verify minisign update manifest with Rust verifier
+        working-directory: public-dl
+        env:
+          UPDATE_PUBLIC_KEY: ${{ vars.ACME_UPDATE_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          EXE_PATH="$(ls *windows-x86_64-setup.exe | head -n 1)"
+          cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/desktop/core/Cargo.toml" --example verify_manifest -- \
+            update-manifest.json update-manifest.json.minisig "$UPDATE_PUBLIC_KEY" windows-x86_64 0.1.0 "$EXE_PATH"
+      - name: Inspect NSIS installer contents for embedded server, Node runtime and FFmpeg
+        working-directory: public-dl
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq p7zip-full >/dev/null
+          EXE="$(ls *windows-x86_64-setup.exe | head -n 1)"
+          7z l "$EXE" > nsis-list.txt || true
+          grep -i 'server\\server.mjs' nsis-list.txt || grep -i 'server/server.mjs' nsis-list.txt
+          grep -i 'runtime\\node.exe' nsis-list.txt || grep -i 'runtime/node.exe' nsis-list.txt
+          grep -i 'ffmpeg\\ffmpeg.exe' nsis-list.txt || grep -i 'ffmpeg/ffmpeg.exe' nsis-list.txt
+          echo "PUBLIC_RELEASE_VERIFICATION_OK"

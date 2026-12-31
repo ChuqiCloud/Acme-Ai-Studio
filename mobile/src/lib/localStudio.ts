@@ -239,13 +239,26 @@ export interface ByokSecretPorts {
   clearApiKey(scope: 'image' | 'video'): Promise<void>;
 }
 
-export function createSecureByokKeyStore(secureKv: KeyValueStoreLike): ByokSecretPorts {
+export function createSecureByokKeyStore(secureKv: KeyValueStoreLike): ByokSecretPorts & { kv: KeyValueStoreLike } {
   const keyName = (scope: 'image' | 'video') => 'acme.byok.apikey.' + scope + '.v1';
+  const originKeyName = (scope: 'image' | 'video') => 'acme.byok.apikey.origin.' + scope + '.v1';
   return {
+    kv: secureKv,
     async getApiKey(scope) { return secureKv.getItem(keyName(scope)); },
     async setApiKey(scope, value) { await secureKv.setItem(keyName(scope), value.trim()); },
-    async clearApiKey(scope) { await secureKv.deleteItem(keyName(scope)); },
+    async clearApiKey(scope) {
+      await secureKv.deleteItem(keyName(scope));
+      await secureKv.deleteItem(originKeyName(scope));
+    },
   };
+}
+
+function normalizeOrigin(url: string): string {
+  try { return new URL(url).origin.toLowerCase(); } catch { return url.trim().toLowerCase().replace(/\/+$/, ''); }
+}
+
+function scopedOriginKeyName(scope: 'image' | 'video'): string {
+  return 'acme.byok.apikey.origin.' + scope + '.v1';
 }
 
 /** Infers provider from a Base URL when only baseUrl is present (backward-compatible with older profiles). */
@@ -433,6 +446,12 @@ export function createLocalStudioEngine(deps: {
     return next;
   }
 
+  async function readKeyOrigin(scope: 'image' | 'video'): Promise<string> {
+    const kv = (deps.keys as unknown as { kv?: KeyValueStoreLike }).kv;
+    if (!kv) return '';
+    return (await kv.getItem(scopedOriginKeyName(scope))) || '';
+  }
+
   async function readProfile(kind: 'image' | 'video'): Promise<ByokModelProfile> {
     const raw = await deps.fs.readText('acme.byok.profile.' + kind + '.v1');
     const def = defaultProfile(kind);
@@ -448,12 +467,29 @@ export function createLocalStudioEngine(deps: {
     return p;
   }
 
-  async function getConfig(kind: 'image' | 'video'): Promise<{ profile: ByokModelProfile; apiKey: string; provider: ProviderKind }> {
-    const key = await deps.keys.getApiKey(kind);
-    if (!key || key.trim().length === 0) {
-      throw new Error('请先点「模型接口设置」选择平台并填入 API Key（1 分钟即可配好）');
+  async function getKeyForBaseUrl(kind: 'image' | 'video', targetBaseUrl: string): Promise<string | null> {
+    const saved = await deps.keys.getApiKey(kind);
+    if (!saved || !saved.trim()) return null;
+    const boundOrigin = await readKeyOrigin(kind);
+    // Legacy keys saved before origin binding: only attach them to the profile's current origin.
+    if (!boundOrigin) {
+      const prof = await readProfile(kind);
+      return normalizeOrigin(prof.baseUrl) === normalizeOrigin(targetBaseUrl) ? saved.trim() : null;
     }
+    return boundOrigin === normalizeOrigin(targetBaseUrl) ? saved.trim() : null;
+  }
+
+  async function bindKeyToOrigin(kind: 'image' | 'video', origin: string): Promise<void> {
+    const kv = (deps.keys as unknown as { kv?: KeyValueStoreLike }).kv;
+    if (kv) await kv.setItem(scopedOriginKeyName(kind), origin);
+  }
+
+  async function getConfig(kind: 'image' | 'video'): Promise<{ profile: ByokModelProfile; apiKey: string; provider: ProviderKind }> {
     const profile = await readProfile(kind);
+    const key = await getKeyForBaseUrl(kind, profile.baseUrl);
+    if (!key || key.trim().length === 0) {
+      throw new Error('当前平台地址尚未配置专属 API Key（切换平台或修改域名后需重新粘贴该平台的 Key），请到「模型设置」填写');
+    }
     if (!profile.model.trim()) {
       throw new Error('请先在「模型接口设置」里选择一个模型（可点「拉取模型列表」自动获取）');
     }
@@ -539,6 +575,7 @@ export function createLocalStudioEngine(deps: {
       await deps.fs.writeText('acme.byok.profile.' + kind + '.v1', JSON.stringify(clean, null, 2));
       if (apiKey !== undefined && apiKey.trim().length > 0) {
         await deps.keys.setApiKey(kind, apiKey.trim());
+        await bindKeyToOrigin(kind, normalizeOrigin(clean.baseUrl));
       }
     },
 
@@ -547,8 +584,8 @@ export function createLocalStudioEngine(deps: {
     },
 
     async hasApiKey(kind: 'image' | 'video'): Promise<boolean> {
-      const k = await deps.keys.getApiKey(kind);
-      return Boolean(k && k.length > 0);
+      const prof = await readProfile(kind);
+      return Boolean(await getKeyForBaseUrl(kind, prof.baseUrl));
     },
 
     /**
@@ -563,9 +600,11 @@ export function createLocalStudioEngine(deps: {
       apiKey?: string;
     }): Promise<{ models: string[]; recommended: string[]; rawCount: number }> {
       const profile = await readProfile(input.scope);
-      const apiKey = (input.apiKey && input.apiKey.trim()) || (await deps.keys.getApiKey(input.scope)) || '';
-      if (!apiKey.trim()) throw new Error('请先粘贴并填入 API Key，再拉取模型列表');
       const baseUrl = (input.baseUrl && input.baseUrl.trim()) || profile.baseUrl;
+      const typedKey = (input.apiKey && input.apiKey.trim()) || '';
+      const storedKey = await getKeyForBaseUrl(input.scope, baseUrl);
+      const apiKey = typedKey || storedKey || '';
+      if (!apiKey.trim()) throw new Error('请先粘贴该平台的 API Key，再拉取模型列表（为避免泄露 Key，不会把其他平台的已存 Key 发往新域名）');
       const listUrl = joinApiUrl(baseUrl, '/v1', '/models');
 
       const res = await fetchImpl(listUrl, { method: 'GET', headers: { authorization: 'Bearer ' + apiKey.trim(), accept: 'application/json' } });
@@ -589,10 +628,10 @@ export function createLocalStudioEngine(deps: {
       const scope = input.scope;
       const isRelevant = (id: string): boolean => {
         const m = id.toLowerCase();
-        const isImg = /seedream|dall-e|gpt-image|image|cogview|glm-image|flux|kolors|qwen-image|imagen/.test(m);
-        const isVid = /seedance|video|cogvideox|vidu|sora|hailuo|h3|wan2.*t2[iv]|wanx.*t2[iv]|t2v|i2v|kling/.test(m);
-        if (scope === 'image') return isImg && !isVid;
-        return isVid && !isImg;
+        const isImg = /seedream|dall-e|gpt-image|image|cogview-|glm-image|flux|kolors|qwen-image|imagen/.test(m) || /t2i|i2i/.test(m);
+      const isVid = /seedance|video|cogvideox|vidu|sora|hailuo|wan[0-9.]*-.*t2[iv]|wanx.*t2[iv]|(^|[-_])(t2v|i2v)([-_]|$)|kling|minimax-h3(?!-image)/.test(m) && !isImg;
+        if (scope === 'image') return isImg;
+        return isVid;
       };
       const rec = ids.filter(isRelevant);
       return { models: [...rec, ...ids.filter((id) => !rec.includes(id))], recommended: rec, rawCount: ids.length };

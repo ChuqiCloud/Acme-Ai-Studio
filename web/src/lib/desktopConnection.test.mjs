@@ -70,6 +70,14 @@ test('switching from local to external wipes token and caches BEFORE changing ba
   assert.ok(h.events.includes('clearMedia'));
 });
 
+test('switch refuses to proceed when required disk cache cleanup fails', async () => {
+  const h = makeHarness();
+  h.deps.clearDiskCache = async () => { throw new Error('disk io error'); };
+  await assert.rejects(() => dc.switchDesktopConnection('external', 'https://studio.example.com', h.deps), /磁盘缓存/);
+  assert.equal(h.getBase(), 'http://127.0.0.1:50123', 'baseUrl stays on local server after failed cleanup');
+  assert.equal(h.getToken(), null);
+});
+
 test('saved external mode is respected on relaunch without reusing any local token', async () => {
   const h = makeHarness({ mode: 'external', external_url: 'https://ext.example.com' });
   const r = await dc.bootDesktopConnection(h.deps);

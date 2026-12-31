@@ -69,7 +69,7 @@ export async function wipeDesktopCredentials(deps: DesktopConnectionDeps): Promi
   deps.clearSessionState();
   deps.clearMediaCache();
   deps.clearQueryCache();
-  await deps.clearDiskCache().catch(() => undefined);
+  try { await deps.clearDiskCache(); } catch { throw new Error('清理本机磁盘缓存失败，已中止服务器切换以防旧凭据泄露'); }
 }
 
 /**

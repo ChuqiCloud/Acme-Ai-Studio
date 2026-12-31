@@ -17,7 +17,7 @@ export function createDesktopDeps(queryClient: { clear(): void }): DesktopConnec
     clearSessionState: () => { useStudio.getState().setSession(null); },
     clearMediaCache: () => { mediaCache.clear(); },
     clearQueryCache: () => { queryClient.clear(); },
-    clearDiskCache: async () => { if (desktopAvailable()) await cacheClear().catch(() => undefined); },
+    clearDiskCache: async () => { if (desktopAvailable()) await cacheClear(); },
     selectDesktopMode: (mode, externalUrl) => selectDesktopMode(mode, externalUrl),
     localServerSession,
     desktopModeGet,

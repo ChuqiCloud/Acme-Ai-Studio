@@ -155,6 +155,8 @@ function ProviderScopeCard(props: {
       model: defaultModels[0] ?? '',
       protocol: 'auto',
       imageProtocol: 'auto',
+      keyInput: '',
+      keySaved: false,
       remoteModels: [],
       recommendedModels: [],
       pullingMsg: null,
