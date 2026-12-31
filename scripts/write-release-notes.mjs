@@ -27,7 +27,7 @@ export function buildReleaseNotes({ version, tag, repo, versionCode = 6, certSha
     '',
     '### 本版本亮点',
     '- **全新官方下载站（GitHub Pages）**：https://chuqicloud.github.io/Acme-Ai-Studio/ 实时展示最新签名版本、自动识别 Windows/Android 设备、支持多线路加速切换与实时测速、一键复制链接与手机扫码下载，并提供本地拖入文件 SHA-256 验真工具（纯本地计算不上传）。',
-    '- **桌面端一键在线自动更新**：顶栏新增「更新」按钮，自动从 GitHub Pages 拉取签名清单并用编译内置公钥验证 Ed25519 签名；后台流式下载实时显示进度与速度，强制核对 SHA-256，点「立即重启并安装」自动关闭内置服务端并调用 NSIS 原地覆盖安装、保留全部项目数据并自动启动新版；支持开启「检测到新版本自动下载」。'
+    '- **桌面端一键在线自动更新**：顶栏新增「更新」按钮，自动从 GitHub Pages 拉取签名清单并用编译内置公钥验证 Ed25519 签名；后台流式下载实时显示进度与速度，强制核对 SHA-256，点「立即重启并安装」自动关闭内置服务端并调用 NSIS 原地覆盖安装、保留全部项目数据并自动启动新版；支持开启「检测到新版本自动下载」。',
     '- **Android App 内在线检查与下载安装**：App 内直接验证官方签名清单，无需跳浏览器找链接；支持下载进度显示与加速镜像切换、分块流式 SHA-256 校验，通过内置原生 FileProvider 正确设置 APK MIME 类型调起系统安装界面覆盖升级。',
     '- **预览版序号精准比较**：签名更新清单新增 release_tag 与 Android version_code 字段，两个原生版本号相同的预览版（如 preview.1 与 preview.2）也能准确按序号判断升级与防降级。',
     '- **修复内置服务端与手机远程连接报错**：兼容历史 CRLF/LF 迁移校验和（自动升级为规范 LF 哈希，不改动业务数据），并在桌面「连接与桌面」卡片直接展示内置服务端真实错误原因；修复手机远程连接提示 crypto.getRandomValues must be defined 的问题。',
@@ -45,7 +45,9 @@ export function buildReleaseNotes({ version, tag, repo, versionCode = 6, certSha
     '### 包含产物',
     '- **Android 手机 App**（包名 com.mryunqi.acmeaistudio）：`' + apkName + '`（版本 `' + version + '`，`versionCode=' + versionCode + '`），已用固定 release keystore 签名（沿用 `v0.2.0-preview.1` 同一把签名，可直接覆盖安装）。',
     '- **Windows 桌面工作台（内置服务端）**：`' + exeName + '`（Tauri 2 NSIS 安装包，编译时已固定更新验签公钥，可直接覆盖安装）。',
-    '- **桌面更新签名清单**：`update-manifest.json` + `update-manifest.json.minisig`（桌面端更新离线导入验签用）。',
+    '- **官方下载站与在线更新签名清单**：https://chuqicloud.github.io/Acme-Ai-Studio/ ，以及 `update-manifest.json` + `update-manifest.json.minisig`（同时供桌面端与 Android App 内在线验签更新，以及官网本地验真使用）。',
+    '- **首次升级提示**：0.2.4 及更早版本尚未内置「在线一键下载安装」逻辑，请先从上方官网下载 0.2.5 安装包手动覆盖安装一次（保留全部本地数据与配置）；升级到 0.2.5 后，后续版本即可直接在 App 内一键完成在线更新。',
+
     '- **SHA256SUMS.txt**：全部发布文件的 SHA-256 校验值。',
     '',
     '### Android 签名证书指纹（SHA-256）',
