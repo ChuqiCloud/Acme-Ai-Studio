@@ -7,7 +7,7 @@ import { hashPassword } from '../dist/domain/identity.js';
 import { createChannel, listCapabilities } from '../dist/domain/channels.js';
 import { createProject } from '../dist/domain/projects.js';
 import { setProjectPolicy } from '../dist/domain/egress.js';
-import { createConversation, createTurn, getPlanningConfig } from '../dist/domain/conversations.js';
+import { createConversation, createTurn, getPlanningConfig, updatePlanningConfig } from '../dist/domain/conversations.js';
 import {
   STUDIO_TOOL_CATALOG, createActionRequest, decideActionRequest, executeWriteTool,
   listActionRequests, readSkillDocuments, runPaidGeneration,
@@ -360,6 +360,7 @@ test('runDelegatedTextModel calls OpenAI-compatible child model via SSE with in-
       const admin = await makeUser(db, 'admin', 'dlg-admin');
       const proj = await createProject(db, admin, { name: '委派项目', template: 'comic_drama', aspect: '16:9' });
       const conv = await createConversation(db, admin, { projectId: proj.id, title: '委派' });
+      await updatePlanningConfig(db, admin, { conversationCostLimitMinor: 5000, turnCostLimitMinor: 1000 });
       const ch = await createChannel(db, admin, box, {
         name: '子模型渠道', protocol: 'openai_compatible', baseUrl: 'internal://127.0.0.1:' + port + '/v1', region: 'cn',
         concurrencyLimit: 1, rateLimitPerMinute: 60, apiKey: secret,
@@ -397,6 +398,9 @@ test('runDelegatedTextModel calls OpenAI-compatible child model via SSE with in-
         runDelegatedTextModel(db, box, admin, conv.id, { modelId: 'ext-llm', channelId: extCh.id, prompt: 'x' }),
         (err) => err.details?.code === 'EGRESS_BLOCKED' || err.code === 'FORBIDDEN',
       );
+      // Meanwhile the internal:// child model on 127.0.0.1 IS allowed under internal_only.
+      const allowedInternal = await runDelegatedTextModel(db, box, admin, conv.id, { modelId: 'child-llm', channelId: ch.id, prompt: '内网渠道仍可用' });
+      assert.equal(allowedInternal.text, '子模型结论：建议强化悬念');
     });
   } finally {
     await new Promise((resolve) => server.close(resolve));

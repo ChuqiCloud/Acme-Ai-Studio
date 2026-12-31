@@ -311,7 +311,7 @@ export async function executeWriteTool(
   if (toolName === 'create_shots') {
     if (!Array.isArray(args.shots) || args.shots.length === 0) throw new DomainError('VALIDATION_FAILED', 'shots 数组不能为空');
     if (args.shots.length > 100) throw new DomainError('VALIDATION_FAILED', '单次最多创建 100 个分镜');
-    const episodeIdRaw = strOf(args.episodeId, 100) ?? conv.episodeId;
+    const episodeIdRaw = await resolveEpisodeId(db, projectId, strOf(args.episodeId, 100) ?? conv.episodeId ?? undefined);
     const existingShots = await listShots(db, projectId, {});
     let nextNo = existingShots.reduce((m, s) => Math.max(m, s.shotNo), 0) + 1;
     const created: Array<{ shotId: string; shotNo: number; title: string; lockVersion: number }> = [];

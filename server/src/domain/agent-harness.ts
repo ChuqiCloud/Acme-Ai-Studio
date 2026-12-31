@@ -1168,7 +1168,9 @@ export async function buildScreenplayFlowCard(
       ? allRevisions.filter((r) => r.episodeId === episode.id)
       : allRevisions;
   const targetRevision = revisions.length > 0 ? revisions[revisions.length - 1]! : null;
-  const shots = await listShots(db, projectId, episode?.id ? { episodeId: episode.id } : {});
+  const shots = episode
+    ? (await listShots(db, projectId, {})).filter((s) => s.episodeId === episode.id || s.episodeId === null)
+    : await listShots(db, projectId, {});
   const assets = await listAssets(db, projectId);
   const latestCut = await getLatestCutRevision(db, projectId);
   const renders = (await listRenders(db, actor, projectId)).renders;
