@@ -28,7 +28,8 @@ import { onTablistKeyDown } from './lib/tablist';
 import { mediaCache } from './lib/mediaCache';
 import type { Conversation, PlanningEnvelope, Project } from './lib/types';
 import { DesktopOnlineUpdateButton } from './components/UpdateNotifier';
-import { AppLogo } from './components/AppLogo';
+import wordmarkLight from './assets/wordmark-light.svg';
+import wordmarkDark from './assets/wordmark-dark.svg';
 
 /**
  * Normal-mode studio shell: project → conversation → chat, with the plan/quote card beside it.
@@ -277,7 +278,7 @@ export function App(): JSX.Element {
       <>
       <div className="shell homeshell">
         <header className="topbar">
-          <div className="brand"><AppLogo size={26} radius={7} />Acme AI Studio</div>
+          <div className="brand"><img src={theme === "dark" ? wordmarkDark : wordmarkLight} alt="Acme AI Studio" style={{ height: 24, width: "auto", display: "block" }} /></div>
           <span className="mode">项目首页</span>
           <span className="spacer" />
           <span className="who" title={session.user.displayName}>{session.user.displayName}</span>
@@ -333,7 +334,7 @@ export function App(): JSX.Element {
     <>
     <div className="shell">
       <header className="topbar">
-        <div className="brand"><AppLogo size={26} radius={7} />Acme AI Studio</div>
+        <div className="brand"><img src={theme === "dark" ? wordmarkDark : wordmarkLight} alt="Acme AI Studio" style={{ height: 24, width: "auto", display: "block" }} /></div>
         <span className="mode">工作台</span>
         {project !== undefined || isAdmin ? (
           <span className="modeswitch" role="tablist" aria-label="工作区面板" onKeyDown={onTablistKeyDown}>

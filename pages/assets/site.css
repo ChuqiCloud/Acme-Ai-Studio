@@ -50,6 +50,7 @@ code { font-family: var(--font-mono); }
 .brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 650; font-size: 16px; letter-spacing: -0.01em; }
 .brand-mark { display: inline-flex; }
 .brand-mark img { display: block; border-radius: 7px; }
+.brand-wordmark { display: block; height: 28px; width: auto; }
 .navlinks { display: flex; gap: 28px; font-size: 14px; color: var(--ink-2); }
 .navlinks a:hover { color: var(--ink); }
 .gh-link {
@@ -515,6 +516,7 @@ code { font-family: var(--font-mono); }
   .topnav { padding: 12px 18px; gap: 12px; }
   .navlinks { display: none; }
   .brand-name { font-size: 15px; }
+  .brand-wordmark { height: 24px; }
   .hero-inner { padding: 36px 18px 52px; }
   .hero-title { font-size: 40px; }
   .hero-sub { font-size: 18px; }

@@ -1,7 +1,8 @@
 import { useState, type FormEvent, type JSX } from 'react';
 import { api, ApiError } from '../lib/api';
 import { useStudio } from '../state/store';
-import { AppLogo } from './AppLogo';
+import wordmarkLight from '../assets/wordmark-light.svg';
+import wordmarkDark from '../assets/wordmark-dark.svg';
 
 /**
  * One sign-in surface for both entry paths: an existing install logs in, an empty install creates
@@ -36,9 +37,7 @@ export function Login(): JSX.Element {
   return (
     <main className="auth">
       <form className="authcard" onSubmit={submit}>
-        <div className="brand big" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <AppLogo size={34} radius={9} />Acme AI Studio
-        </div>
+        <div className="brand big" style={{ display: "flex", alignItems: "center" }}><img src={(() => { try { return window.localStorage.getItem("acme.ui.theme") === "light" ? wordmarkLight : wordmarkDark; } catch { return wordmarkDark; } })()} alt="Acme AI Studio" style={{ height: 32, width: "auto", display: "block" }} /></div>
         <p className="hint">
           {mode === 'login' ? '使用工作台账号进入“普通模式”对话。' : '初始化实例的第一个管理员账号。'}
         </p>
