@@ -666,3 +666,17 @@ input[type="checkbox"] { min-height: 0; width: 15px; height: 15px; accent-color:
 .mh-brain-main h2 { font-size: 18px; margin: 2px 0 4px; }
 .mh-brain-main p { font-size: 13px; }
 .mh-brain-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+
+.brand-logo { box-shadow: 0 2px 8px rgba(8, 15, 35, 0.18), inset 0 1px 0 rgba(255,255,255,0.22); }
+.mh-brain-left { display: flex; align-items: center; gap: 14px; min-width: 0; flex: 1 1 320px; }
+.mh-preset-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.mh-preset-head b { min-width: 0; overflow-wrap: anywhere; }
+.mh-preset-card { position: relative; }
+.mh-model-brand { display: inline-flex; align-items: center; gap: 9px; min-width: 0; }
+.mh-platform-line { display: inline-flex; align-items: center; gap: 6px; }
+.mh-mchip { display: inline-flex; align-items: center; gap: 6px; }
+.mh-sel-tag .brand-logo { margin-left: 2px; }
+.mh-provider-title { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; }
+.cp-cand-chip { display: inline-flex; align-items: center; gap: 7px; }
+.cp-confirm-head { justify-content: flex-start; }
+.cp-confirm-head .chip { margin-left: auto; }

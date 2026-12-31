@@ -2,6 +2,7 @@ import { useMemo, useState, type JSX } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../lib/api';
 import { ModelProfilePanel } from './ModelProfilePanel';
+import { BrandLogo, brandFromChannel, brandFromModelId, type BrandKey } from './BrandLogo';
 import { shortTime } from '../lib/format';
 import {
   CAPABILITY_STATUS_LABEL, caseCounts, comboStatusLabel, contractSummary,
@@ -15,6 +16,11 @@ import {
 import type {
   Capability, CapabilityStatus, Channel, ContractComboStatus, ContractMatrixRow, ContractRun,
 } from '../lib/types';
+
+function presetBrandOf(p: ModelProviderPreset): BrandKey {
+  if (p.id === 'ark') return 'ark';
+  return brandFromChannel(p.label, p.baseUrl, null);
+}
 
 function errorText(error: unknown): string {
   if (error instanceof ApiError) {
@@ -486,7 +492,9 @@ export function CapabilityCatalog(): JSX.Element {
       </div>
 
       <section className="mh-card mh-brain-card" aria-label="对话 Agent 大脑模型">
-        <div className="mh-brain-main">
+        <div className="mh-brain-left">
+          <BrandLogo brand={planningConfigs.data?.config.modelId ? brandFromModelId(planningConfigs.data.config.modelId) : 'acme'} size={46} rounded={13} />
+          <div className="mh-brain-main">
           <span className="mh-eyebrow">对话 Chat 智能大脑</span>
           <h2>{planningConfigs.data?.config.modelId ? planningConfigs.data.config.modelId : '尚未配置对话文本模型'}</h2>
           <p className="muted">
@@ -494,6 +502,7 @@ export function CapabilityCatalog(): JSX.Element {
               ? '驱动工作台「对话」框的智能 Agent（支持剧本/分镜/资产全流程操作与工具调用）。'
               : '还没有设置驱动「对话」框的文本模型（如 DeepSeek、豆包 Pro、Qwen、GLM、GPT-4o 等）。选择平台里已有的模型或添加文本模型即可启用。'}
           </p>
+          </div>
         </div>
         <div className="mh-brain-actions">
           {planningConfigs.data?.config.modelId ? (
@@ -516,6 +525,7 @@ export function CapabilityCatalog(): JSX.Element {
                   disabled={busy !== null || !c.hasKey}
                   onClick={() => void applyBrain(c.channelId, c.modelId)}
                 >
+                  <BrandLogo brand={brandFromModelId(c.modelId)} size={20} rounded={6} />
                   {c.channelName} / <b>{c.modelId}</b>{c.alreadyConfigured ? '（当前大脑）' : !c.hasKey ? '（缺 Key）' : ''}
                 </button>
               ))}
@@ -572,7 +582,10 @@ export function CapabilityCatalog(): JSX.Element {
                       aria-pressed={presetId === p.id}
                       onClick={() => pickPreset(p.id)}
                     >
-                      <b>{p.label}</b>
+                      <span className="mh-preset-head">
+                        <BrandLogo brand={presetBrandOf(p)} size={34} rounded={9} />
+                        <b>{p.label}</b>
+                      </span>
                       <small>{p.hint}</small>
                     </button>
                   ))}
@@ -598,7 +611,7 @@ export function CapabilityCatalog(): JSX.Element {
           </div>
 
           <div className="mh-step">
-            <div className="mh-stephead"><span className="mh-stepnum">2</span><b>填入 API Key</b>
+            <div className="mh-stephead"><span className="mh-stepnum">2</span><BrandLogo brand={wizardSource === 'existing' && activeWizChannel ? brandFromChannel(activeWizChannel.name, activeWizChannel.baseUrl, activeWizChannel.protocol) : presetBrandOf(preset)} size={26} rounded={7} /><b>填入 API Key</b>
               {activeWizChannel && wizardHasExistingKey && !wizKey ? <span className="chip ok">已保存密钥 {activeWizChannel.keyMaskedHint ?? ''}</span> : null}
             </div>
             <div className="mh-formrow">
@@ -636,6 +649,7 @@ export function CapabilityCatalog(): JSX.Element {
                     <div className="mh-chips">
                       {pulledGroups.image.slice(0, 60).map((m) => (
                         <button key={m} type="button" className={'mh-mchip img' + (selectedModels.includes(m) ? ' selected' : '')} onClick={() => toggleModelPick(m)} aria-pressed={selectedModels.includes(m)}>
+                          <BrandLogo brand={brandFromModelId(m)} size={20} rounded={5} />
                           {selectedModels.includes(m) ? '✓ ' : ''}{m}
                         </button>
                       ))}
@@ -648,6 +662,7 @@ export function CapabilityCatalog(): JSX.Element {
                     <div className="mh-chips">
                       {pulledGroups.video.slice(0, 60).map((m) => (
                         <button key={m} type="button" className={'mh-mchip vid' + (selectedModels.includes(m) ? ' selected' : '')} onClick={() => toggleModelPick(m)} aria-pressed={selectedModels.includes(m)}>
+                          <BrandLogo brand={brandFromModelId(m)} size={20} rounded={5} />
                           {selectedModels.includes(m) ? '✓ ' : ''}{m}
                         </button>
                       ))}
@@ -660,6 +675,7 @@ export function CapabilityCatalog(): JSX.Element {
                     <div className="mh-chips">
                       {pulledGroups.text.slice(0, 40).map((m) => (
                         <button key={m} type="button" className={'mh-mchip txt' + (selectedModels.includes(m) ? ' selected' : '')} onClick={() => toggleModelPick(m)} aria-pressed={selectedModels.includes(m)}>
+                          <BrandLogo brand={brandFromModelId(m)} size={20} rounded={5} />
                           {selectedModels.includes(m) ? '✓ ' : ''}{m}
                         </button>
                       ))}
@@ -715,6 +731,7 @@ export function CapabilityCatalog(): JSX.Element {
                         title="点击在 图像 / 视频 / 文本 之间切换"
                         onClick={() => setModelKindOverrides((prev) => ({ ...prev, [m]: cycleFamily(familyOf(m)) }))}
                       >{nextFamilyLabel(familyOf(m))}</button>
+                      <BrandLogo brand={brandFromModelId(m)} size={18} rounded={5} />
                       {m}
                       <button type="button" className="mh-tagx" aria-label={'移除 ' + m} onClick={() => setSelectedModels((p) => p.filter((x) => x !== m))}>×</button>
                     </span>
@@ -786,12 +803,15 @@ export function CapabilityCatalog(): JSX.Element {
               return (
                 <article key={group.modelId + '::' + group.caps[0]?.channelId} className={'mh-model-card' + (allEnabled ? '' : ' is-off')}>
                   <div className="mh-model-top">
-                    <span className={'mh-family-badge ' + (video ? 'vid' : isTextCap ? 'txt' : 'img')}>{video ? '视频生成' : isTextCap ? '对话文本' : '图像生成'}</span>
+                    <div className="mh-model-brand">
+                      <BrandLogo brand={brandFromModelId(group.modelId)} size={38} rounded={10} />
+                      <span className={'mh-family-badge ' + (video ? 'vid' : isTextCap ? 'txt' : 'img')}>{video ? '视频生成' : isTextCap ? '对话文本' : '图像生成'}</span>
+                    </div>
                     <span className={allEnabled ? 'chip ok' : 'chip neutral'}>{allEnabled ? '已启用' : '已停用'}</span>
                   </div>
                   <h3 className="mh-model-title" title={group.modelId}>{group.modelId}</h3>
                   <div className="mh-model-meta">
-                    <span>平台：{group.channel?.name ?? '未知渠道'}</span>
+                    <span className="mh-platform-line"><BrandLogo brand={brandFromChannel(group.channel?.name, group.channel?.baseUrl, group.channel?.protocol)} size={16} rounded={4} />平台：{group.channel?.name ?? '未知渠道'}</span>
                     <span>密钥：{group.channel?.keyRef && group.channel.keyStatus !== 'disabled' ? (group.channel.keyMaskedHint ?? '已保存') : '未配置'}</span>
                   </div>
                   {video && !workerVideoOk ? <p className="mh-warnline">该协议电脑 Worker 暂不支持视频后台执行</p> : null}
@@ -848,9 +868,12 @@ export function CapabilityCatalog(): JSX.Element {
               return (
                 <article key={ch.id} className="mh-card mh-provider-card">
                   <div className="mh-provider-head">
-                    <div>
-                      <h3>{ch.name}</h3>
-                      <p className="muted">{protocolLabel(ch.protocol)} · 区域 {ch.region} · 并发 {ch.concurrencyLimit} / 每分钟 {ch.rateLimitPerMinute} 次</p>
+                    <div className="mh-provider-title">
+                      <BrandLogo brand={brandFromChannel(ch.name, ch.baseUrl, ch.protocol)} size={42} rounded={11} />
+                      <div>
+                        <h3>{ch.name}</h3>
+                        <p className="muted">{protocolLabel(ch.protocol)} · 区域 {ch.region} · 并发 {ch.concurrencyLimit} / 每分钟 {ch.rateLimitPerMinute} 次</p>
+                      </div>
                     </div>
                     <div className="mh-ch-status">
                       <span className={ch.status === 'active' ? 'chip ok' : 'chip warn'}>{ch.status === 'active' ? '运行中' : '已停用'}</span>

@@ -144,7 +144,7 @@ function posInt(v: unknown, fallback: number): number {
   return typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.round(v) : fallback;
 }
 
-async function resolveEpisodeId(db: DbExecutor, projectId: string, explicit?: string): Promise<string> {
+async function resolveEpisodeId(db: Database, projectId: string, explicit?: string): Promise<string> {
   if (explicit) {
     const rows = await db.query<{ id: string }>('SELECT id FROM episode WHERE id = ? AND project_id = ?', [explicit, projectId]);
     if (!rows.rows[0]) throw new DomainError('NOT_FOUND', '剧集不存在于当前项目', { episodeId: explicit });
@@ -173,9 +173,8 @@ async function enforceLocksOnParagraphs(
     listLockedFactsInternal(db, projectId),
   ]);
   const locks = locksAsInput(spans, facts);
-  // Locked facts must still be present somewhere in the new script when they existed before.
-  const factDiffs = checkLockedFacts(locks.facts, locks.facts.map((f) => ({ label: f.label, value: f.value })));
-  void factDiffs;
+  // Locked facts and locked spans must still be present verbatim somewhere in the new script.
+  void checkLockedFacts;
   const fullText = paragraphs.map((p) => p.text).join('\n');
   for (const f of locks.facts) {
     if (f.value && !fullText.includes(f.value)) {
@@ -243,7 +242,7 @@ export async function executeWriteTool(
     }
     if (texts.length === 0 && typeof args.text === 'string' && args.text.trim()) {
       texts = args.text.split(/\n\s*\n/).map((s) => s.trim()).filter(Boolean);
-      if (texts.length === 1 && texts[0].length > 1200) texts = args.text.split(/\n+/).map((s) => s.trim()).filter(Boolean);
+      if (texts.length === 1 && (texts[0]?.length ?? 0) > 1200) texts = args.text.split(/\n+/).map((s) => s.trim()).filter(Boolean);
     }
     if (texts.length === 0) throw new DomainError('VALIDATION_FAILED', 'paragraphs 或 text 不能为空');
     const episodeId = await resolveEpisodeId(db, projectId, strOf(args.episodeId, 100) ?? conv.episodeId ?? undefined);

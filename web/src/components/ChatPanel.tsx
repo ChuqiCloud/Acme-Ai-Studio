@@ -5,6 +5,7 @@ import { shortTime } from '../lib/format';
 import { useConversationEvents, useMessages } from '../lib/useConversation';
 import type { AgentActionRequest, PlanningEnvelope, Turn } from '../lib/types';
 import { createChatClientIdStore } from '../lib/chatClientId';
+import { BrandLogo, brandFromModelId } from './BrandLogo';
 
 interface ChatPanelProps {
   conversationId: string;
@@ -246,6 +247,7 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
       {/* Brain status bar */}
       <div className={'cp-brainbar' + (closed ? ' is-off' : '')}>
         <div className="cp-brain-left">
+          <BrandLogo brand={brainModelId ? brandFromModelId(brainModelId) : 'acme'} size={32} rounded={9} />
           <span className={'cp-brain-dot' + (closed ? ' off' : '')} aria-hidden="true" />
           <div className="cp-brain-text">
             {brainModelId ? (
@@ -299,7 +301,7 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
                       className={'cp-cand-chip' + (c.alreadyConfigured ? ' on' : '')}
                       disabled={selectBrainMutation.isPending}
                       onClick={() => selectBrainMutation.mutate({ channelId: c.channelId, modelId: c.modelId })}
-                    >{c.modelId} <small>（{c.channelName}）</small></button>
+                    ><BrandLogo brand={brandFromModelId(c.modelId)} size={20} rounded={6} /><span>{c.modelId}</span> <small>（{c.channelName}）</small></button>
                   ))}
                 </div>
               ) : (
@@ -463,6 +465,7 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
             {pendingActions.map((a) => (
               <div key={a.id} className="cp-confirm-card">
                 <div className="cp-confirm-head">
+                  <BrandLogo brand={brandFromModelId(String(a.args.modelId ?? a.title))} size={28} rounded={8} />
                   <b>{a.title}</b>
                   <span className={a.status === 'executing' ? 'chip warn' : 'chip ok'}>{toolStatusText(a.status)}</span>
                 </div>
@@ -481,9 +484,6 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
                     disabled={decideMutation.isPending || a.status === 'executing'}
                     onClick={() => decideMutation.mutate({ actionId: a.id, decision: 'cancel' })}
                   >取消</button>
-                  {onOpenPanel && a.status === 'executed' ? (
-                    <button type="button" className="link" onClick={() => onOpenPanel('pro')}>去专业模式查看</button>
-                  ) : null}
                 </div>
               </div>
             ))}
