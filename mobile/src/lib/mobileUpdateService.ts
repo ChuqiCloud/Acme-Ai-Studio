@@ -222,7 +222,8 @@ export async function downloadAndVerifyMobileApk(
   const dest = new File(dir, destName);
   const mirrorUrls = buildMobileMirrorUrls(candidate.url);
   // Official first unless user explicitly picked mirror-priority; mirrors appended only for transport failure.
-  const urls = preferMirrors ? [...mirrorUrls.slice(1), mirrorUrls[0]] : mirrorUrls;
+  const primaryUrl = mirrorUrls[0] ?? candidate.url;
+  const urls = preferMirrors ? [...mirrorUrls.slice(1), primaryUrl] : [primaryUrl, ...mirrorUrls.slice(1)];
 
   // If we already downloaded and verified this exact APK earlier, reuse it after hash check.
   if (dest.exists && dest.size === candidate.size) {
