@@ -7,7 +7,7 @@
  * itself: it opens the operator-provided download URL. Android release APKs are signed in CI
  * with a fixed keystore from GitHub Secrets (applicationId com.mryunqi.acmeaistudio).
  */
-export const APP_VERSION = '0.2.2';
+export const APP_VERSION = '0.2.3';
 
 export interface ClientChannelPolicy {
   minVersion?: string;

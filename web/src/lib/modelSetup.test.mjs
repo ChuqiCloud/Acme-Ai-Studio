@@ -1,0 +1,44 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+import { transform } from 'esbuild';
+
+const root = fileURLToPath(new URL('../../', import.meta.url));
+const src = readFileSync(join(root, 'src', 'lib', 'modelSetup.ts'), 'utf8');
+const out = await transform(src, { loader: 'ts', format: 'esm', target: 'es2022' });
+const dir = mkdtempSync(join(tmpdir(), 'model-setup-test-'));
+const f = join(dir, 'modelSetup.mjs');
+writeFileSync(f, out.code, 'utf8');
+process.on('exit', () => rmSync(dir, { recursive: true, force: true }));
+const ms = await import(pathToFileURL(f).href);
+
+test('Ark preset maps video to ark_video and image to openai_compatible (both backed by real Worker adapters)', () => {
+  assert.equal(ms.resolveBackendChannelProtocol('ark', 'image', ms.getModelPreset('ark').baseUrl), 'openai_compatible');
+  assert.equal(ms.resolveBackendChannelProtocol('ark', 'video', ms.getModelPreset('ark').baseUrl), 'ark_video');
+  assert.equal(ms.resolveBackendChannelProtocol('custom', 'video', 'https://ark.cn-beijing.volces.com/api/v3'), 'ark_video');
+});
+
+test('capability blueprint grants image tokens + sizes and routeId matching route_classification lookup', () => {
+  const bp = ms.buildCapabilityBlueprint('doubao-seedream-4-5-251128', 'https://ark.cn-beijing.volces.com/api/v3', '2026-12-31T00:00:00.000Z');
+  assert.equal(bp.operation, 'image.generate');
+  assert.equal(bp.status, 'enabled');
+  assert.ok(bp.passedTests.includes('text_to_image'));
+  assert.ok(bp.passedTests.includes('param:size'));
+  assert.ok(Array.isArray(bp.limits.sizes) && bp.limits.sizes.length > 0);
+  assert.equal(bp.routeId, 'doubao-seedream-4-5-251128:default:image.generate');
+  assert.equal(bp.family, 'image');
+
+  const vid = ms.buildCapabilityBlueprint('doubao-seedance-1-5-pro-251215', 'https://ark.cn-beijing.volces.com/api/v3');
+  assert.equal(vid.operation, 'video.generate');
+  assert.equal(vid.family, 'video');
+});
+
+test('model name family classification avoids misclassifying wan image or H3 image as video', () => {
+  assert.equal(ms.isVideoModelName('wan2.6-t2i'), false);
+  assert.equal(ms.isVideoModelName('MiniMax-H3-Image'), false);
+  assert.equal(ms.isVideoModelName('doubao-seedance-1-5-pro'), true);
+  assert.equal(ms.isVideoModelName('grok-imagine-video'), true);
+});

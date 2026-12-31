@@ -3,17 +3,17 @@
     "name": "Acme AI Studio",
     "slug": "acme-ai-studio",
     "scheme": "acme-studio",
-    "version": "0.2.2",
+    "version": "0.2.3",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.mryunqi.acmeaistudio",
-      "buildNumber": "3"
+      "buildNumber": "4"
     },
     "android": {
       "package": "com.mryunqi.acmeaistudio",
-      "versionCode": 3
+      "versionCode": 4
     },
     "plugins": [
       "expo-secure-store",

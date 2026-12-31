@@ -56,6 +56,14 @@ export function App(): JSX.Element {
   const [desktop] = useState<boolean>(() => desktopAvailable());
   const [update, setUpdate] = useState<UpdateAssessment | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState<boolean>(false);
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    try { return window.localStorage.getItem('acme.ui.theme') === 'light' ? 'light' : 'dark'; } catch { return 'dark'; }
+  });
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try { window.localStorage.setItem('acme.ui.theme', theme); } catch { /* ignore */ }
+  }, [theme]);
+  const toggleTheme = (): void => setTheme((t) => (t === 'dark' ? 'light' : 'dark'));
 
   // P4-05 credential revocation: a 401 on a request that used the current token means the session
   // was revoked server-side. Drop local state so the shell lands on the login form, clear cached
@@ -270,9 +278,10 @@ export function App(): JSX.Element {
           <div className="brand"><span className="mark" aria-hidden="true" />Acme AI Studio</div>
           <span className="mode">项目首页</span>
           <span className="spacer" />
-          <span className="who">{session.user.displayName}</span>
+          <span className="who" title={session.user.displayName}>{session.user.displayName}</span>
+          <button className="flat topbar-theme" type="button" onClick={toggleTheme} title="切换深色/浅色外观">{theme === 'dark' ? '☀ 浅色' : '☾ 深色'}</button>
           {isAdmin ? (
-            <button className="flat" type="button" onClick={() => { setPanel('catalog'); setView('studio'); }}>能力目录</button>
+            <button className="flat" type="button" onClick={() => { setPanel('catalog'); setView('studio'); }}>模型配置</button>
           ) : null}
           {desktop ? (
             <button className="flat" type="button" onClick={() => { setPanel('desktop'); setView('studio'); }}>连接与桌面</button>
@@ -322,7 +331,7 @@ export function App(): JSX.Element {
     <div className="shell">
       <header className="topbar">
         <div className="brand"><span className="mark" aria-hidden="true" />Acme AI Studio</div>
-        <span className="mode">普通模式</span>
+        <span className="mode">工作台</span>
         {project !== undefined || isAdmin ? (
           <span className="modeswitch" role="tablist" aria-label="工作区面板" onKeyDown={onTablistKeyDown}>
             {project === undefined ? null : (
@@ -335,31 +344,34 @@ export function App(): JSX.Element {
                 {panelTab('cut', '粗剪')}
               </>
             )}
-            {desktop ? panelTab('desktop', '桌面端') : null}
-            {isAdmin ? panelTab('catalog', '能力目录') : null}
+            {isAdmin ? panelTab('catalog', '模型配置') : null}
+            {desktop ? panelTab('desktop', '连接与桌面') : null}
             {isAdmin ? panelTab('ops', '运维基线') : null}
           </span>
         ) : null}
-        {project === undefined ? null : (
-          <span className="project">
-            {project.name}
-            <small>{project.role} · 参考预算 {money(project.budgetLimit)}</small>
-          </span>
-        )}
         <span className="spacer" />
         {budget.data === undefined ? null : (
-          <span className="budgetchip" title="预算统计参考（仅统计费用，不限制生成）：剩余参考 / 预算参考">
-            剩余参考 <b>{money(budget.data.available)}</b>
-            <small>参考预算 {money(budget.data.budgetLimit)}</small>
+          <span className="budgetchip" title={"当前项目：" + (project?.name ?? "") + "（预算仅作费用统计参考）"}>
+            参考剩余 <b>{money(budget.data.available)}</b>
+            <small>预算 {money(budget.data.budgetLimit)}</small>
           </span>
         )}
         <button className="flat" type="button" onClick={() => { setView('home'); setNotice(null); }}>项目首页</button>
         <button className="flat" type="button" onClick={() => setPairingOpen(true)}>手机配对</button>
-        <span className="who">{session.user.displayName}</span>
+        <button className="flat topbar-theme" type="button" onClick={toggleTheme} title="切换深色/浅色外观">{theme === 'dark' ? '☀ 浅色' : '☾ 深色'}</button>
+        <span className="who" title={session.user.displayName}>{session.user.displayName}</span>
         <button className="flat" type="button" onClick={() => void signOut()}>退出</button>
       </header>
 
       <aside className="rail" aria-label="项目与对话">
+        <button
+          type="button"
+          className={"rail-model-entry" + (panel === 'catalog' ? " on" : "")}
+          onClick={() => { setPanel('catalog'); setView('studio'); }}
+        >
+          <span className="rme-icon" aria-hidden="true">⚡</span>
+          <span className="rme-text"><b>模型与密钥配置</b><small>平台接入 · API Key · 添加模型</small></span>
+        </button>
         <div className="railhead">
           <b>项目</b>
           <button className="icon" type="button" title="刷新" onClick={() => void projects.refetch()}>↻</button>

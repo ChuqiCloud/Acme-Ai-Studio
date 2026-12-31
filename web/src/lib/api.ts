@@ -460,8 +460,28 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
     return request<Channel>('/v1/admin/channels', { method: 'POST', body: input });
   },
 
-  async patchChannel(channelId: string, input: { name?: string; baseUrl?: string; region?: string; status?: 'active' | 'disabled'; concurrencyLimit?: number; rateLimitPerMinute?: number }): Promise<Channel> {
+  async patchChannel(channelId: string, input: { name?: string; baseUrl?: string; protocol?: string; region?: string; status?: 'active' | 'disabled'; concurrencyLimit?: number; rateLimitPerMinute?: number }): Promise<Channel> {
     return request<Channel>('/v1/admin/channels/' + channelId, { method: 'PATCH', body: input });
+  },
+
+  async setChannelKey(channelId: string, input: { secret: string; label?: string }): Promise<{ key: { id: string; maskedHint: string; status: string }; channel: Channel }> {
+    return request('/v1/admin/channels/' + channelId + '/keys', { method: 'POST', body: input });
+  },
+
+  async rotateChannelKey(channelId: string, input: { secret: string; label?: string; note?: string }): Promise<{ key: { id: string; maskedHint: string; status: string }; channel: Channel }> {
+    return request('/v1/admin/channels/' + channelId + '/keys/rotate', { method: 'POST', body: input });
+  },
+
+  async discoverChannelModels(input: { channelId?: string; baseUrl?: string; apiKey?: string }): Promise<{ models: Array<{ id: string; family: 'image' | 'video' | 'text' | 'other'; label: string }>; imageCount: number; videoCount: number; endpoint: string }> {
+    return request('/v1/admin/channel-models/discover', { method: 'POST', body: input });
+  },
+
+  async createRouteClassification(input: { routeId: string; channelId: string; region: string }): Promise<{ id: string; routeId: string }> {
+    return request('/v1/admin/route-classifications', { method: 'POST', body: input });
+  },
+
+  async listRouteClassifications(channelId?: string): Promise<{ classifications: Array<{ id: string; routeId: string; channelId: string; region: string }> }> {
+    return request('/v1/admin/route-classifications' + query({ channelId }));
   },
 
   async capabilities(channelId?: string, status?: CapabilityStatus): Promise<{ capabilities: Capability[] }> {

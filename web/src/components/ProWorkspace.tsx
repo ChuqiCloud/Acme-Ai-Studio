@@ -281,7 +281,7 @@ function ParamPanel({ projectId, shot, onDone }: { projectId: string; shot: ProS
       </div>
       {routes.isLoading ? <p className="hint">正在读取已通过验证的生成路由…</p> : null}
       {routes.data !== undefined && matching.length === 0 ? (
-        <p className="hint">当前没有通过真实验证的「{operation === 'image.generate' ? '文生图' : '图生图'}」路由，管理员在能力目录通过契约测试后才会出现。</p>
+        <p className="hint">当前没有通过真实验证的「{operation === 'image.generate' ? '文生图' : '图生图'}」路由，管理员在顶栏「模型配置」添加并启用该模型后才会出现。</p>
       ) : null}
       {matching.length > 0 ? (
         <>

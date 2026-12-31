@@ -29,6 +29,7 @@ import {
   type UpdateChannelInput,
 } from '../domain/channels.js';
 import { MODEL_PROFILE_KIND_OPTIONS, resolveModelProfile } from '../domain/model-profiles.js';
+import { discoverChannelModels } from '../domain/model-discovery.js';
 
 function bodyObject(value: unknown): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -159,6 +160,16 @@ export function registerChannelRoutes(app: FastifyInstance, database: Database, 
     });
     reply.code(201);
     return result;
+  });
+
+  app.post('/v1/admin/channel-models/discover', async (request) => {
+    requireInstanceAdmin(requireActor(request));
+    const body = optBody(request.body);
+    return discoverChannelModels(database, secretBox, {
+      ...(typeof body.channelId === 'string' && body.channelId.trim() ? { channelId: body.channelId.trim() } : {}),
+      ...(typeof body.baseUrl === 'string' && body.baseUrl.trim() ? { baseUrl: body.baseUrl.trim() } : {}),
+      ...(typeof body.apiKey === 'string' && body.apiKey.trim() ? { apiKey: body.apiKey.trim() } : {}),
+    });
   });
 
   app.post('/v1/admin/channels/:channelId/keys/disable', async (request) => {

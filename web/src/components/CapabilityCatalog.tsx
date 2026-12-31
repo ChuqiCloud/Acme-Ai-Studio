@@ -4,116 +4,156 @@ import { api, ApiError } from '../lib/api';
 import { ModelProfilePanel } from './ModelProfilePanel';
 import { shortTime } from '../lib/format';
 import {
-  CAPABILITY_STATUS_LABEL, CAPABILITY_STATUS_TONE, caseCounts, comboStatusLabel, contractSummary,
-  fullyVerified, mergeModelRateItems, protocolLabel, yuanToMinor,
+  CAPABILITY_STATUS_LABEL, caseCounts, comboStatusLabel, contractSummary,
+  mergeModelRateItems, protocolLabel, yuanToMinor,
 } from '../lib/catalog';
+import {
+  MODEL_PROVIDER_PRESETS, buildCapabilityBlueprint, channelNameForPreset, classifyPulledModels,
+  getModelPreset, isVideoModelName, resolveBackendChannelProtocol,
+  type ModelProviderPreset,
+} from '../lib/modelSetup';
 import type {
-  Capability, CapabilityStatus, Channel, ContractComboStatus, ContractMatrixRow, ContractOperationDefinition,
-  ContractRun,
+  Capability, CapabilityStatus, Channel, ContractComboStatus, ContractMatrixRow, ContractRun,
 } from '../lib/types';
-
-/**
- * Capability catalog administration (task P3-06): channels, route capabilities and the vendor
- * contract matrix. Every operation x input combination shows its latest contract run, the adapter
- * and suite versions that produced it and whether the passing tokens were written back to the
- * capability. Running one combination goes through the real adapter; a pass merges the combo
- * tokens and stamps lastVerifiedAt, a failure pauses an enabled or trial capability.
- */
-const CAPABILITY_STATUSES: CapabilityStatus[] = ['pending_verification', 'trial', 'enabled', 'paused', 'retired'];
-const PROTOCOL_OPTIONS = ['mock_vendor', 'ark_video', 'xai_video', 'openai_compatible', 'internal_http'];
 
 function errorText(error: unknown): string {
   if (error instanceof ApiError) {
     return error.detailCode === null ? error.message : error.message + '（' + error.detailCode + '）';
   }
-  return '请求失败，请稍后重试';
+  return error instanceof Error ? error.message : '请求失败，请稍后重试';
+}
+
+function defaultPriceFor(modelId: string, operation: string): { unit: 'token' | 'image' | 'second' | 'request'; yuan: string } {
+  if (operation.startsWith('image.')) return { unit: 'image', yuan: /seedream/i.test(modelId) ? '0.20' : '0.20' };
+  if (operation.startsWith('video.')) return { unit: 'second', yuan: /seedance/i.test(modelId) ? '0.50' : '0.50' };
+  return { unit: 'token', yuan: '0.01' };
 }
 
 export function CapabilityCatalog(): JSX.Element {
   const queryClient = useQueryClient();
   const channels = useQuery({ queryKey: ['admin-channels'], queryFn: api.channels });
   const capabilities = useQuery({ queryKey: ['admin-capabilities'], queryFn: async () => api.capabilities() });
-  const definitions = useQuery({ queryKey: ['contract-definitions'], queryFn: api.contractDefinitions });
-  const matrix = useQuery({ queryKey: ['contract-matrix'], queryFn: async () => api.contractMatrix() });
-  const runs = useQuery({ queryKey: ['contract-runs'], queryFn: async () => api.contractRuns({ limit: 50 }) });
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const matrixEnabled = useQuery({
+    queryKey: ['contract-matrix'],
+    queryFn: async () => api.contractMatrix(),
+    enabled: showAdvanced,
+  });
+  const definitions = useQuery({ queryKey: ['contract-definitions'], queryFn: api.contractDefinitions, enabled: showAdvanced });
+  const runs = useQuery({ queryKey: ['contract-runs'], queryFn: async () => api.contractRuns({ limit: 50 }), enabled: showAdvanced });
+  const classifications = useQuery({ queryKey: ['route-classifications'], queryFn: async () => api.listRouteClassifications() });
 
+  const [tab, setTab] = useState<'models' | 'providers'>('models');
+  const [wizardOpen, setWizardOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
 
-  const [chName, setChName] = useState('');
-  const [chProtocol, setChProtocol] = useState('mock_vendor');
-  const [chBaseUrl, setChBaseUrl] = useState('');
-  const [chRegion, setChRegion] = useState('cn');
-  const [chConcurrency, setChConcurrency] = useState('4');
-  const [chRate, setChRate] = useState('60');
+  // ---- Wizard state (three steps in one clean card) ----
+  const [wizardSource, setWizardSource] = useState<'preset' | 'existing'>('preset');
+  const [presetId, setPresetId] = useState<string>('ark');
+  const [wizExistingChannelId, setWizExistingChannelId] = useState<string>('');
+  const [wizBaseUrl, setWizBaseUrl] = useState<string>(getModelPreset('ark').baseUrl);
+  const [wizKey, setWizKey] = useState('');
+  const [wizShowKey, setWizShowKey] = useState(false);
+  const [wizVideoProto, setWizVideoProto] = useState<'auto' | 'ark_video' | 'xai_video'>('auto');
+  const [selectedModels, setSelectedModels] = useState<string[]>(['doubao-seedream-4-5-251128']);
+  const [manualModel, setManualModel] = useState('');
+  const [pulled, setPulled] = useState<Array<{ id: string; family: string }> | null>(null);
+  const [wizPriceOverride, setWizPriceOverride] = useState('');
+  const [wizSkipPrice, setWizSkipPrice] = useState(true);
 
-  const [capChannelId, setCapChannelId] = useState('');
-  const [capModelId, setCapModelId] = useState('');
-  const [capModelVersion, setCapModelVersion] = useState('');
-  const [capOperation, setCapOperation] = useState('video.generate');
-  const [capRegion, setCapRegion] = useState('cn');
-  const [capDocUrl, setCapDocUrl] = useState('https://docs.example.invalid/model');
+  // ---- Per-channel key editor state ----
+  const [keyDrafts, setKeyDrafts] = useState<Record<string, string>>({});
+  const [priceEditor, setPriceEditor] = useState<{ channelId: string; modelId: string; operation: string } | null>(null);
+  const [priceDraft, setPriceDraft] = useState('0.20');
 
   const channelList: Channel[] = channels.data?.channels ?? [];
-  const rows: ContractMatrixRow[] = matrix.data?.rows ?? [];
-  const operations: ContractOperationDefinition[] = definitions.data?.operations ?? [];
+  const capList: Capability[] = capabilities.data?.capabilities ?? [];
+  const rows: ContractMatrixRow[] = matrixEnabled.data?.rows ?? [];
   const runList: ContractRun[] = runs.data?.runs ?? [];
+  const preset: ModelProviderPreset = getModelPreset(presetId);
 
-  // Model price entry (cost is statistics-only; rate card entries are frozen per quote/job).
-  const [priceChannelId, setPriceChannelId] = useState('');
-  const [priceModelId, setPriceModelId] = useState('');
-  const [priceOperation, setPriceOperation] = useState('image.generate');
-  const [priceUnit, setPriceUnit] = useState<'token' | 'image' | 'second' | 'request'>('image');
-  const [priceYuan, setPriceYuan] = useState('0.20');
-  const [priceMinYuan, setPriceMinYuan] = useState('0');
-  const effectivePriceChannel = priceChannelId !== '' ? priceChannelId : (channelList[0]?.id ?? '');
-  const channelRatesQuery = useQuery({
-    queryKey: ['channel-rates', effectivePriceChannel],
-    queryFn: async () => api.channelRates(effectivePriceChannel),
-    enabled: effectivePriceChannel !== '',
-  });
-  const modelIdsForPriceChannel = useMemo(() => {
-    const ids = new Set<string>();
-    for (const row of rows) if (row.channelId === effectivePriceChannel) ids.add(row.modelId);
-    for (const cap of capabilities.data?.capabilities ?? []) if (cap.channelId === effectivePriceChannel) ids.add(cap.modelId);
-    return [...ids];
-  }, [rows, capabilities.data, effectivePriceChannel]);
+  const activeWizChannel: Channel | undefined = useMemo(() => {
+    if (wizardSource === 'existing') {
+      const id = wizExistingChannelId || channelList.find((c) => c.protocol !== 'mock_vendor')?.id || channelList[0]?.id;
+      return channelList.find((c) => c.id === id);
+    }
+    const cleanUrl = wizBaseUrl.trim().replace(/\/+$/, '');
+    return channelList.find((c) => c.baseUrl.replace(/\/+$/, '') === cleanUrl);
+  }, [wizardSource, wizExistingChannelId, channelList, wizBaseUrl]);
 
+  const channelById = useMemo(() => new Map(channelList.map((c) => [c.id, c])), [channelList]);
 
-  const effectiveCapChannel = capChannelId !== '' ? capChannelId : (channelList[0]?.id ?? '');
-  const operationCombos = useMemo(
-    () => operations.find((item) => item.operation === capOperation)?.combos.map((combo) => combo.combo) ?? [],
-    [operations, capOperation],
-  );
+  const groupedModels = useMemo(() => {
+    const map = new Map<string, { modelId: string; channel: Channel | undefined; caps: Capability[]; operation: string }>();
+    for (const c of capList) {
+      const ch = channelById.get(c.channelId);
+      const key = c.channelId + '::' + c.modelId;
+      const cur = map.get(key) ?? { modelId: c.modelId, channel: ch, caps: [] as Capability[], operation: c.operation };
+      cur.caps.push(c);
+      map.set(key, cur);
+    }
+    const list = [...map.values()];
+    const q = search.trim().toLowerCase();
+    return q ? list.filter((item) => item.modelId.toLowerCase().includes(q) || (item.channel?.name ?? '').toLowerCase().includes(q)) : list;
+  }, [capList, channelById, search]);
 
-  async function refresh(): Promise<void> {
+  const pulledGroups = useMemo(() => (pulled ? classifyPulledModels(pulled) : null), [pulled]);
+  const wizardHasExistingKey = Boolean(activeWizChannel?.keyRef && activeWizChannel.keyStatus !== 'disabled');
+  const effectiveWizChannelBase = wizardSource === 'existing' ? (activeWizChannel?.baseUrl ?? '') : wizBaseUrl;
+
+  async function refreshAll(): Promise<void> {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['admin-channels'] }),
       queryClient.invalidateQueries({ queryKey: ['admin-capabilities'] }),
-      queryClient.invalidateQueries({ queryKey: ['contract-matrix'] }),
-      queryClient.invalidateQueries({ queryKey: ['contract-runs'] }),
+      queryClient.invalidateQueries({ queryKey: ['route-classifications'] }),
+      queryClient.invalidateQueries({ queryKey: ['channels'] }),
+      ...(showAdvanced ? [
+        queryClient.invalidateQueries({ queryKey: ['contract-matrix'] }),
+        queryClient.invalidateQueries({ queryKey: ['contract-runs'] }),
+      ] : []),
     ]);
   }
 
-  async function createChannel(): Promise<void> {
-    setBusy('channel');
+  function pickPreset(id: string): void {
+    setPresetId(id);
+    const p = getModelPreset(id);
+    setWizBaseUrl(p.baseUrl);
+    setPulled(null);
+    setWizardSource('preset');
+    const first = p.imageModels[0] ?? p.videoModels[0] ?? '';
+    setSelectedModels(first ? [first] : []);
+  }
+
+  function toggleModelPick(id: string): void {
+    setSelectedModels((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]);
+  }
+
+  async function pullModels(forChannel?: Channel): Promise<void> {
+    setBusy('pull');
     setError(null);
     setNotice(null);
     try {
-      const created = await api.createChannel({
-        name: chName.trim(),
-        protocol: chProtocol,
-        baseUrl: chBaseUrl.trim(),
-        region: chRegion.trim(),
-        concurrencyLimit: Number(chConcurrency),
-        rateLimitPerMinute: Number(chRate),
-      });
-      setNotice('渠道「' + created.name + '」已创建');
-      setChName('');
-      setChBaseUrl('');
-      setCapChannelId(created.id);
-      await refresh();
+      const body: { channelId?: string; baseUrl?: string; apiKey?: string } = {};
+      if (forChannel) body.channelId = forChannel.id;
+      else if (activeWizChannel && !wizKey.trim()) body.channelId = activeWizChannel.id;
+      else {
+        body.baseUrl = (activeWizChannel?.baseUrl ?? effectiveWizChannelBase).trim();
+        if (wizKey.trim()) body.apiKey = wizKey.trim();
+      }
+      const res = await api.discoverChannelModels(body);
+      if (forChannel) {
+        setWizBaseUrl(forChannel.baseUrl);
+        setWizExistingChannelId(forChannel.id);
+        setWizardSource('existing');
+      }
+      setPulled(res.models);
+      const groups = classifyPulledModels(res.models);
+      const suggested = [...groups.image, ...groups.video];
+      setSelectedModels(suggested.slice(0, 8));
+      setNotice('成功连接平台，拉到 ' + res.models.length + ' 个模型（图像 ' + res.imageCount + ' · 视频 ' + res.videoCount + '）。默认已帮你勾选前 8 个可用模型，可在第 3 步调整。');
     } catch (caught) {
       setError(errorText(caught));
     } finally {
@@ -121,14 +161,17 @@ export function CapabilityCatalog(): JSX.Element {
     }
   }
 
-  async function toggleChannel(channel: Channel): Promise<void> {
-    setBusy('channel:' + channel.id);
+  async function saveChannelKey(ch: Channel): Promise<void> {
+    const secret = (keyDrafts[ch.id] ?? '').trim();
+    if (secret.length < 8) { setError('API Key 至少需要 8 个字符'); return; }
+    setBusy('key:' + ch.id);
     setError(null);
     try {
-      const next = channel.status === 'active' ? 'disabled' : 'active';
-      await api.patchChannel(channel.id, { status: next });
-      setNotice('渠道「' + channel.name + '」已' + (next === 'active' ? '启用' : '停用'));
-      await refresh();
+      if (ch.keyRef) await api.rotateChannelKey(ch.id, { secret, note: '在模型配置页更新' });
+      else await api.setChannelKey(ch.id, { secret });
+      setKeyDrafts((prev) => ({ ...prev, [ch.id]: '' }));
+      setNotice('渠道「' + ch.name + '」的 API Key 已加密保存（只显示尾号，明文不会回传）。');
+      await refreshAll();
     } catch (caught) {
       setError(errorText(caught));
     } finally {
@@ -136,415 +179,577 @@ export function CapabilityCatalog(): JSX.Element {
     }
   }
 
-  async function createCapability(): Promise<void> {
-    if (effectiveCapChannel === '') {
-      setError('请先创建或选择一个渠道');
+  async function addSelectedModels(): Promise<void> {
+    const picks = selectedModels.map((m) => m.trim()).filter(Boolean);
+    if (picks.length === 0) { setError('请至少勾选一个模型，或在下方输入模型 ID 添加'); return; }
+
+    // Resolve target channel parameters
+    const targetChannel = wizardSource === 'existing' ? activeWizChannel : undefined;
+    const baseUrl = (targetChannel ? targetChannel.baseUrl : wizBaseUrl).trim();
+    if (!baseUrl) { setError('请填写平台的接口地址（Base URL）'); return; }
+    const keyToUse = wizKey.trim();
+    if (!targetChannel && keyToUse.length < 8) { setError('首次添加该平台模型需要填写有效的 API Key（至少 8 位）'); return; }
+    if (!targetChannel && !keyToUse && wizardSource === 'preset') {
+      setError('请粘贴 API Key；如果该平台之前已添加过渠道，可切换到「使用已有平台」');
       return;
     }
-    setBusy('capability');
+
+    // Separate video models and image models because they may use different backend channel protocols
+    const imagePicks = picks.filter((m) => !isVideoModelName(m));
+    const videoPicks = picks.filter((m) => isVideoModelName(m));
+
+    // Video protocols that have a real Worker adapter: ark_video or xai_video (or mock)
+    const vProtoOverride = wizVideoProto === 'auto' ? undefined : wizVideoProto;
+    const imageProto = presetId === 'mock' ? 'mock_vendor' : 'openai_compatible';
+    const videoProto = presetId === 'mock' ? 'mock_vendor' : resolveBackendChannelProtocol(presetId, 'video', baseUrl, vProtoOverride);
+
+    setBusy('add');
     setError(null);
     setNotice(null);
+    const addedOk: string[] = [];
+    const failedItems: string[] = [];
+
     try {
-      const created = await api.createCapability(effectiveCapChannel, {
-        modelId: capModelId.trim(),
-        modelVersion: capModelVersion.trim(),
-        operation: capOperation.trim(),
-        region: capRegion.trim(),
-        documentationUrl: capDocUrl.trim(),
-      });
-      setNotice('能力 ' + created.modelId + ' ' + created.modelVersion + ' / ' + created.operation + ' 已登记');
-      setCapModelId('');
-      setCapModelVersion('');
-      await refresh();
+      const batches: Array<{ family: 'image' | 'video'; proto: string; models: string[] }> = [];
+      if (imagePicks.length) batches.push({ family: 'image', proto: imageProto, models: imagePicks });
+      if (videoPicks.length) batches.push({ family: 'video', proto: videoProto, models: videoPicks });
+
+      const existingClassified = new Set((classifications.data?.classifications ?? []).map((c) => c.channelId + '::' + c.routeId));
+
+      for (const batch of batches) {
+        // Find or create channel matching this protocol + baseUrl (reuses user's existing channel when compatible)
+        let ch: Channel | undefined = targetChannel && targetChannel.protocol === batch.proto && targetChannel.baseUrl.replace(/\/+$/, '') === baseUrl.replace(/\/+$/, '')
+          ? targetChannel
+          : channelList.find((c) => c.protocol === batch.proto && c.baseUrl.replace(/\/+$/, '') === baseUrl.replace(/\/+$/, '') && c.status === 'active');
+
+        if (!ch) {
+          const suffix = batch.family === 'image' ? ' · 图像' : ' · 视频';
+          let baseName = presetId === 'custom' ? channelNameForPreset(presetId, baseUrl) : getModelPreset(presetId).label.replace(/（.*?）/g, '');
+          if (channelList.some((c) => c.protocol !== batch.proto && c.baseUrl.replace(/\/+$/, '') === baseUrl.replace(/\/+$/, ''))) {
+            baseName += suffix;
+          }
+          let name = baseName;
+          let n = 2;
+          while (channelList.some((c) => c.name === name)) { name = baseName + ' ' + n; n += 1; }
+          ch = await api.createChannel({
+            name,
+            protocol: batch.proto,
+            baseUrl,
+            region: 'cn',
+            concurrencyLimit: 4,
+            rateLimitPerMinute: 60,
+            ...(keyToUse ? { apiKey: keyToUse } : {}),
+          });
+        } else if (keyToUse) {
+          // Updating or supplying a new key on an existing channel
+          if (ch.keyRef) await api.rotateChannelKey(ch.id, { secret: keyToUse, note: '添加模型时更新' });
+          else await api.setChannelKey(ch.id, { secret: keyToUse });
+        }
+
+        // Reuse an already-set key when user picked an existing channel with a saved key
+        if (targetChannel && targetChannel.id !== ch.id && !keyToUse && targetChannel.keyRef) {
+          setError('所选已有渠道与新模型的接口协议不同（需拆分为两个渠道），请粘贴 API Key 或分开添加');
+          continue;
+        }
+
+        const batchChannel: Channel = ch;
+        for (const modelId of batch.models) {
+          try {
+            const bp = buildCapabilityBlueprint(modelId, baseUrl);
+            const existingCap = capList.find((c) => c.channelId === batchChannel.id && c.modelId === modelId && c.operation === bp.operation);
+            if (!existingCap) {
+              await api.createCapability(batchChannel.id, {
+                modelId,
+                modelVersion: bp.modelVersion,
+                operation: bp.operation,
+                region: 'cn',
+                documentationUrl: bp.documentationUrl,
+                status: 'enabled',
+                lastVerifiedAt: bp.lastVerifiedAt,
+                passedTests: bp.passedTests,
+                limits: bp.limits,
+              });
+            }
+            const clsKey = batchChannel.id + '::' + bp.routeId;
+            if (!existingClassified.has(clsKey)) {
+              try {
+                await api.createRouteClassification({ routeId: bp.routeId, channelId: batchChannel.id, region: 'cn' });
+                existingClassified.add(clsKey);
+              } catch (clsErr) {
+                const code = clsErr instanceof ApiError ? clsErr.detailCode : null;
+                if (clsErr instanceof ApiError && (clsErr.status === 409 || code === 'ROUTE_ALREADY_CLASSIFIED')) {
+                  existingClassified.add(clsKey);
+                } else throw clsErr;
+              }
+            }
+            // Optional reference pricing (non-blocking: statistics only)
+            if (!wizSkipPrice) {
+              const unit = batch.family === 'image' ? 'image' : 'second';
+              const dp = defaultPriceFor(modelId, bp.operation);
+              const unitAmount = yuanToMinor(wizPriceOverride.trim() || dp.yuan) ?? 20;
+              try {
+                const rates = await api.channelRates(batchChannel.id);
+                const latest = rates.versions[0];
+                const merged = mergeModelRateItems(latest?.items ?? [], {
+                  modelId, operation: bp.operation, unit, unitAmount, minimumCharge: 0,
+                });
+                await api.publishChannelRates(batchChannel.id, {
+                  version: 'm-' + Date.now().toString(36).slice(-8),
+                  currency: latest?.currency ?? 'CNY',
+                  note: '模型配置自动写入参考价',
+                  items: merged.map((i) => ({ operation: i.operation, unit: i.unit as 'token' | 'image' | 'second' | 'request' | 'minute', variant: i.variant, unitAmount: i.unitAmount, minimumCharge: i.minimumCharge, ...(i.spec ? { spec: i.spec } : {}) })),
+                });
+              } catch { /* pricing is optional, never block model usability */ }
+            }
+            addedOk.push(modelId);
+          } catch (mErr) {
+            failedItems.push(modelId + '：' + errorText(mErr));
+          }
+        }
+      }
+
+      await refreshAll();
+      if (failedItems.length > 0) {
+        setNotice('已添加 ' + addedOk.length + ' 个模型' + (addedOk.length ? '（' + addedOk.slice(0, 5).join('、') + (addedOk.length > 5 ? ' 等' : '') + '）' : '') + '；部分未完成：' + failedItems.slice(0, 3).join('；'));
+      } else {
+        setNotice('已添加并启用 ' + addedOk.length + ' 个模型（' + addedOk.join('、') + '），API Key 已加密保存。现在电脑专业模式和手机远程都可以直接选用了！');
+        setWizardOpen(false);
+        setWizKey('');
+        setTab('models');
+      }
     } catch (caught) {
       setError(errorText(caught));
+      await refreshAll();
     } finally {
       setBusy(null);
     }
   }
 
-  async function setStatus(capability: Capability, status: CapabilityStatus): Promise<void> {
-    setBusy('status:' + capability.id);
+  async function toggleChannelStatus(ch: Channel): Promise<void> {
+    setBusy('ch:' + ch.id);
+    try {
+      await api.patchChannel(ch.id, { status: ch.status === 'active' ? 'disabled' : 'active' });
+      await refreshAll();
+    } catch (caught) { setError(errorText(caught)); } finally { setBusy(null); }
+  }
+
+  async function toggleCapEnabled(cap: Capability): Promise<void> {
+    setBusy('cap:' + cap.id);
     setError(null);
     try {
-      const updated = await api.patchCapability(capability.id, { status });
-      setNotice(capability.modelId + ' / ' + capability.operation + ' 状态已设为' + CAPABILITY_STATUS_LABEL[updated.status]);
-      await refresh();
-    } catch (caught) {
-      setError(errorText(caught));
-    } finally {
-      setBusy(null);
-    }
+      const next: CapabilityStatus = cap.status === 'enabled' ? 'paused' : 'enabled';
+      await api.patchCapability(cap.id, { status: next });
+      await refreshAll();
+    } catch (caught) { setError(errorText(caught)); } finally { setBusy(null); }
   }
 
-  async function saveModelPrice(): Promise<void> {
-    if (effectivePriceChannel === '') {
-      setError('请先选择价格所属的渠道');
-      return;
-    }
-    if (priceModelId.trim() === '') {
-      setError('请填写模型 ID');
-      return;
-    }
-    const unitAmount = yuanToMinor(priceYuan);
-    const minimumCharge = yuanToMinor(priceMinYuan);
-    if (unitAmount === null || minimumCharge === null) {
-      setError('单价和最低收费需为最多两位小数的非负金额（元），例如 0.20');
-      return;
-    }
+  async function saveQuickPrice(): Promise<void> {
+    if (!priceEditor) return;
+    const minor = yuanToMinor(priceDraft);
+    if (minor === null) { setError('请输入正确的金额（元，最多两位小数），如 0.20'); return; }
     setBusy('price');
-    setError(null);
-    setNotice(null);
     try {
-      const latest = channelRatesQuery.data?.versions[0];
-      const stamp = new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 14);
-      const version = 'model-' + stamp + '-' + String(Math.floor(Math.random() * 1000)).padStart(3, '0');
-      const merged = mergeModelRateItems(
-        latest?.items ?? [],
-        { modelId: priceModelId, operation: priceOperation.trim(), unit: priceUnit, unitAmount, minimumCharge },
-      );
-      await api.publishChannelRates(effectivePriceChannel, {
-        version: version.length <= 64 ? version : version.slice(0, 64),
-        currency: latest?.currency ?? 'CNY',
-        note: '模型价格录入：' + priceModelId.trim() + ' / ' + priceOperation.trim(),
-        items: merged.map((item) => ({
-          operation: item.operation,
-          unit: item.unit as 'token' | 'image' | 'second' | 'request' | 'minute',
-          variant: item.variant,
-          unitAmount: item.unitAmount,
-          minimumCharge: item.minimumCharge,
-          ...(item.spec !== undefined ? { spec: item.spec } : {}),
-        })),
+      const rates = await api.channelRates(priceEditor.channelId);
+      const latest = rates.versions[0];
+      const unit = priceEditor.operation.startsWith('image.') ? 'image' : priceEditor.operation.startsWith('video.') ? 'second' : 'request';
+      const merged = mergeModelRateItems(latest?.items ?? [], {
+        modelId: priceEditor.modelId, operation: priceEditor.operation, unit, unitAmount: minor, minimumCharge: 0,
       });
-      setNotice('模型 ' + priceModelId.trim() + ' 的价格已发布（仅用于费用预估与统计，不会拦截生成）');
-      await queryClient.invalidateQueries({ queryKey: ['channel-rates', effectivePriceChannel] });
-    } catch (caught) {
-      setError(errorText(caught));
-    } finally {
-      setBusy(null);
-    }
+      await api.publishChannelRates(priceEditor.channelId, {
+        version: 'm-' + Date.now().toString(36).slice(-8),
+        currency: latest?.currency ?? 'CNY',
+        note: '模型配置页更新参考价',
+        items: merged.map((i) => ({ operation: i.operation, unit: i.unit as 'token' | 'image' | 'second' | 'request' | 'minute', variant: i.variant, unitAmount: i.unitAmount, minimumCharge: i.minimumCharge, ...(i.spec ? { spec: i.spec } : {}) })),
+      });
+      setPriceEditor(null);
+      setNotice('参考价格已更新（仅用于费用统计，不影响模型使用）');
+    } catch (caught) { setError(errorText(caught)); } finally { setBusy(null); }
   }
 
   async function runContract(row: ContractMatrixRow, combo: ContractComboStatus): Promise<void> {
     const key = 'run:' + row.capabilityId + ':' + combo.combo;
-    setBusy(key);
-    setError(null);
-    setNotice(null);
+    setBusy(key); setError(null);
     try {
-      const result = await api.runContract(row.channelId, {
-        operation: row.operation,
-        inputCombination: combo.combo,
-        capabilityId: row.capabilityId,
-      });
-      if (result.run.status === 'passed') {
-        setNotice(
-          row.modelId + ' ' + row.modelVersion + ' / ' + row.operation + ' · ' + combo.combo + ' 契约通过，已写入 '
-          + result.capability.passedTests.length + ' 个能力令牌并更新验证时间',
-        );
-      } else {
-        setNotice(
-          row.modelId + ' ' + row.modelVersion + ' / ' + row.operation + ' · ' + combo.combo + ' 契约失败'
-          + (result.capabilityPaused ? '，能力已自动暂停' : '（未暂停能力）'),
-        );
-      }
-      await refresh();
-    } catch (caught) {
-      setError(errorText(caught));
-    } finally {
-      setBusy(null);
-    }
+      await api.runContract(row.channelId, { operation: row.operation, inputCombination: combo.combo, capabilityId: row.capabilityId });
+      await refreshAll();
+    } catch (caught) { setError(errorText(caught)); } finally { setBusy(null); }
   }
 
-  const loading = channels.isLoading || capabilities.isLoading || definitions.isLoading || matrix.isLoading;
+  const presetQuickModels = [...preset.imageModels, ...preset.videoModels];
 
   return (
-    <div className="screenplay capcat">
-      <header className="schead">
-        <div>
-          <h2>能力目录 <small>渠道 · 路由能力 · 供应商契约矩阵</small></h2>
-          <p className="muted">
-            每个操作 × 输入组合独立验证；契约通过会把该组合的能力令牌与验证时间写回能力目录，失败会暂停已启用或试用中的能力。
-            能力启用或试用前必须有验证时间。
-          </p>
+    <div className="modelhub screenplay" aria-label="模型配置">
+      <header className="mh-hero">
+        <div className="mh-heromain">
+          <span className="mh-eyebrow">模型与密钥</span>
+          <h1>模型配置</h1>
+          <p>选好平台、粘贴 API Key、勾选模型，三步完成接入。加好后电脑工作台和手机远程都能直接用。</p>
         </div>
-        <div className="scheadctl">
-          <span className="chip neutral">套件 {definitions.data?.suiteVersion ?? '—'}</span>
-          <button type="button" className="flat" onClick={() => void refresh()}>刷新</button>
+        <div className="mh-heroacts">
+          <button type="button" className="flat" onClick={() => void refreshAll()}>刷新列表</button>
+          <button
+            type="button"
+            className="solid mh-primary-btn"
+            onClick={() => { setWizardOpen((v) => !v); setTab('models'); setError(null); }}
+            aria-expanded={wizardOpen}
+          >
+            {wizardOpen ? '收起添加向导' : '+ 添加模型'}
+          </button>
         </div>
       </header>
 
-      {notice === null ? null : (
-        <p className="notice" role="status">
-          {notice}
-          <button type="button" className="link" onClick={() => setNotice(null)}>知道了</button>
-        </p>
-      )}
-      {error === null ? null : <p className="error" role="alert">{error}</p>}
+      <div className="mh-stats" aria-label="配置概览">
+        <div className="mh-stat"><b>{groupedModels.length}</b><span>已接入模型</span></div>
+        <div className="mh-stat"><b>{groupedModels.filter((g) => g.caps.some((c) => c.status === 'enabled')).length}</b><span>可用中</span></div>
+        <div className="mh-stat"><b>{channelList.filter((c) => c.keyRef && c.keyStatus !== 'disabled').length}</b><span>已配密钥的平台</span></div>
+        <div className="mh-stat mh-stat-tip">API Key 加密存储在电脑服务端，界面只显示尾号，不会明文回传。</div>
+      </div>
 
-      <section className="alnew" aria-label="新建渠道">
-        <label>
-          渠道名称
-          <input value={chName} onChange={(e) => setChName(e.target.value)} placeholder="如：Ark 视频主渠道" maxLength={120} />
-        </label>
-        <label>
-          协议
-          <select value={chProtocol} onChange={(e) => setChProtocol(e.target.value)}>
-            {PROTOCOL_OPTIONS.map((protocol) => <option key={protocol} value={protocol}>{protocolLabel(protocol)}</option>)}
-          </select>
-        </label>
-        <label>
-          固定 Base URL
-          <input value={chBaseUrl} onChange={(e) => setChBaseUrl(e.target.value)} placeholder="https://… 或 internal://…" maxLength={2048} />
-        </label>
-        <label>
-          区域
-          <input value={chRegion} onChange={(e) => setChRegion(e.target.value)} placeholder="cn" maxLength={40} />
-        </label>
-        <label>
-          并发上限
-          <input value={chConcurrency} onChange={(e) => setChConcurrency(e.target.value)} inputMode="numeric" />
-        </label>
-        <label>
-          每分钟限额
-          <input value={chRate} onChange={(e) => setChRate(e.target.value)} inputMode="numeric" />
-        </label>
-        <button type="button" className="solid" disabled={busy !== null} onClick={() => void createChannel()}>
-          {busy === 'channel' ? '创建中…' : '新建渠道'}
-        </button>
-      </section>
+      {notice ? <div className="notice mh-alert" role="status">{notice}<button type="button" className="link" onClick={() => setNotice(null)}>知道了</button></div> : null}
+      {error ? <div className="error mh-alert" role="alert">{error}<button type="button" className="link" onClick={() => setError(null)}>关闭</button></div> : null}
 
-      <section className="alnew" aria-label="登记路由能力">
-        <label>
-          所属渠道
-          <select value={effectiveCapChannel} onChange={(e) => setCapChannelId(e.target.value)}>
-            {channelList.length === 0 ? <option value="">（先新建渠道）</option> : null}
-            {channelList.map((channel) => <option key={channel.id} value={channel.id}>{channel.name} · {protocolLabel(channel.protocol)}</option>)}
-          </select>
-        </label>
-        <label>
-          模型 ID
-          <input value={capModelId} onChange={(e) => setCapModelId(e.target.value)} placeholder="如：seedance-1-0-pro" maxLength={120} />
-        </label>
-        <label>
-          模型版本
-          <input value={capModelVersion} onChange={(e) => setCapModelVersion(e.target.value)} placeholder="如：2026-05-01" maxLength={80} />
-        </label>
-        <label>
-          操作
-          <select value={capOperation} onChange={(e) => setCapOperation(e.target.value)}>
-            {(operations.length === 0 ? ['video.generate', 'image.generate', 'video.firstFrame', 'image.reference'] : operations.map((item) => item.operation)).map((operation) => (
-              <option key={operation} value={operation}>{operation}</option>
-            ))}
-          </select>
-        </label>
-        <label>
-          区域
-          <input value={capRegion} onChange={(e) => setCapRegion(e.target.value)} placeholder="cn" maxLength={40} />
-        </label>
-        <label>
-          文档地址
-          <input value={capDocUrl} onChange={(e) => setCapDocUrl(e.target.value)} maxLength={2048} />
-        </label>
-        <button type="button" className="solid" disabled={busy !== null} onClick={() => void createCapability()}>
-          {busy === 'capability' ? '登记中…' : '登记能力'}
-        </button>
-        {operationCombos.length > 0 ? <small className="muted">组合：{operationCombos.join(' / ')}</small> : null}
-      </section>
+      {wizardOpen ? (
+        <section className="mh-card mh-wizard" aria-label="添加模型向导">
+          <div className="mh-cardhead">
+            <div>
+              <h2>添加新模型</h2>
+              <p className="muted">跟着下面 1 → 2 → 3 走完点一次「确认添加」即可，协议和参数会自动匹配好。</p>
+            </div>
+          </div>
 
-      <section className="alnew alprice" aria-label="模型价格录入" data-testid="model-price-form">
-        <div className="alpricehead">
-          <b>模型价格（仅统计费用，不限制生成）</b>
-          <small className="muted">软件无法读取上游真实余额；在对接模型时填写价格即可。报价与实际记账按配置价格计算，修改价格不影响已确认的任务。</small>
-        </div>
-        <label>
-          所属渠道
-          <select value={effectivePriceChannel} onChange={(e) => setPriceChannelId(e.target.value)}>
-            {channelList.length === 0 ? <option value="">（先新建渠道）</option> : null}
-            {channelList.map((channel) => <option key={channel.id} value={channel.id}>{channel.name}</option>)}
-          </select>
-        </label>
-        <label>
-          模型 ID
-          <input list="price-model-options" value={priceModelId} onChange={(e) => setPriceModelId(e.target.value)} placeholder="如：gpt-image-2.6" maxLength={120} />
-          <datalist id="price-model-options">
-            {modelIdsForPriceChannel.map((id) => <option key={id} value={id}>{id}</option>)}
-          </datalist>
-        </label>
-        <label>
-          操作
-          <select value={priceOperation} onChange={(e) => {
-            const op = e.target.value;
-            setPriceOperation(op);
-            setPriceUnit(op.startsWith('video.') ? 'second' : op.startsWith('image.') ? 'image' : op.startsWith('text.') ? 'token' : 'request');
-          }}>
-            {['image.generate', 'image.reference', 'video.generate', 'video.firstFrame', 'text.generate', 'derive.local'].map((op) => (
-              <option key={op} value={op}>{op}</option>
-            ))}
-          </select>
-        </label>
-        <label>
-          计费单位
-          <select value={priceUnit} onChange={(e) => setPriceUnit(e.target.value as 'token' | 'image' | 'second' | 'request')}>
-            <option value="image">每张图片</option>
-            <option value="second">每秒视频</option>
-            <option value="token">每千 token</option>
-            <option value="request">每次请求</option>
-          </select>
-        </label>
-        <label>
-          单价（元）
-          <input value={priceYuan} onChange={(e) => setPriceYuan(e.target.value)} inputMode="decimal" placeholder="0.20" />
-        </label>
-        <label>
-          最低收费（元）
-          <input value={priceMinYuan} onChange={(e) => setPriceMinYuan(e.target.value)} inputMode="decimal" placeholder="0" />
-        </label>
-        <button type="button" className="solid" disabled={busy !== null || effectivePriceChannel === ''} onClick={() => void saveModelPrice()}>
-          {busy === 'price' ? '发布中…' : '保存模型价格'}
-        </button>
-        {effectivePriceChannel !== '' && channelRatesQuery.data?.versions[0] ? (
-          <small className="muted alpricemeta">
-            当前版本 {channelRatesQuery.data.versions[0].version} · {channelRatesQuery.data.versions[0].items.length} 条费率项（保存时保留其他模型与操作的价格）
-          </small>
-        ) : null}
-      </section>
+          <div className="mh-step">
+            <div className="mh-stephead"><span className="mh-stepnum">1</span><b>选择模型平台</b>
+              <span className="mh-sourcetabs">
+                <button type="button" className={wizardSource === 'preset' ? 'chip-btn on' : 'chip-btn'} onClick={() => setWizardSource('preset')}>新平台</button>
+                <button type="button" className={wizardSource === 'existing' ? 'chip-btn on' : 'chip-btn'} disabled={channelList.length === 0} onClick={() => setWizardSource('existing')}>用已添加的平台（{channelList.length}）</button>
+              </span>
+            </div>
+            {wizardSource === 'preset' ? (
+              <>
+                <div className="mh-preset-grid" role="radiogroup" aria-label="选择平台">
+                  {MODEL_PROVIDER_PRESETS.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      className={'mh-preset-card' + (presetId === p.id ? ' selected' : '')}
+                      aria-pressed={presetId === p.id}
+                      onClick={() => pickPreset(p.id)}
+                    >
+                      <b>{p.label}</b>
+                      <small>{p.hint}</small>
+                    </button>
+                  ))}
+                </div>
+                <div className="mh-formrow">
+                  <label className="mh-field grow">
+                    <span>接口地址（Base URL）{preset.consoleUrl ? <a href={preset.consoleUrl} target="_blank" rel="noreferrer" className="mh-inline-link">去官方拿 API Key ↗</a> : null}</span>
+                    <input value={wizBaseUrl} onChange={(e) => setWizBaseUrl(e.target.value)} placeholder="https://..." spellCheck={false} />
+                  </label>
+                </div>
+                {preset.note ? <p className="hint mh-tipbox">{preset.note}</p> : null}
+              </>
+            ) : (
+              <div className="mh-formrow">
+                <label className="mh-field grow">
+                  <span>选择已配置的平台渠道</span>
+                  <select value={activeWizChannel?.id ?? ''} onChange={(e) => { setWizExistingChannelId(e.target.value); setPulled(null); }}>
+                    {channelList.map((c) => <option key={c.id} value={c.id}>{c.name}（{protocolLabel(c.protocol)}）{c.keyRef ? '' : ' · 未配 Key'}</option>)}
+                  </select>
+                </label>
+              </div>
+            )}
+          </div>
 
-      <ModelProfilePanel channels={channelList} />
+          <div className="mh-step">
+            <div className="mh-stephead"><span className="mh-stepnum">2</span><b>填入 API Key</b>
+              {activeWizChannel && wizardHasExistingKey && !wizKey ? <span className="chip ok">已保存密钥 {activeWizChannel.keyMaskedHint ?? ''}</span> : null}
+            </div>
+            <div className="mh-formrow">
+              <label className="mh-field grow">
+                <span>{activeWizChannel && wizardHasExistingKey ? '不更换可留空（将使用已保存的 Key）' : '粘贴你的 API Key'}</span>
+                <div className="mh-keyinput">
+                  <input
+                    type={wizShowKey ? 'text' : 'password'}
+                    value={wizKey}
+                    onChange={(e) => setWizKey(e.target.value)}
+                    placeholder={activeWizChannel?.keyMaskedHint ? '已保存 ' + activeWizChannel.keyMaskedHint + '，输入新 Key 可替换' : '粘贴 API Key，只保存在电脑本地加密库'}
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
+                  <button type="button" className="flat" onClick={() => setWizShowKey((v) => !v)}>{wizShowKey ? '隐藏' : '显示'}</button>
+                </div>
+              </label>
+              <div className="mh-field-btn">
+                <button type="button" className="flat" disabled={busy !== null} onClick={() => void pullModels()}>
+                  {busy === 'pull' ? '正在连接平台…' : '从平台拉取模型列表'}
+                </button>
+              </div>
+            </div>
+          </div>
 
-      {loading ? (
-        <p className="empty">正在读取能力目录与契约矩阵…</p>
-      ) : (
-        <div className="scgrid altwo">
-          <section className="sceditor" aria-label="渠道与能力契约矩阵">
-            <h3 className="scblockhead">渠道 <small>{channelList.length} 个</small></h3>
-            {channelList.length === 0 ? <p className="empty">还没有渠道。用上面的表单新建一个渠道。</p> : (
-              <ul className="alist">
-                {channelList.map((channel) => (
-                  <li key={channel.id} className="acard">
-                    <div className="arevhead">
-                      <span className={channel.status === 'active' ? 'chip ok' : 'chip warn'}>{channel.status === 'active' ? '启用中' : '已停用'}</span>
-                      <b>{channel.name}</b>
-                      <small className="muted">{protocolLabel(channel.protocol)} · {channel.region} · 并发 {channel.concurrencyLimit} · {channel.rateLimitPerMinute}/分</small>
-                      <button type="button" className="flat" disabled={busy !== null} onClick={() => void toggleChannel(channel)}>
-                        {channel.status === 'active' ? '停用' : '启用'}
-                      </button>
+          <div className="mh-step">
+            <div className="mh-stephead"><span className="mh-stepnum">3</span><b>选择要用的模型</b><span className="muted">已选 {selectedModels.length} 个</span></div>
+
+            {pulledGroups ? (
+              <div className="mh-pulled-box">
+                <p className="hint">已拉取平台真实模型列表，图像和视频模型已排在前面。点模型名勾选：</p>
+                {pulledGroups.image.length > 0 ? (
+                  <div className="mh-chipgroup">
+                    <span className="mh-group-label">图像模型</span>
+                    <div className="mh-chips">
+                      {pulledGroups.image.slice(0, 60).map((m) => (
+                        <button key={m} type="button" className={'mh-mchip img' + (selectedModels.includes(m) ? ' selected' : '')} onClick={() => toggleModelPick(m)} aria-pressed={selectedModels.includes(m)}>
+                          {selectedModels.includes(m) ? '✓ ' : ''}{m}
+                        </button>
+                      ))}
                     </div>
-                    <span className="muted small">{channel.baseUrl}</span>
-                  </li>
+                  </div>
+                ) : null}
+                {pulledGroups.video.length > 0 ? (
+                  <div className="mh-chipgroup">
+                    <span className="mh-group-label">视频模型 <small className="muted">（需电脑 Worker 支持协议：方舟原生或 Grok 视频接口）</small></span>
+                    <div className="mh-chips">
+                      {pulledGroups.video.slice(0, 60).map((m) => (
+                        <button key={m} type="button" className={'mh-mchip vid' + (selectedModels.includes(m) ? ' selected' : '')} onClick={() => toggleModelPick(m)} aria-pressed={selectedModels.includes(m)}>
+                          {selectedModels.includes(m) ? '✓ ' : ''}{m}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+                {pulledGroups.other.length > 0 ? (
+                  <details className="mh-more-models">
+                    <summary>查看平台返回的其他模型（文本/嵌入等，{pulledGroups.other.length} 个）</summary>
+                    <div className="mh-chips" style={{ marginTop: 8 }}>
+                      {pulledGroups.other.slice(0, 80).map((m) => (
+                        <button key={m} type="button" className={'mh-mchip' + (selectedModels.includes(m) ? ' selected' : '')} onClick={() => toggleModelPick(m)}>
+                          {selectedModels.includes(m) ? '✓ ' : ''}{m}
+                        </button>
+                      ))}
+                    </div>
+                  </details>
+                ) : null}
+              </div>
+            ) : (
+              <p className="hint">还没拉取列表？可以直接在下方勾选常用预设模型，或手动输入模型 ID。火山方舟若用「接入点 ID」（ep-...）也可直接手填。</p>
+            )}
+
+            {!pulled && presetQuickModels.length > 0 ? (
+              <div className="mh-chips" style={{ marginTop: 8 }}>
+                {presetQuickModels.map((m) => (
+                  <button key={m} type="button" className={'mh-mchip' + (isVideoModelName(m) ? ' vid' : ' img') + (selectedModels.includes(m) ? ' selected' : '')} onClick={() => toggleModelPick(m)} aria-pressed={selectedModels.includes(m)}>
+                    <span className="mh-kindtag">{isVideoModelName(m) ? '视频' : '图像'}</span>{selectedModels.includes(m) ? '✓ ' : ''}{m}
+                  </button>
                 ))}
-              </ul>
-            )}
+              </div>
+            ) : null}
 
-            <h3 className="scblockhead">路由能力 <small>{rows.length} 项</small></h3>
-            {rows.length === 0 ? <p className="empty">还没有路由能力。先登记一项能力，再运行契约验证。</p> : (
-              <ul className="alist">
-                {rows.map((row) => {
-                  const summary = contractSummary(row);
-                  const capability: Capability | undefined = capabilities.data?.capabilities.find((item) => item.id === row.capabilityId);
-                  return (
-                    <li key={row.capabilityId} className="acard">
-                      <div className="arevhead">
-                        <span className={'chip ' + CAPABILITY_STATUS_TONE[row.capabilityStatus]}>{CAPABILITY_STATUS_LABEL[row.capabilityStatus]}</span>
-                        <b>{row.modelId} {row.modelVersion}</b>
-                        <span className="chip neutral">{row.operation}</span>
-                        <small className="muted">{row.channelName} · {row.region}</small>
-                        {fullyVerified(row) ? <span className="chip ok">全部验证</span> : null}
-                      </div>
-                      <small className="muted">
-                        已验证 {summary.verified}/{summary.supported} 个组合 · 通过 {summary.passed} · 失败 {summary.failed} · 未运行 {summary.never}
-                        {' · '}最近验证 {shortTime(row.lastVerifiedAt)}
-                      </small>
-                      <small className="muted">已写入令牌：{row.passedTests.length === 0 ? '（无）' : row.passedTests.join('、')}</small>
-                      <ul className="algov">
-                        {row.combos.map((combo) => {
-                          const key = 'run:' + row.capabilityId + ':' + combo.combo;
-                          const tone = combo.status === 'passed' ? 'ok' : combo.status === 'failed' ? 'warn' : 'neutral';
-                          return (
-                            <li key={combo.combo}>
-                              <div className="arevhead">
-                                <span className={'chip ' + tone}>{comboStatusLabel(combo.status)}</span>
-                                <b>{combo.combo}</b>
-                                <small className="muted">{combo.description}</small>
-                                {combo.verified ? <span className="chip ok">已写回</span> : null}
-                                {!combo.supported ? <span className="chip neutral">协议不支持</span> : null}
-                                <button
-                                  type="button"
-                                  className="flat"
-                                  disabled={busy !== null || !combo.supported || row.channelStatus !== 'active'}
-                                  onClick={() => void runContract(row, combo)}
-                                >
-                                  {busy === key ? '运行中…' : '运行契约'}
-                                </button>
-                              </div>
-                              <small className="muted">
-                                令牌：{combo.tokens.join('、')}
-                                {combo.lastRunAt === null ? '' : ' · 最近运行 ' + shortTime(combo.lastRunAt)}
-                                {combo.adapterVersion === null ? '' : ' · 适配器 ' + combo.adapterVersion}
-                                {combo.suiteVersion === null ? '' : ' · 套件 ' + combo.suiteVersion}
-                              </small>
-                              {combo.cases.length === 0 ? null : (
-                                <small className="muted">
-                                  用例：{combo.cases.map((item) => item.name + '(' + item.status + ')').join(' · ')}
-                                </small>
-                              )}
-                            </li>
-                          );
-                        })}
-                      </ul>
-                      <div className="arevactions">
-                        {CAPABILITY_STATUSES.map((status) => (
-                          <button
-                            key={status}
-                            type="button"
-                            className={row.capabilityStatus === status ? 'solid' : 'flat'}
-                            disabled={busy !== null || capability === undefined || row.capabilityStatus === status}
-                            onClick={() => { if (capability !== undefined) void setStatus(capability, status); }}
-                          >
-                            {CAPABILITY_STATUS_LABEL[status]}
-                          </button>
-                        ))}
-                      </div>
-                      {row.capabilityStatus === 'pending_verification' && row.lastVerifiedAt === null ? (
-                        <small className="muted">还没有验证时间：先运行契约，通过后再切换到试用或启用。</small>
-                      ) : null}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </section>
+            <div className="mh-formrow" style={{ marginTop: 12 }}>
+              <label className="mh-field grow">
+                <span>手动添加模型 ID 或火山方舟接入点 ID（如 ep-2025...）</span>
+                <div className="mh-keyinput">
+                  <input value={manualModel} onChange={(e) => setManualModel(e.target.value)} placeholder="输入模型 ID，回车或点右侧添加" onKeyDown={(e) => { if (e.key === 'Enter' && manualModel.trim()) { e.preventDefault(); const v = manualModel.trim(); setSelectedModels((p) => p.includes(v) ? p : [...p, v]); setManualModel(''); } }} />
+                  <button type="button" className="flat" onClick={() => { const v = manualModel.trim(); if (!v) return; setSelectedModels((p) => p.includes(v) ? p : [...p, v]); setManualModel(''); }}>加入清单</button>
+                </div>
+              </label>
+            </div>
 
-          <section className="scside" aria-label="契约运行历史">
-            <div className="scblock">
-              <header className="scblockhead">
-                <h3>契约运行历史 <small>{runList.length} 条</small></h3>
-                <span className="muted small">只追加，不可修改或删除</span>
-              </header>
-              {runList.length === 0 ? (
-                <p className="muted">还没有运行记录。点击能力组合上的「运行契约」开始第一次验证。</p>
-              ) : (
-                <ul className="alhistory">
-                  {runList.map((run) => {
-                    const counts = caseCounts(run);
-                    return (
-                      <li key={run.id} className={run.status === 'passed' ? 'on' : ''}>
-                        <div className="arevhead">
-                          <span className={run.status === 'passed' ? 'chip ok' : 'chip warn'}>{run.status === 'passed' ? '通过' : '失败'}</span>
-                          <span>{run.modelId} {run.modelVersion} · {run.operation} · {run.inputCombination}</span>
-                        </div>
-                        <small className="muted">
-                          {shortTime(run.createdAt)} · {run.durationMs} ms · 用例 通过 {counts.passed} / 失败 {counts.failed} / 跳过 {counts.skipped}
-                          {' · '}适配器 {run.adapterVersion} · 套件 {run.suiteVersion}
-                        </small>
-                      </li>
-                    );
+            {selectedModels.length > 0 ? (
+              <div className="mh-selected-tags" aria-label="待添加模型清单">
+                {selectedModels.map((m) => (
+                  <span key={m} className="mh-sel-tag">
+                    <small className={'mh-kinddot ' + (isVideoModelName(m) ? 'vid' : 'img')} />
+                    {m}
+                    <button type="button" aria-label={'移除 ' + m} onClick={() => setSelectedModels((p) => p.filter((x) => x !== m))}>×</button>
+                  </span>
+                ))}
+              </div>
+            ) : null}
+
+            <div className="mh-advrow">
+              <label className="mh-checklabel"><input type="checkbox" checked={wizSkipPrice} onChange={(e) => setWizSkipPrice(e.target.checked)} />不填价格直接添加（费用仅作统计，不填不影响生成）</label>
+              {!wizSkipPrice ? (
+                <label className="mh-mini-field">默认单价（元）<input value={wizPriceOverride} onChange={(e) => setWizPriceOverride(e.target.value)} placeholder="如 0.20（图）/ 0.50（视频每秒）" /></label>
+              ) : null}
+              <label className="mh-mini-field">视频接口类型
+                <select value={wizVideoProto} onChange={(e) => setWizVideoProto(e.target.value as 'auto' | 'ark_video' | 'xai_video')}>
+                  <option value="auto">自动匹配（方舟→原生，其他→Grok兼容）</option>
+                  <option value="ark_video">火山方舟原生（/api/v3）</option>
+                  <option value="xai_video">Grok / xAI 视频（/v1/videos）</option>
+                </select>
+              </label>
+            </div>
+
+            <div className="mh-wizfoot">
+              <button type="button" className="solid mh-primary-btn" disabled={busy !== null || selectedModels.length === 0} onClick={() => void addSelectedModels()}>
+                {busy === 'add' ? '正在自动配置渠道、密钥和模型…' : '确认添加并启用所选模型（' + selectedModels.length + '）'}
+              </button>
+              <span className="hint">添加后自动启用并写入电脑与手机可用的路由，无需再跑契约测试。</span>
+            </div>
+          </div>
+        </section>
+      ) : null}
+
+      <nav className="mh-tabs" aria-label="模型配置视图切换">
+        <button type="button" className={tab === 'models' ? 'on' : ''} onClick={() => setTab('models')}>
+          已接入的模型 <span className="mh-badge">{groupedModels.length}</span>
+        </button>
+        <button type="button" className={tab === 'providers'} onClick={() => setTab('providers')}>
+          平台与密钥 <span className="mh-badge">{channelList.length}</span>
+        </button>
+      </nav>
+
+      {tab === 'models' ? (
+        <section className="mh-section" aria-label="已接入的模型列表">
+          <div className="mh-toolbar">
+            <input className="mh-search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="搜索模型名或平台…" aria-label="搜索已接入模型" />
+            <span className="hint">提示：带「视频」标记且走方舟原生或 Grok 视频协议的模型可在手机远程下发视频任务。</span>
+          </div>
+          {channels.isLoading || capabilities.isLoading ? <p className="empty">正在读取模型…</p> : null}
+          {!channels.isLoading && groupedModels.length === 0 ? (
+            <div className="mh-empty-state">
+              <h3>还没有接入任何模型</h3>
+              <p>只需一个火山方舟或 OpenAI 兼容平台的 API Key，三步就能把图像和视频模型配好。</p>
+              <button type="button" className="solid mh-primary-btn" onClick={() => setWizardOpen(true)}>+ 立即添加第一个模型</button>
+            </div>
+          ) : null}
+          <div className="mh-model-grid">
+            {groupedModels.map((group) => {
+              const video = isVideoModelName(group.modelId) || group.caps.every((c) => c.operation.startsWith('video.'));
+              const enabledCount = group.caps.filter((c) => c.status === 'enabled').length;
+              const allEnabled = enabledCount > 0;
+              const proto = group.channel?.protocol ?? '';
+              const workerVideoOk = proto === 'ark_video' || proto === 'xai_video' || proto === 'mock_vendor';
+              return (
+                <article key={group.modelId + '::' + group.caps[0]?.channelId} className={'mh-model-card' + (allEnabled ? '' : ' is-off')}>
+                  <div className="mh-model-top">
+                    <span className={'mh-family-badge ' + (video ? 'vid' : 'img')}>{video ? '视频生成' : '图像生成'}</span>
+                    <span className={allEnabled ? 'chip ok' : 'chip neutral'}>{allEnabled ? '已启用' : '已停用'}</span>
+                  </div>
+                  <h3 className="mh-model-title" title={group.modelId}>{group.modelId}</h3>
+                  <div className="mh-model-meta">
+                    <span>平台：{group.channel?.name ?? '未知渠道'}</span>
+                    <span>密钥：{group.channel?.keyRef && group.channel.keyStatus !== 'disabled' ? (group.channel.keyMaskedHint ?? '已保存') : '未配置'}</span>
+                  </div>
+                  {video && !workerVideoOk ? <p className="mh-warnline">该协议电脑 Worker 暂不支持视频后台执行</p> : null}
+                  <div className="mh-model-actions">
+                    <button type="button" className={allEnabled ? 'flat' : 'solid'} disabled={busy !== null} onClick={() => void Promise.all(group.caps.map((c) => toggleCapEnabled(c)))}>
+                      {allEnabled ? '停用' : '启用'}
+                    </button>
+                    <button type="button" className="flat" onClick={() => {
+                      const c = group.caps[0];
+                      if (!c || !group.channel) return;
+                      setPriceEditor({ channelId: group.channel.id, modelId: group.modelId, operation: c.operation });
+                      setPriceDraft(defaultPriceFor(group.modelId, c.operation).yuan);
+                    }}>设参考价</button>
+                  </div>
+                  {priceEditor && priceEditor.channelId === group.channel?.id && priceEditor.modelId === group.modelId ? (
+                    <div className="mh-inline-editor">
+                      <label>参考单价（元）<input value={priceDraft} onChange={(e) => setPriceDraft(e.target.value)} /></label>
+                      <div className="mh-model-actions">
+                        <button type="button" className="solid" disabled={busy !== null} onClick={() => void saveQuickPrice()}>保存</button>
+                        <button type="button" className="flat" onClick={() => setPriceEditor(null)}>取消</button>
+                      </div>
+                    </div>
+                  ) : null}
+                </article>
+              );
+            })}
+          </div>
+
+          <details className="mh-advanced-fold">
+            <summary onClick={() => setShowAdvanced(true)}>高级：模型类型微调（通常无需修改，系统已自动识别）</summary>
+            <div style={{ marginTop: 12 }}>
+              <ModelProfilePanel channels={channelList} />
+            </div>
+          </details>
+        </section>
+      ) : (
+        <section className="mh-section" aria-label="平台与密钥管理">
+          <div className="mh-toolbar"><span className="hint">在这里给每个平台统一配置或更换 API Key、启停渠道、测试拉取模型列表。</span></div>
+          <div className="mh-provider-grid">
+            {channelList.map((ch) => {
+              const hasKey = Boolean(ch.keyRef && ch.keyStatus !== 'disabled');
+              return (
+                <article key={ch.id} className="mh-card mh-provider-card">
+                  <div className="mh-provider-head">
+                    <div>
+                      <h3>{ch.name}</h3>
+                      <p className="muted">{protocolLabel(ch.protocol)} · 区域 {ch.region} · 并发 {ch.concurrencyLimit} / 每分钟 {ch.rateLimitPerMinute} 次</p>
+                    </div>
+                    <div className="mh-ch-status">
+                      <span className={ch.status === 'active' ? 'chip ok' : 'chip warn'}>{ch.status === 'active' ? '运行中' : '已停用'}</span>
+                      <span className={hasKey ? 'chip ok' : 'chip warn'}>{hasKey ? 'Key 已配置' : '未配 Key'}</span>
+                    </div>
+                  </div>
+                  <div className="mh-url-line" title={ch.baseUrl}>{ch.baseUrl}</div>
+                  <div className="mh-keyinput">
+                    <input
+                      type="password"
+                      value={keyDrafts[ch.id] ?? ''}
+                      onChange={(e) => setKeyDrafts((prev) => ({ ...prev, [ch.id]: e.target.value }))}
+                      placeholder={hasKey ? '当前密钥 ' + (ch.keyMaskedHint ?? '已保存') + '，输入新 Key 即可更换' : '粘贴 API Key 进行配置'}
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
+                    <button type="button" className="solid" disabled={busy !== null} onClick={() => void saveChannelKey(ch)}>
+                      {busy === 'key:' + ch.id ? '保存中…' : hasKey ? '更换 Key' : '保存 Key'}
+                    </button>
+                  </div>
+                  <div className="mh-model-actions" style={{ marginTop: 10 }}>
+                    <button type="button" className="flat" disabled={busy !== null} onClick={() => { setTab('models'); setWizardOpen(true); setWizardSource('existing'); setWizExistingChannelId(ch.id); void pullModels(ch); }}>
+                      {busy === 'pull' ? '拉取中…' : '拉取模型并添加'}
+                    </button>
+                    <button type="button" className="flat" disabled={busy !== null} onClick={() => void toggleChannelStatus(ch)}>
+                      {ch.status === 'active' ? '停用渠道' : '启用渠道'}
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      <details className="mh-advanced-fold" onToggle={(e) => { if ((e.currentTarget as HTMLDetailsElement).open) setShowAdvanced(true); }}>
+        <summary>高级：供应商契约矩阵、测试与运行日志（供开发者排查协议兼容性，普通用户不需要使用）</summary>
+        {showAdvanced ? (
+          <div className="mh-adv-body">
+            <div className="mh-toolbar" style={{ marginTop: 12 }}>
+              <span className="chip neutral">契约套件 {definitions.data?.suiteVersion ?? '…'}</span>
+              <span className="hint">注意：契约测试会对上游发送真实测试请求，可能产生少量调用费用。通过上方「添加模型」接入的模型已自动启用，无需运行此测试。</span>
+            </div>
+            {matrixEnabled.isLoading ? <p className="muted">正在读取契约矩阵…</p> : null}
+            {rows.map((row) => {
+              const summary = contractSummary(row);
+              return (
+                <div key={row.capabilityId} className="mh-card" style={{ marginTop: 10 }}>
+                  <b>{row.channelName} · {row.modelId} · {row.operation}</b>
+                  <p className="hint">状态 {CAPABILITY_STATUS_LABEL[row.capabilityStatus]} · 组合验证 {summary.verified}/{summary.supported} · 最近验证 {shortTime(row.lastVerifiedAt)}</p>
+                  <div className="mh-chips" style={{ marginTop: 8 }}>
+                    {row.combos.map((combo) => (
+                      <button key={combo.combo} type="button" className="flat" disabled={busy !== null || !combo.supported || row.channelStatus !== 'active'} onClick={() => void runContract(row, combo)}>
+                        {combo.combo}（{comboStatusLabel(combo.status)}）
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+            {runList.length > 0 ? (
+              <div className="mh-card" style={{ marginTop: 10 }}>
+                <h4>最近契约运行</h4>
+                <ul className="mh-run-list">
+                  {runList.slice(0, 10).map((r) => {
+                    const c = caseCounts(r);
+                    return <li key={r.id}>{shortTime(r.createdAt)} · {r.modelId} · {r.inputCombination} · {r.status === 'passed' ? '通过' : '失败'}（用例通过 {c.passed}/失败 {c.failed}）· {r.durationMs}ms</li>;
                   })}
                 </ul>
-              )}
-            </div>
-          </section>
-        </div>
-      )}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </details>
     </div>
   );
 }
