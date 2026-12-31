@@ -9,7 +9,7 @@ import { ApiError, errorBody, statusFor } from './errors.js';
 import { DomainError } from './domain/errors.js';
 import { REDACT_PATHS, scrub, scrubText } from './logging.js';
 import { buildOpenApi } from './openapi.js';
-import { registerAssetGovernanceRoutes, registerBudgetRoutes, registerChannelRoutes, registerContentRoutes, registerContinuityRoutes, registerConversationRoutes, registerEgressRoutes, registerIdentityRoutes, registerImageGenerationRoutes, registerJobRoutes, registerPairingRoutes, registerVendorContractRoutes, registerVideoRoutes, registerMediaRoutes, registerProjectRoutes, registerSkillRoutes, registerShotAdoptionRoutes, registerCutTimelineRoutes, registerRenderRoutes, registerReviewRoutes, registerSyncOverviewRoutes, registerOperationsRoutes, type OperationsRouteOptions } from './routes/index.js';
+import { registerAssetGovernanceRoutes, registerBudgetRoutes, registerChannelRoutes, registerContentRoutes, registerContinuityRoutes, registerConversationRoutes, registerEgressRoutes, registerIdentityRoutes, registerImageGenerationRoutes, registerJobRoutes, registerVideoWorkspaceRoutes, registerPairingRoutes, registerVendorContractRoutes, registerVideoRoutes, registerMediaRoutes, registerProjectRoutes, registerSkillRoutes, registerShotAdoptionRoutes, registerCutTimelineRoutes, registerRenderRoutes, registerReviewRoutes, registerSyncOverviewRoutes, registerOperationsRoutes, type OperationsRouteOptions } from './routes/index.js';
 import { registerAuthHook } from './auth.js';
 import { registerDesktopCors } from './desktop-cors.js';
 import type { StreamFn } from '@earendil-works/pi-agent-core';
@@ -160,6 +160,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     registerAssetGovernanceRoutes(app, options.database);
     registerImageGenerationRoutes(app, options.database);
     registerVideoRoutes(app, options.database, secretBox);
+    registerVideoWorkspaceRoutes(app, options.database);
     registerShotAdoptionRoutes(app, options.database);
     registerCutTimelineRoutes(app, options.database);
     registerRenderRoutes(app, options.database, {

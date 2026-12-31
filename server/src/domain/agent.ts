@@ -1,4 +1,5 @@
 import { createAssistantMessageEventStream, type Api, type AssistantMessage, type AssistantMessageEvent, type AssistantMessageEventStream, type Model, type SimpleStreamOptions, type TranscriptContext, type Usage } from '@earendil-works/pi-ai';
+import { normalizeTextProviderBaseUrl } from '../adapters/base-url.js';
 import { Agent, type AgentEvent, type AgentTool, type StreamFn } from '@earendil-works/pi-agent-core';
 import { arr, bool, int, obj, opt, str } from '@earendil-works/pi-schema';
 import {
@@ -129,9 +130,8 @@ export const PLANNING_TOOL_NAMES = [
 export type PlanningToolName = (typeof PLANNING_TOOL_NAMES)[number];
 
 /** Restores the internal:// scheme into the http transport URL used by provider SDKs. */
-export function providerBaseUrl(channelBaseUrl: string): string {
-  if (/^internal:\/\//i.test(channelBaseUrl)) return channelBaseUrl.replace(/^internal:\/\//i, 'http://');
-  return channelBaseUrl.replace(/\/+$/, '');
+export function providerBaseUrl(channelBaseUrl: string, protocol = 'openai_compatible'): string {
+  return normalizeTextProviderBaseUrl(channelBaseUrl, protocol);
 }
 
 export type PlanningApi = 'openai-completions' | 'anthropic-messages' | 'google-generative-ai';
@@ -171,7 +171,7 @@ export function buildPlanningModel(
     name: capability.modelId,
     api,
     provider: providerForApi(api),
-    baseUrl: providerBaseUrl(channel.baseUrl),
+    baseUrl: providerBaseUrl(channel.baseUrl, channel.protocol),
     reasoning: false,
     input: ['text'],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
@@ -208,20 +208,182 @@ export interface PlanningStreamFactoryInput {
  * Default server stream function. Loads the Pi provider adapter lazily per protocol and injects the
  * decrypted credential and the server-side token cap; the credential never leaves this closure.
  */
+/**
+ * Human-readable diagnosis for provider stream failures. Never includes credentials.
+ */
+export function describeUpstreamStreamError(rawMessage: string): string {
+  const msg = (rawMessage || '').trim();
+  const lower = msg.toLowerCase();
+  if (/<!doctype html|<html[\s>]|unexpected token '</i.test(msg)) {
+    return '上游返回了网页 HTML 而不是模型数据（通常是渠道 Base URL 填成了网站首页或缺少 /v1）。请到「模型配置」检查该渠道的 Base URL。原始信息：' + msg.slice(0, 200);
+  }
+  if (lower.includes('without finish_reason')) {
+    return '上游数据流中途结束且未返回结束标记（可能是 Base URL 缺少 /v1 导致连到网页端点、网关超时或连接被重置）。系统已尝试自动恢复/重连；若仍失败，请点下方「重试」或在「模型配置」核对 Base URL。';
+  }
+  if (/\b401\b|unauthorized|invalid api key|incorrect api key|authentication/.test(lower)) {
+    return 'API Key 无效或已过期（401），请在「模型配置」更新该渠道的 API Key。原始信息：' + msg.slice(0, 200);
+  }
+  if (/\b403\b|forbidden|permission denied/.test(lower)) {
+    return '上游拒绝了访问权限（403），请检查 API Key 权限或模型是否对该账号开放。原始信息：' + msg.slice(0, 200);
+  }
+  if (/\b429\b|rate limit|too many requests|overloaded/.test(lower)) {
+    return '上游触发限流或繁忙（429），已自动退避重试仍未成功，请稍后再点「重试」。';
+  }
+  if (/\b(502|503|504)\b|bad gateway|service unavailable|gateway timeout/.test(lower)) {
+    return '上游服务暂时不可用（' + (msg.match(/\b(502|503|504)\b/)?.[1] ?? '5xx') + '），已自动重试仍未恢复，请稍后重试。';
+  }
+  return msg.slice(0, 420) || '上游模型服务返回未知错误';
+}
+
+export function isRetryableUpstreamError(message: string, signal?: AbortSignal): boolean {
+  if (signal?.aborted) return false;
+  const m = message.toLowerCase();
+  if (/\b401\b|\b403\b|unauthorized|forbidden|invalid api key|insufficient_quota|billing|<!doctype html|<html[\s>]|context.?length/.test(m)) return false;
+  return /\b(408|409|429|500|502|503|504)\b|rate.?limit|too many requests|overloaded|bad gateway|service unavailable|gateway timeout|econnreset|etimedout|eai_again|fetch failed|socket hang up|terminated|network error|stream ended without finish_reason|connection error/.test(m);
+}
+
+function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) { resolve(false); return; }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve(true);
+    }, ms);
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+/** Salvages a cut-off stream when it already produced usable text or complete tool calls. */
+export function salvageTruncatedAssistantMessage(message: AssistantMessage): AssistantMessage | null {
+  if (message.stopReason !== 'error' && message.stopReason !== 'aborted') return null;
+  const err = String(message.errorMessage ?? '').toLowerCase();
+  if (!err.includes('finish_reason') && !err.includes('stream ended')) return null;
+  if (!Array.isArray(message.content)) return null;
+  const hasText = message.content.some((b) => b.type === 'text' && typeof b.text === 'string' && b.text.trim().length > 0);
+  const toolBlocks = message.content.filter((b) => b.type === 'toolCall') as Array<{ type: 'toolCall'; argumentsError?: string }>;
+  const allToolsComplete = toolBlocks.length > 0 && toolBlocks.every((b) => !b.argumentsError);
+  if (!hasText && !allToolsComplete) return null;
+  const { errorMessage: _drop, ...rest } = message as unknown as Record<string, unknown>;
+  void _drop;
+  const stopReason = toolBlocks.length > 0 && allToolsComplete ? 'toolUse' : 'stop';
+  return { ...(rest as unknown as AssistantMessage), stopReason };
+}
+
+/** Wraps one inner provider stream attempt; resolves with a structured outcome instead of throwing. */
+async function runOnePlanningAttempt(
+  runInner: () => Promise<AssistantMessageEventStream>,
+  out: AssistantMessageEventStream,
+  signal?: AbortSignal,
+): Promise<{ status: 'done' | 'error' | 'aborted'; message: AssistantMessage; emittedPayload: boolean }> {
+  let emittedPayload = false;
+  let lastPartial: AssistantMessage | null = null;
+  const finishError = (msg: AssistantMessage): { status: 'error'; message: AssistantMessage; emittedPayload: boolean } => {
+    out.end(msg);
+    return { status: 'error', message: msg, emittedPayload };
+  };
+  try {
+    const inner = await runInner();
+    for await (const event of inner) {
+      if (signal?.aborted && event.type !== 'error') {
+        const m = (event as { partial?: AssistantMessage }).partial ?? lastPartial ?? makeEmptyErrorMessage('aborted', 'Request was aborted');
+        const abortedMsg = { ...m, stopReason: 'aborted', errorMessage: 'Request was aborted' } as AssistantMessage;
+        out.push({ type: 'error', reason: 'aborted', error: abortedMsg });
+        out.end(abortedMsg);
+        return { status: 'aborted', message: abortedMsg, emittedPayload };
+      }
+      if (event.type === 'error') {
+        const errMsg = event.error;
+        const salvaged = signal?.aborted ? null : salvageTruncatedAssistantMessage(errMsg);
+        if (salvaged) {
+          const reason = salvaged.stopReason === 'toolUse' ? 'toolUse' : 'stop';
+          out.push({ type: 'done', reason, message: salvaged });
+          out.end(salvaged);
+          return { status: 'done', message: salvaged, emittedPayload };
+        }
+        out.push(event);
+        if (signal?.aborted || errMsg.stopReason === 'aborted') {
+          out.end(errMsg);
+          return { status: 'aborted', message: errMsg, emittedPayload };
+        }
+        return finishError(errMsg);
+      }
+      if (event.type === 'done') {
+        out.push(event);
+        out.end(event.message);
+        return { status: 'done', message: event.message, emittedPayload };
+      }
+      if (event.type !== 'start') emittedPayload = true;
+      if ('partial' in event && event.partial) lastPartial = event.partial;
+      out.push(event);
+    }
+    const result = await inner.result();
+    if (result && result.stopReason === 'error' && !signal?.aborted) {
+      const salvaged = salvageTruncatedAssistantMessage(result);
+      if (salvaged) {
+        out.push({ type: 'done', reason: salvaged.stopReason === 'toolUse' ? 'toolUse' : 'stop', message: salvaged });
+        out.end(salvaged);
+        return { status: 'done', message: salvaged, emittedPayload };
+      }
+      return finishError(result);
+    }
+    if (result) {
+      out.end(result);
+      return { status: result.stopReason === 'aborted' ? 'aborted' : 'done', message: result, emittedPayload };
+    }
+    return finishError(makeEmptyErrorMessage('error', 'Stream ended without finish_reason'));
+  } catch (error) {
+    const text = error instanceof Error ? error.message : String(error);
+    if (signal?.aborted) {
+      const m = lastPartial ? { ...lastPartial, stopReason: 'aborted' as const, errorMessage: 'Request was aborted' } : makeEmptyErrorMessage('aborted', 'Request was aborted');
+      out.push({ type: 'error', reason: 'aborted', error: m });
+      out.end(m);
+      return { status: 'aborted', message: m, emittedPayload };
+    }
+    return finishError(makeEmptyErrorMessage('error', text));
+  }
+}
+
+function makeEmptyErrorMessage(stopReason: 'error' | 'aborted', errorMessage: string): AssistantMessage {
+  return {
+    role: 'assistant', content: [], api: 'openai-completions', provider: 'openai', model: 'unknown',
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+    stopReason, errorMessage, timestamp: Date.now(),
+  } as unknown as AssistantMessage;
+}
+
+/**
+ * Default server stream function. Loads the Pi provider adapter lazily per protocol and injects the
+ * decrypted credential and the server-side token cap; the credential never leaves this closure.
+ *
+ * Resilience (DeepSeek-harness style):
+ *  - Up to 2 automatic retries with exponential backoff on transient 429/5xx/network/stream-drop errors,
+ *    ONLY while no content has been forwarded to the agent yet (never duplicates side effects or text).
+ *  - Salvages a truncated stream that lacks finish_reason but already carries complete text or tool calls.
+ *  - Converts cryptic provider failures into actionable Chinese diagnostics.
+ */
 export function createDefaultPlanningStreamFn(input: PlanningStreamFactoryInput): StreamFn {
-  const api = planningApiForProtocol(input.route.resolution.channel.protocol);
+  const protocol = input.route.resolution.channel.protocol;
+  const api = planningApiForProtocol(protocol);
   const model = api ? buildPlanningModel(input.route, api, input.maxOutputTokens) : null;
   return (requestModel: Model<Api>, context: TranscriptContext, options?: SimpleStreamOptions): AssistantMessageEventStream | Promise<AssistantMessageEventStream> => {
     if (!api || !model) {
-      return errorStream('channel protocol does not support text planning', String(requestModel?.api ?? 'unknown'), String(requestModel?.provider ?? 'unknown'), String(requestModel?.id ?? ''));
+      return errorStream('当前渠道协议不支持文本对话（请在「模型配置」选择 OpenAI 兼容、DeepSeek、Anthropic 或 Gemini 协议渠道）', String(requestModel?.api ?? 'unknown'), String(requestModel?.provider ?? 'unknown'), String(requestModel?.id ?? ''));
     }
+    const signal = options?.signal;
     const effective: SimpleStreamOptions = {
       ...options,
       apiKey: input.route.credential,
       maxTokens: input.maxOutputTokens,
       sessionId: input.sessionId,
+      maxRetries: 1,
+      maxRetryDelayMs: 2500,
+      ...(options?.fetch === undefined ? { fetch: (url: string | URL | Request, init?: RequestInit) => globalThis.fetch(url, init) } : {}),
     };
-    const run = async (): Promise<AssistantMessageEventStream> => {
+    const runInner = async (): Promise<AssistantMessageEventStream> => {
       if (api === 'anthropic-messages') {
         const mod = await import('@earendil-works/pi-ai/api/anthropic-messages');
         return mod.streamSimple(model as unknown as Model<'anthropic-messages'>, context, effective);
@@ -233,29 +395,66 @@ export function createDefaultPlanningStreamFn(input: PlanningStreamFactoryInput)
       const mod = await import('@earendil-works/pi-ai/api/openai-completions');
       return mod.streamSimple(model as unknown as Model<'openai-completions'>, context, effective);
     };
-    const stream = createAssistantMessageEventStream();
-    run().then(
-      (inner) => {
-        void (async () => {
-          try {
-            for await (const event of inner) stream.push(event);
-            stream.end(await inner.result());
-          } catch (error) {
-            const failed = errorStream(error instanceof Error ? error.message : 'planning stream failed', model.api, model.provider, model.id);
-            stream.push({ type: 'error', reason: 'error', error: (await failed.result()) as AssistantMessage });
-            stream.end(await failed.result());
+
+    const outer = createAssistantMessageEventStream();
+    void (async () => {
+      const maxRetries = 2;
+      let attempt = 0;
+      for (;;) {
+        const attemptOut = createAssistantMessageEventStream();
+        // Drain attemptOut into outer (only non-error events when an error might be retried; to keep
+        // partial streaming live, we forward events immediately and only retry when nothing was forwarded).
+        const outcomePromise = runOnePlanningAttempt(runInner, attemptOut, signal);
+        // Hold back `error` events until we know this attempt won't be retried, so the outer stream
+        // never sees `error` followed by a retry's `start`.
+        let deferredErrorEvent: AssistantMessageEvent | null = null;
+        const forwarder = (async () => {
+          for await (const ev of attemptOut) {
+            if (ev.type === 'error') {
+              deferredErrorEvent = ev;
+              continue;
+            }
+            outer.push(ev);
           }
         })();
-      },
-      (error: unknown) => {
-        const failed = errorStream(error instanceof Error ? error.message : 'planning stream failed', model.api, model.provider, model.id);
-        void failed.result().then((msg) => {
-          stream.push({ type: 'error', reason: 'error', error: msg as AssistantMessage });
-          stream.end(msg as AssistantMessage);
-        });
-      },
-    );
-    return stream;
+        const outcome = await outcomePromise;
+        await forwarder;
+        if (outcome.status === 'done') {
+          outer.end(outcome.message);
+          return;
+        }
+        if (outcome.status === 'aborted' || signal?.aborted) {
+          const abortedMsg = (signal?.aborted && outcome.message.stopReason !== 'aborted'
+            ? { ...outcome.message, stopReason: 'aborted', errorMessage: 'Request was aborted' }
+            : outcome.message) as AssistantMessage;
+          outer.push(deferredErrorEvent ?? { type: 'error', reason: 'aborted', error: abortedMsg });
+          outer.end(abortedMsg);
+          return;
+        }
+        const rawErr = String(outcome.message.errorMessage ?? 'upstream stream failed');
+        if (!outcome.emittedPayload && attempt < maxRetries && isRetryableUpstreamError(rawErr, signal)) {
+          const ok = await sleepWithAbort(500 * Math.pow(2, attempt) + Math.floor(Math.random() * 150), signal);
+          attempt += 1;
+          if (!ok) {
+            const abortedMsg = { ...makeEmptyErrorMessage('aborted', 'Request was aborted'), api: model.api, provider: model.provider, model: model.id } as AssistantMessage;
+            outer.push({ type: 'error', reason: 'aborted', error: abortedMsg });
+            outer.end(abortedMsg);
+            return;
+          }
+          continue;
+        }
+        const friendly = describeUpstreamStreamError(rawErr);
+        const failedMsg = { ...outcome.message, errorMessage: friendly } as AssistantMessage;
+        outer.push({ type: 'error', reason: 'error', error: failedMsg });
+        outer.end(failedMsg);
+        return;
+      }
+    })().catch((err: unknown) => {
+      const msg = makeEmptyErrorMessage('error', err instanceof Error ? err.message : 'planning stream failed');
+      outer.push({ type: 'error', reason: 'error', error: msg });
+      outer.end(msg);
+    });
+    return outer;
   };
 }
 
@@ -1567,7 +1766,7 @@ export async function runPlanningTurn(input: RunPlanningTurnInput): Promise<RunP
 
   const model: Model<Api> = api
     ? (buildPlanningModel(route, api, limits.maxOutputTokens) as unknown as Model<Api>)
-    : ({ id: capability.modelId, name: capability.modelId, api: 'openai-completions', provider: 'openai', baseUrl: providerBaseUrl(channel.baseUrl), reasoning: false, input: ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: limits.maxOutputTokens } as Model<Api>);
+    : ({ id: capability.modelId, name: capability.modelId, api: 'openai-completions', provider: 'openai', baseUrl: providerBaseUrl(channel.baseUrl, channel.protocol), reasoning: false, input: ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: limits.maxOutputTokens } as Model<Api>);
 
   // The planner sees the most recent messages, not the oldest ones, so long conversations keep context.
   const history = await listRecentMessages(db, conversation.id, 100);
@@ -1701,8 +1900,12 @@ export async function runPlanningTurn(input: RunPlanningTurnInput): Promise<RunP
 
   if (timedOut) {
     await settleDelegatedCosts();
-    const failed = await failTurn(db, turn.id, { errorCode: 'TURN_TIMEOUT', errorMessage: 'planning turn timed out' });
-    await emit('turn_failed', { turnId: turn.id, errorCode: 'TURN_TIMEOUT' });
+    const msg = '本轮对话超过超时上限（' + Math.round(limits.turnTimeoutMs / 1000) + ' 秒）已自动终止。你可以点「重试」重新生成，或简化问题后编辑重发。';
+    const failed = await failTurn(db, turn.id, { errorCode: 'TURN_TIMEOUT', errorMessage: msg });
+    if (assistantText.trim().length > 0) {
+      await appendMessage(db, { conversationId: conversation.id, turnId: turn.id, role: 'assistant', content: assistantText, contentJson: { text: assistantText, partial: true, errorCode: 'TURN_TIMEOUT', modelId: capability.modelId }, stopReason: 'aborted' });
+    }
+    await emit('turn_failed', { turnId: turn.id, errorCode: 'TURN_TIMEOUT', message: msg, hasPartialText: assistantText.trim().length > 0 });
     await turnMetric('turn_failed', withDelegatedCost(failed), 'TURN_TIMEOUT');
     return { status: 'failed', turn: withDelegatedCost(failed), conversation: await getConversation(db, conversation.id), assistantText };
   }
@@ -1723,9 +1926,17 @@ export async function runPlanningTurn(input: RunPlanningTurnInput): Promise<RunP
   }
   if (lastStopReason === 'error' || lastErrorMessage) {
     await settleDelegatedCosts();
-    const failed = await failTurn(db, turn.id, { errorCode: 'PLANNING_UPSTREAM_ERROR', errorMessage: (lastErrorMessage ?? 'planning provider failed').slice(0, 500) });
-    await emit('turn_failed', { turnId: turn.id, errorCode: 'PLANNING_UPSTREAM_ERROR' });
-    await turnMetric('turn_failed', withDelegatedCost(failed), 'PLANNING_UPSTREAM_ERROR');
+    const rawError = (lastErrorMessage ?? 'planning provider failed').slice(0, 500);
+    const friendlyError = describeUpstreamStreamError(rawError);
+    const errorCode = /timeout|timed out|ETIMEDOUT/i.test(rawError) ? 'TURN_TIMEOUT' : 'PLANNING_UPSTREAM_ERROR';
+    const failed = await failTurn(db, turn.id, { errorCode, errorMessage: friendlyError });
+    const hasPartial = assistantText.trim().length > 0;
+    if (hasPartial) {
+      await appendMessage(db, { conversationId: conversation.id, turnId: turn.id, role: 'assistant', content: assistantText, contentJson: { text: assistantText, partial: true, errorCode, modelId: capability.modelId }, stopReason: 'stop' });
+      await emit('message_completed', { turnId: turn.id, role: 'assistant', partial: true });
+    }
+    await emit('turn_failed', { turnId: turn.id, errorCode, message: friendlyError, hasPartialText: hasPartial });
+    await turnMetric('turn_failed', withDelegatedCost(failed), errorCode);
     return { status: 'failed', turn: withDelegatedCost(failed), conversation: await getConversation(db, conversation.id), assistantText };
   }
 

@@ -137,9 +137,10 @@ input[type="checkbox"] { min-height: 0; width: 15px; height: 15px; accent-color:
   padding: 0 16px;
   background: var(--rail);
   border-bottom: 1px solid var(--line);
-  overflow: hidden;
+  /* Allow dropdown menus (e.g. 更多 ▾) to escape the top bar; horizontal overflow is clipped only on narrow viewports via media queries. */
+  overflow: visible;
   position: relative;
-  z-index: 20;
+  z-index: 40;
 }
 .topbar .brand { display: inline-flex; align-items: center; gap: 9px; font-weight: 700; font-size: 15px; white-space: nowrap; flex: none; color: var(--ink); letter-spacing: 0.1px; }
 .topbar .brand .mark, .brand .mark { width: 24px; height: 24px; border-radius: 7px; background: linear-gradient(135deg, #6d9bff, #7c5cff); box-shadow: 0 3px 10px rgba(91, 140, 255, .35); position: relative; }

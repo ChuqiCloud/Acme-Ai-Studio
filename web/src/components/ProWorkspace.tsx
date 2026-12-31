@@ -3,17 +3,22 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../lib/api';
 import { shortTime } from '../lib/format';
 import { onTablistKeyDown } from '../lib/tablist';
-import { MediaThumb, useMediaUrl } from './MediaThumb';
+import { MediaThumb } from './MediaThumb';
 import {
   adoptBlockReason, adoptionHistoryRows, candidateChipLabel, candidateOf, candidateStateTone,
   candidateVersionLabel, filterProShots, framesToSeconds, hasPendingGenerations, inCutLabel, previewTitle, proSummary,
-  resolvePreviewId, SHOT_REVIEW_LABEL, SHOT_REVIEW_TONE, shotReview, sortCandidates, adoptedTitle,
+  resolvePreviewId, sortCandidates,
   type ProFilter,
 } from '../lib/pro';
 import { useStudio } from '../state/store';
 import { canSubmitImageOperation, moveReferenceId, referencePayloadFor, toggleReferenceId } from '../lib/previewLogic';
 import { SkillPanel } from './SkillPanel';
-import type { ImageOperation, ProShotState, Shot, ShotCandidate, VerifiedImageRoute } from '../lib/types';
+import type { ImageOperation, ProShotState, Shot, VerifiedImageRoute, VideoTakeRecord } from '../lib/types';
+import { MediaView } from './MediaView';
+import { VideoGenerationPanel, shotVideoMeta } from './VideoStudioPanels';
+import {
+  defaultKeyframeForShot, hasActiveVideoJobs, takesForShot, videoPipelineSummary,
+} from '../lib/videoStudio';
 
 /**
  * Professional mode (task P3-07): shot table, central monitor, generation parameters, candidate
@@ -37,59 +42,10 @@ function errText(error: unknown): string {
   return '请求失败，请稍后重试';
 }
 
-function MonitorImage({ projectId, candidate, alt }: { projectId: string; candidate: ShotCandidate; alt: string }): JSX.Element {
-  // Every preview image goes through one bounded LRU (task P4-01 "媒体请求有预算"): a repeated
-  // fileId is served from memory (and, in the desktop shell, from the bounded disk cache first)
-  // while concurrent mounts of the same picture share one request.
-  const image = useMediaUrl(projectId, candidate.fileId);
-  if (image.failed) return <p className="error">图片读取失败（候选 {candidate.id.slice(0, 8)}）</p>;
-  if (image.url === null) return <div className="promonitorplaceholder">正在载入 {alt} …</div>;
-  return <img className="promonitorimg" src={image.url} alt={alt} />;
-}
 
-function Monitor({ projectId, shot, preview }: { projectId: string; shot: ProShotState; preview: ShotCandidate | null }): JSX.Element {
-  const [compare, setCompare] = useState(false);
-  const cut = candidateOf(shot, shot.current?.candidateId ?? null);
-  const canCompare = cut !== null && cut.status === 'ready' && preview !== null && preview.id !== cut.id;
-  const cutLabel = inCutLabel(shot);
-  return (
-    <section className="promonitor" aria-label="中央监看">
-      <header className="promonitorhead">
-        <div>
-          <b>主监看 · {shot.shotNo} 镜</b>
-          <small>{shot.title}</small>
-        </div>
-        <span className="prochips">
-          <span className="chip neutral" data-testid="preview-label">{previewTitle(preview)}</span>
-          <span className={'chip ' + (shot.current === null ? 'neutral' : 'ok')} data-testid="cut-label">{adoptedTitle(shot)}</span>
-        </span>
-      </header>
-      <div className="promonitorscreen">
-        {preview === null ? (
-          <div className="promonitorplaceholder">
-            {shot.counts.pending > 0 ? '候选生成中，完成后在此预览。' : shot.current === null ? '这一镜还没有可预览的候选，先在右侧生成参数里发起生成。' : '入剪候选缺失。'}
-          </div>
-        ) : (
-          <div className="promonitorframe">
-            <MonitorImage projectId={projectId} candidate={preview} alt={'预览 ' + candidateVersionLabel(preview)} />
-            {preview.reviewState !== 'adopted' ? <span className="promowatermark">预览 · 未入剪</span> : null}
-          </div>
-        )}
-        {compare && canCompare && cut !== null ? (
-          <div className="promonitorframe compare">
-            <MonitorImage projectId={projectId} candidate={cut} alt={'入剪 ' + candidateVersionLabel(cut)} />
-            <span className="promowatermark ok">入剪 {candidateVersionLabel(cut)} · 已采纳</span>
-          </div>
-        ) : null}
-      </div>
-      <div className="promonitorctl">
-        <button type="button" className={'flat' + (compare ? ' on' : '')} disabled={!canCompare} onClick={() => setCompare((v) => !v)}>
-          {compare ? '收起对比' : '与入剪版本对比'}
-        </button>
-        <small>{cutLabel === null ? '尚未入剪：时间线此刻没有这一镜的版本' : '时间线播放 ' + cutLabel + '（已采纳）'}</small>
-      </div>
-    </section>
-  );
+function cutLabelOrEmpty(shot: ProShotState): string {
+  const label = inCutLabel(shot);
+  return label === null ? '首帧图采纳后会作为静态镜头入剪；生成视频后在右侧「视频生成」里点「选用入剪」。' : '当前首帧入剪：' + label + '（视频入剪请在「视频生成」面板选用视频）';
 }
 
 function CandidateStrip({ shot, previewId, onPreview }: { shot: ProShotState; previewId: string | null; onPreview: (id: string) => void }): JSX.Element {
@@ -386,6 +342,14 @@ function ParamPanel({ projectId, shot, onDone }: { projectId: string; shot: ProS
   );
 }
 
+function latestReadyVideoIdFor(takes: readonly VideoTakeRecord[], shotId: string): string | null {
+  return takes.find((t) => t.shotId === shotId && t.phase === 'succeeded' && t.fileId)?.fileId ?? null;
+}
+
+function KeyframeLibraryPreview({ projectId, fileId }: { projectId: string; fileId: string }): JSX.Element {
+  return <MediaView projectId={projectId} fileId={fileId} kind="image" className="promonitorimg" alt="当前首帧图" />;
+}
+
 export function ProWorkspace({ projectId }: { projectId: string }): JSX.Element {
   const queryClient = useQueryClient();
   const notice = useStudio((state) => state.notice);
@@ -398,7 +362,7 @@ export function ProWorkspace({ projectId }: { projectId: string }): JSX.Element 
   const shotListQuery = useQuery({ queryKey: ['shots', projectId], queryFn: async () => api.shots(projectId) });
   const shotList: Shot[] = shotListQuery.data?.shots ?? [];
   const panelShotIds = shotList.map((shot) => shot.id);
-  const [filter, setFilter] = useState<ProFilter>('review');
+  const [filter, setFilter] = useState<ProFilter>('all');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [previewByShot, setPreviewByShot] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -406,6 +370,22 @@ export function ProWorkspace({ projectId }: { projectId: string }): JSX.Element 
   const [note, setNote] = useState('');
   const [selectionRestored, setSelectionRestored] = useState(false);
   const firstSelected = useRef<string | null>(null);
+  const [studioMode, setStudioMode] = useState<'keyframe' | 'video'>('video');
+  const [stageSource, setStageSource] = useState<'video' | 'image'>('video');
+  const [selectedKeyframeFileId, setSelectedKeyframeFileId] = useState<string | null>(null);
+  const [previewTake, setPreviewTake] = useState<VideoTakeRecord | null>(null);
+
+  const videoTakesQuery = useQuery({
+    queryKey: ['video-takes', projectId],
+    queryFn: async () => api.videoTakes(projectId),
+    refetchInterval: (q) => hasActiveVideoJobs(q.state.data?.takes ?? []) ? 3000 : false,
+  });
+  const videoTakes = useMemo(() => videoTakesQuery.data?.takes ?? [], [videoTakesQuery.data]);
+  const mediaObjectsQuery = useQuery({
+    queryKey: ['project-media-objects', projectId],
+    queryFn: async () => api.mediaObjects(projectId),
+  });
+  const mediaObjects = useMemo(() => mediaObjectsQuery.data?.mediaObjects ?? [], [mediaObjectsQuery.data]);
 
   const visible = useMemo(() => filterProShots(shots, filter), [shots, filter]);
   const selected: ProShotState | undefined = useMemo(() => {
@@ -434,6 +414,31 @@ export function ProWorkspace({ projectId }: { projectId: string }): JSX.Element 
 
   const previewId = selected === undefined ? null : resolvePreviewId(selected, previewByShot[selected.shotId] ?? null);
   const preview = selected === undefined ? null : candidateOf(selected, previewId);
+  useEffect(() => {
+    setPreviewTake(null);
+    setSelectedKeyframeFileId(null);
+    setStageSource('video');
+  }, [selected?.shotId]);
+  const latestReadyVideo = useMemo(() => {
+    if (!selected) return null;
+    return takesForShot(videoTakes, selected.shotId).find((t) => t.phase === 'succeeded' && t.fileId && t.mediaObjectId) ?? null;
+  }, [selected, videoTakes]);
+  const activeShotVideoCount = useMemo(
+    () => selected ? takesForShot(videoTakes, selected.shotId).filter((t) => t.phase === 'queued' || t.phase === 'running').length : 0,
+    [selected, videoTakes],
+  );
+  const activeKeyframeFileId = selectedKeyframeFileId
+    ?? (preview && preview.status === 'ready' ? preview.fileId : null)
+    ?? (selected ? (defaultKeyframeForShot(selected, mediaObjects)?.fileId ?? null) : null);
+  const kfShotsCount = useMemo(
+    () => shots.filter((s) => defaultKeyframeForShot(s, mediaObjects) !== null || s.candidates.some((c) => c.status === 'ready')).length,
+    [shots, mediaObjects],
+  );
+  const videoShotsCount = useMemo(
+    () => shots.filter((s) => latestReadyVideoIdFor(videoTakes, s.shotId) !== null).length,
+    [shots, videoTakes],
+  );
+  void latestReadyVideo;
   const block = preview === null ? '先选择一个已生成的候选' : preview.reviewState === 'adopted' ? '已是当前入剪版本' : adoptBlockReason(preview);
   const summary = proSummary(shots);
 
@@ -441,6 +446,8 @@ export function ProWorkspace({ projectId }: { projectId: string }): JSX.Element 
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['pro-shots', projectId] }),
       queryClient.invalidateQueries({ queryKey: ['shots', projectId] }),
+      queryClient.invalidateQueries({ queryKey: ['video-takes', projectId] }),
+      queryClient.invalidateQueries({ queryKey: ['project-media-objects', projectId] }),
     ]);
   }
 
@@ -472,27 +479,42 @@ export function ProWorkspace({ projectId }: { projectId: string }): JSX.Element 
     }
   }
 
-  if (pro.isLoading) return <div className="proworkspace"><p className="empty">正在载入专业模式镜头表…</p></div>;
+  if (pro.isLoading) return <div className="proworkspace"><p className="empty">正在载入视频制作镜头表…</p></div>;
   if (pro.isError) return <div className="proworkspace"><p className="error" role="alert">{errText(pro.error)}</p></div>;
 
+  const shownVideo = stageSource === 'video' ? (previewTake ?? latestReadyVideo) : null;
+  const showVideoStage = shownVideo !== null && shownVideo.fileId !== null;
+
   return (
-    <div className="proworkspace">
-      <header className="schead">
+    <div className="proworkspace vs-workspace" data-testid="video-studio-workspace">
+      <header className="schead vs-head">
         <div>
-          <h2>专业模式 <small>镜头表 · 主监看 · 生成参数 · 候选比较 · 采纳状态</small></h2>
+          <h2>视频制作 <small>首帧画面 → 镜头视频 → 选用入剪</small></h2>
           <p className="hint">
-            共 {summary.shots} 镜：已采纳 {summary.adopted} · 待审 {summary.review} · 生成中 {summary.generating} · 未生成 {summary.empty}
-            {summary.unsaved > 0 ? ' · 待审候选 ' + summary.unsaved : ''}
+            {videoPipelineSummary(summary.shots, kfShotsCount, videoShotsCount, videoTakes.filter((t) => t.phase === 'queued' || t.phase === 'running').length)}
           </p>
         </div>
         <div className="scheadctl">
           <span className="modeswitch" role="tablist" aria-label="镜头过滤" onKeyDown={onTablistKeyDown}>
-            <button type="button" role="tab" aria-selected={filter === 'review'} tabIndex={filter === 'review' ? 0 : -1} className={filter === 'review' ? 'on' : ''} onClick={() => setFilter('review')}>待审及当前</button>
-            <button type="button" role="tab" aria-selected={filter === 'all'} tabIndex={filter === 'all' ? 0 : -1} className={filter === 'all' ? 'on' : ''} onClick={() => setFilter('all')}>全部镜头</button>
+            <button type="button" role="tab" aria-selected={filter === 'review'} tabIndex={filter === 'review' ? 0 : -1} className={filter === 'review' ? 'on' : ''} onClick={() => setFilter('review')}>有候选/入剪</button>
+            <button type="button" role="tab" aria-selected={filter === 'all'} tabIndex={filter === 'all' ? 0 : -1} className={filter === 'all' ? 'on' : ''} onClick={() => setFilter('all')}>全部镜头（{shots.length}）</button>
           </span>
           <button type="button" className="flat" onClick={() => void refresh()}>刷新</button>
         </div>
       </header>
+      <div className="vs-pipeline" aria-label="视频制作流程">
+        <button type="button" className={'vs-pstep' + (studioMode === 'keyframe' ? ' on' : '')} onClick={() => setStudioMode('keyframe')}>
+          <b>1 首帧画面</b><span>{kfShotsCount}/{summary.shots} 镜已有图</span>
+        </button>
+        <span className="vs-parrow" aria-hidden="true">→</span>
+        <button type="button" className={'vs-pstep' + (studioMode === 'video' ? ' on' : '')} onClick={() => setStudioMode('video')}>
+          <b>2 镜头视频</b><span>{videoShotsCount}/{summary.shots} 镜已出片{videoTakes.filter((t) => t.phase === 'queued' || t.phase === 'running').length > 0 ? ' · ' + videoTakes.filter((t) => t.phase === 'queued' || t.phase === 'running').length + ' 生成中' : ''}</span>
+        </button>
+        <span className="vs-parrow" aria-hidden="true">→</span>
+        <button type="button" className="vs-pstep vs-pstep-link" onClick={() => useStudio.getState().setPanel('cut')}>
+          <b>3 视频编辑 / 导出</b><span>拼接、字幕与成片导出 →</span>
+        </button>
+      </div>
       {notice === null ? null : (
         <p className="notice" role="status">
           {notice}
@@ -507,25 +529,30 @@ export function ProWorkspace({ projectId }: { projectId: string }): JSX.Element 
           {shots.length > 0 && visible.length === 0 ? <p className="empty">没有待审或已入剪的镜头，切到「全部镜头」查看。</p> : null}
           <ul className="proshotlist">
             {visible.map((shot) => {
-              const state = shotReview(shot);
+              const meta = shotVideoMeta(shot, videoTakes, mediaObjects);
               return (
                 <li key={shot.shotId}>
                   <button
                     type="button"
-                    className={'proshotrow' + (selected?.shotId === shot.shotId ? ' on' : '')}
+                    className={'proshotrow vs-shotrow' + (selected?.shotId === shot.shotId ? ' on' : '')}
                     aria-pressed={selected?.shotId === shot.shotId}
-                    aria-label={'第 ' + shot.shotNo + ' 镜 ' + shot.title + ' ' + SHOT_REVIEW_LABEL[state]}
+                    aria-label={'第 ' + shot.shotNo + ' 镜 ' + shot.title}
                     data-shot-id={shot.shotId}
-                    data-review={state}
-                    onClick={() => setSelectedId(shot.shotId)}
+                    onClick={() => { setSelectedId(shot.shotId); setPreviewTake(null); }}
                   >
-                    <span className="proshotno">{String(shot.shotNo).padStart(2, '0')}</span>
-                    <span className="proshotmain">
-                      <b>{shot.title}</b>
-                      <small>{(shot.shotSize ?? '景别未定') + ' · ' + (shot.cameraMove ?? '运镜未定') + ' · ' + framesToSeconds(shot.durationFrames)}</small>
-                      <small>{shot.current === null ? '未入剪' : inCutLabel(shot) + ' 已采纳'}{shot.counts.unsaved > 0 ? ' · 待审 ' + shot.counts.unsaved : ''}{shot.counts.pending > 0 ? ' · 生成中 ' + shot.counts.pending : ''}</small>
+                    <span className="vs-thumb">
+                      {meta.coverFileId ? <MediaThumb projectId={projectId} fileId={meta.coverFileId} alt={shot.title} /> : <span className="vs-thumb-empty">{String(shot.shotNo).padStart(2, '0')}</span>}
+                      {meta.latestVideoFileId ? <span className="vs-thumb-play" aria-hidden="true">▶</span> : null}
                     </span>
-                    <span className={'chip ' + SHOT_REVIEW_TONE[state]}>{SHOT_REVIEW_LABEL[state]}</span>
+                    <span className="proshotmain">
+                      <b>{String(shot.shotNo).padStart(2, '0')} · {shot.title}</b>
+                      <small>{(shot.shotSize ?? '景别未定') + ' · ' + (shot.cameraMove ?? '运镜未定') + ' · ' + framesToSeconds(shot.durationFrames)}</small>
+                      <small className="vs-badges">
+                        {meta.activeCount > 0 ? <span className="chip blue">视频生成中 {meta.activeCount}</span> : null}
+                        {meta.readyCount > 0 ? <span className="chip ok">视频 {meta.readyCount} 条</span> : null}
+                        {meta.readyCount === 0 && meta.activeCount === 0 ? <span className="chip neutral">{meta.coverFileId ? '有首帧 · 未生视频' : '待做首帧'}</span> : null}
+                      </small>
+                    </span>
                   </button>
                 </li>
               );
@@ -535,34 +562,96 @@ export function ProWorkspace({ projectId }: { projectId: string }): JSX.Element 
 
         <section className="promain">
           {selected === undefined ? (
-            <p className="empty">选择左侧一个镜头查看主监看与候选。</p>
+            <p className="empty">选择左侧一个镜头查看主监看、首帧图与视频镜头。</p>
           ) : (
             <>
-              <Monitor projectId={projectId} shot={selected} preview={preview} />
+              <section className="promonitor vs-monitor" aria-label="中央监看">
+                <header className="promonitorhead">
+                  <div>
+                    <b>监看 · 第 {selected.shotNo} 镜</b>
+                    <small>{selected.title} · {framesToSeconds(selected.durationFrames)}</small>
+                  </div>
+                  <div className="prochips">
+                    <span className="modeswitch vs-stageswitch" role="tablist" aria-label="监看内容切换">
+                      <button type="button" role="tab" aria-selected={showVideoStage} className={showVideoStage ? 'on' : ''} disabled={latestReadyVideo === null && previewTake === null} onClick={() => { setStageSource('video'); if (!previewTake) setPreviewTake(latestReadyVideo); }}>视频</button>
+                      <button type="button" role="tab" aria-selected={!showVideoStage} className={!showVideoStage ? 'on' : ''} onClick={() => { setStageSource('image'); setPreviewTake(null); }}>首帧图</button>
+                    </span>
+                    <span className={'chip ' + (showVideoStage ? 'ok' : 'neutral')} data-testid="stage-kind-badge">
+                      {showVideoStage ? '视频播放' : '首帧预览'}
+                    </span>
+                  </div>
+                </header>
+                <div className="promonitorscreen vs-screen">
+                  {showVideoStage && shownVideo?.fileId ? (
+                    <div className="promonitorframe vs-frame">
+                      <MediaView projectId={projectId} fileId={shownVideo.fileId} kind="video" className="vs-video-player" alt="视频预览" {...(shownVideo.firstFrameFileId ? { posterFileId: shownVideo.firstFrameFileId } : {})} />
+                    </div>
+                  ) : activeKeyframeFileId ? (
+                    <div className="promonitorframe vs-frame">
+                      <KeyframeLibraryPreview projectId={projectId} fileId={activeKeyframeFileId} />
+                      {preview && preview.reviewState !== 'adopted' ? <span className="promowatermark">{previewTitle(preview)}</span> : null}
+                    </div>
+                  ) : (
+                    <div className="promonitorplaceholder vs-empty-stage">
+                      <p>{activeShotVideoCount > 0 ? '本镜有 ' + activeShotVideoCount + ' 个视频正在生成，完成后自动出现在视频列表。' : '这一镜还没有首帧图或视频。'}</p>
+                      <small>在右侧「{studioMode === 'keyframe' ? '首帧图' : '视频生成'}」面板生成，或展开右侧 AI 助手说「帮第 {selected.shotNo} 镜生成首帧图」。</small>
+                    </div>
+                  )}
+                </div>
+                <div className="promonitorctl">
+                  <small>{shownVideo && showVideoStage ? shownVideo.model + ' · ' + shownVideo.durationSeconds + ' 秒 · ' + shownVideo.statusLabel : cutLabelOrEmpty(selected)}</small>
+                  {activeShotVideoCount > 0 ? <span className="chip blue">本镜 {activeShotVideoCount} 条视频生成中</span> : null}
+                </div>
+              </section>
+
+              {takesForShot(videoTakes, selected.shotId).filter((t) => t.phase === 'succeeded' && t.fileId).length > 0 ? (
+                <div className="vs-video-strip" aria-label="本镜视频条">
+                  <span className="vs-strip-label">视频镜头</span>
+                  {takesForShot(videoTakes, selected.shotId).filter((t) => t.phase === 'succeeded' && t.fileId).map((t, i, arr) => (
+                    <button
+                      key={t.jobId}
+                      type="button"
+                      className={'vs-vstrip-btn' + (shownVideo?.jobId === t.jobId ? ' on' : '')}
+                      onClick={() => { setPreviewTake(t); setStageSource('video'); }}
+                    >
+                      ▶ 视频 {arr.length - i} · {t.durationSeconds}s
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+
               <div className="proadopt">
                 <div className="proadoptinfo">
-                  <b>采纳状态</b>
-                  <small>{selected.current === null ? '尚未采纳任何候选，时间线还没有这一镜。' : '当前入剪：' + (inCutLabel(selected) ?? '') + ' · 共 ' + selected.history.length + ' 次采纳记录'}</small>
+                  <b>首帧图候选</b>
+                  <small>{preview !== null && preview.status === 'ready' ? previewTitle(preview) : '还没有可预览的图片候选'}</small>
                 </div>
-                <label className="profield grown">
-                  <span>采纳备注（可选）</span>
-                  <input value={note} onChange={(event) => setNote(event.target.value)} placeholder="例如：第二版光线更稳" maxLength={500} />
-                </label>
-                <button type="button" className="solid" disabled={busy || block !== null} onClick={() => void adopt()}>
-                  {busy ? '正在采纳…' : preview !== null && preview.reviewState === 'adopted' ? '已采纳' : '采纳入剪'}
+                <button
+                  type="button"
+                  className="flat"
+                  onClick={() => { setStudioMode('video'); setPreviewTake(latestReadyVideo); setStageSource('video'); }}
+                  disabled={latestReadyVideo === null}
+                >
+                  去生视频 →
                 </button>
-                {block !== null ? <small className="hint" data-testid="adopt-block">{block}</small> : null}
+                <button type="button" className="solid" disabled={busy || block !== null} onClick={() => void adopt()}>
+                  {busy ? '正在采纳…' : preview !== null && preview.reviewState === 'adopted' ? '已采纳首帧' : '采纳首帧'}
+                </button>
+                {block !== null && preview !== null ? <small className="hint" data-testid="adopt-block">{block}</small> : null}
               </div>
               <CandidateStrip
                 shot={selected}
                 previewId={previewId}
                 onPreview={(id) => {
                   setPreviewByShot((prev) => ({ ...prev, [selected.shotId]: id }));
+                  const c = candidateOf(selected, id);
+                  if (c && c.fileId) setSelectedKeyframeFileId(c.fileId);
+                  setPreviewTake(null);
+                  setStageSource('image');
                   setError(null);
                 }}
               />
-              <details className="prohistorywrap" open>
-                <summary>采纳历史（{selected.history.length}）</summary>
+              <details className="prohistorywrap">
+                <summary>首帧采纳历史（{selected.history.length}）</summary>
                 <HistoryList shot={selected} />
               </details>
             </>
@@ -570,19 +659,43 @@ export function ProWorkspace({ projectId }: { projectId: string }): JSX.Element 
         </section>
 
         <aside className="proside">
-          {selected === undefined ? null : <ParamPanel projectId={projectId} shot={selected} onDone={refresh} />}
-          <section className="proskillpanel" aria-label="Skill 组合">
-            <header className="problockhead"><b>Skill 组合</b><small>与普通模式共用同一份选择</small></header>
-            <SkillPanel
-              projectId={projectId}
-              skills={skillsQuery.data?.skills ?? []}
-              presets={skillsQuery.data?.presets ?? []}
-              builtinPresets={skillsQuery.data?.builtinPresets ?? []}
-              shots={shotList}
-              scopeShotIds={panelShotIds}
-              scopeMode="project"
-            />
-          </section>
+          <div className="vs-side-inner vs-side-tabs-inner">
+            <div className="vs-side-tabs-col">
+              <div className="modeswitch vs-side-tabs" role="tablist" aria-label="生成面板类型" onKeyDown={onTablistKeyDown}>
+                <button type="button" role="tab" aria-selected={studioMode === 'keyframe'} className={studioMode === 'keyframe' ? 'on' : ''} data-testid="tab-keyframe" onClick={() => setStudioMode('keyframe')}>首帧图</button>
+                <button type="button" role="tab" aria-selected={studioMode === 'video'} className={studioMode === 'video' ? 'on' : ''} data-testid="tab-video" onClick={() => setStudioMode('video')}>视频生成</button>
+              </div>
+              {studioMode === 'keyframe' ? (
+                selected === undefined ? null : <ParamPanel projectId={projectId} shot={selected} onDone={refresh} />
+              ) : (
+                <VideoGenerationPanel
+                  projectId={projectId}
+                  shot={selected}
+                  shots={shots}
+                  shotList={shotList}
+                  selectedKeyframeFileId={selectedKeyframeFileId}
+                  onSelectKeyframeFile={setSelectedKeyframeFileId}
+                  onPreviewTake={(t) => { setPreviewTake(t); setStageSource('video'); }}
+                  previewTake={previewTake}
+                  onRefresh={refresh}
+                />
+              )}
+            </div>
+            <div className="vs-side-skill-col">
+              <details className="proskillpanel proskill-details" aria-label="Skill 组合">
+                <summary className="problockhead"><b>Skill 组合（高级）</b><small>点击展开配置</small></summary>
+                <SkillPanel
+                  projectId={projectId}
+                  skills={skillsQuery.data?.skills ?? []}
+                  presets={skillsQuery.data?.presets ?? []}
+                  builtinPresets={skillsQuery.data?.builtinPresets ?? []}
+                  shots={shotList}
+                  scopeShotIds={panelShotIds}
+                  scopeMode="project"
+                />
+              </details>
+            </div>
+          </div>
         </aside>
       </div>
     </div>

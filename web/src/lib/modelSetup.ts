@@ -109,7 +109,19 @@ export function getModelPreset(id: string): ModelProviderPreset {
 export function isVideoModelName(modelId: string): boolean {
   const m = modelId.toLowerCase();
   if (/seedream|dall-e|gpt-image|image|cogview-|glm-image|flux|kolors|qwen-image|imagen/.test(m) || /t2i/.test(m)) return false;
-  return /seedance|video|cogvideox|vidu|sora|hailuo|kling|grok-imagine-video/.test(m) || /(^|[-_])t2v/.test(m);
+  return /seedance|video|cogvideox|vidu|sora|hailuo|kling|grok-imagine-video|minimax-h3|(^|[-_])h3[-_][a-z]/.test(m) || /(^|[-_])t2v/.test(m);
+}
+
+const TEXT_CHAT_CAPABLE_PROTOCOLS = new Set(['openai_compatible', 'deepseek', 'anthropic_compatible', 'gemini', 'internal_http', 'mock_vendor']);
+
+/** Filters out video-model capabilities accidentally labelled text.chat on video-only channels. */
+export function isChatBrainCandidate(c: { protocol?: string; modelId: string }): boolean {
+  if (c.protocol && !TEXT_CHAT_CAPABLE_PROTOCOLS.has(c.protocol)) return false;
+  if (isVideoModelName(c.modelId)) return false;
+  if (/embedding|embed-|rerank|tts|asr|voice|whisper|speech|transcrib/i.test(c.modelId)) return false;
+  const looksText = isTextModelName(c.modelId) || /chat|instruct|llm|flash|pro|sonnet|opus|turbo|omni|reasoner|coder|astra|max|mini|^text-/i.test(c.modelId);
+  if (!looksText && /image|vision-only|drawing|paint|diffusion/i.test(c.modelId)) return false;
+  return true;
 }
 
 export function isTextModelName(modelId: string): boolean {
@@ -118,7 +130,7 @@ export function isTextModelName(modelId: string): boolean {
   // Embeddings, rerankers, TTS/ASR are not chat LLMs — keep them out of Chat brain candidates
   if (/embedding|bge-|rerank|tts|voice|whisper|speech|cosyvoice/.test(m)) return false;
   if (/seedream|dall-e|gpt-image|image|cogview-|glm-image|flux|kolors|qwen-image|imagen|t2i/.test(m)) return false;
-  return /(deepseek|qwen|glm-|doubao-|gpt-|claude|llama|mistral|gemini|moonshot|kimi|yi-|baichuan|abab)/.test(m);
+  return /(deepseek|qwen|glm-|doubao-|gpt-|claude|llama|mistral|gemini|moonshot|kimi|yi-|baichuan|abab|astra)/.test(m);
 }
 
 export function isImageModelName(modelId: string): boolean {

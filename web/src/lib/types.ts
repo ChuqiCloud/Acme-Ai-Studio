@@ -65,7 +65,56 @@ export interface Turn {
   text: string;
   errorCode: string | null;
   errorMessage: string | null;
+  supersededAt?: string | null;
+  retryOfTurnId?: string | null;
   createdAt: string;
+}
+
+export interface RetryTurnResult {
+  replayed: boolean;
+  turn: Turn;
+  conversation: Conversation;
+  supersededTurnIds: string[];
+  supersededMessageCount: number;
+}
+
+export interface VideoModelRouteOption {
+  routeId: string;
+  channelId: string;
+  channelName: string;
+  modelId: string;
+  modelVersion: string;
+  region: string;
+  zone: 'internal' | 'external';
+  operations: string[];
+  supportsFirstFrame: boolean;
+  unitAmount: number | null;
+  unit: string;
+  currency: string;
+}
+
+export interface VideoTakeRecord {
+  jobId: string;
+  shotId: string | null;
+  state: string;
+  phase: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
+  statusLabel: string;
+  model: string;
+  channelId: string | null;
+  channelName: string;
+  prompt: string;
+  durationSeconds: number;
+  firstFrameMediaId: string | null;
+  firstFrameFileId: string | null;
+  fileId: string | null;
+  mediaObjectId: string | null;
+  durationMs: number | null;
+  errorCode: string | null;
+  errorMessage: string | null;
+  source: 'page' | 'agent' | 'batch';
+  createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
 }
 
 export interface Message {

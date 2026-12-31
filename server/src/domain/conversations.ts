@@ -171,6 +171,9 @@ export interface TurnRecord {
   errorMessage: string | null;
   startedAt: string | null;
   finishedAt: string | null;
+  /** Non-null when this turn was replaced by a retry or edit-and-resend branch. */
+  supersededAt: string | null;
+  retryOfTurnId: string | null;
   createdAt: string;
 }
 
@@ -340,6 +343,7 @@ interface TurnRow {
   tokens_in: number | string; tokens_out: number | string; tokens_cache_read: number | string; tokens_cache_write: number | string;
   planning_cost_minor: number | string; currency: string; error_code: string | null; error_message: string | null;
   started_at: string | Date | null; finished_at: string | Date | null; created_at: string | Date;
+  superseded_at?: string | Date | null; retry_of_turn_id?: string | null;
 }
 
 function mapTurn(row: TurnRow): TurnRecord {
@@ -372,6 +376,8 @@ function mapTurn(row: TurnRow): TurnRecord {
     errorMessage: row.error_message,
     startedAt: isoOrNull(row.started_at),
     finishedAt: isoOrNull(row.finished_at),
+    supersededAt: isoOrNull(row.superseded_at ?? null),
+    retryOfTurnId: row.retry_of_turn_id ?? null,
     createdAt: iso(row.created_at),
   };
 }
@@ -742,9 +748,103 @@ export async function getTurn(db: DbExecutor, turnId: string): Promise<TurnRecor
   return mapTurn(found.rows[0]);
 }
 
-export async function listTurns(db: DbExecutor, conversationId: string): Promise<TurnRecord[]> {
-  const rows = await db.query<TurnRow>('SELECT * FROM conversation_turn WHERE conversation_id = ? ORDER BY created_at ASC, id ASC', [conversationId]);
+export async function listTurns(
+  db: DbExecutor,
+  conversationId: string,
+  options: { includeSuperseded?: boolean } = {},
+): Promise<TurnRecord[]> {
+  const where = options.includeSuperseded ? 'WHERE conversation_id = ?' : 'WHERE conversation_id = ? AND superseded_at IS NULL';
+  const rows = await db.query<TurnRow>('SELECT * FROM conversation_turn ' + where + ' ORDER BY created_at ASC, id ASC', [conversationId]);
   return rows.rows.map(mapTurn);
+}
+
+export interface SupersedeTurnResult {
+  turn: TurnRecord;
+  conversation: ConversationRecord;
+  supersededTurnIds: string[];
+  supersededMessageCount: number;
+  replayed: boolean;
+}
+
+/**
+ * DeepSeek-harness style edit-and-resend / retry while keeping append-only audit intact:
+ * the target turn (and any later active turns after it) are marked `superseded_at` rather than
+ * deleted, and a fresh `queued` turn is inserted in their place. Message history and model
+ * context only read non-superseded turns, while events and tool audits remain untouched.
+ */
+export async function supersedeAndCreateTurn(
+  db: Database,
+  actor: Actor,
+  input: {
+    conversationId: string;
+    turnId: string;
+    text?: string;
+    clientMessageId: string;
+    now?: Date;
+  },
+): Promise<SupersedeTurnResult> {
+  if (!nonEmpty(input.clientMessageId)) throw new DomainError('VALIDATION_FAILED', 'clientMessageId is required');
+  const { conversation } = await requireConversationAccess(db, actor, input.conversationId, 'content_write');
+  if (conversation.status !== 'active') {
+    throw new DomainError('CONFLICT', 'conversation is archived', { code: 'CONVERSATION_ARCHIVED', conversationId: conversation.id });
+  }
+  const nowIso = (input.now ?? new Date()).toISOString();
+  return db.transaction(async (tx) => {
+    const replayRow = await tx.query<TurnRow>(
+      'SELECT * FROM conversation_turn WHERE conversation_id = ? AND client_message_id = ?',
+      [input.conversationId, input.clientMessageId],
+    );
+    if (replayRow.rows[0]) {
+      return {
+        turn: mapTurn(replayRow.rows[0]),
+        conversation: mapConversation(await loadConversationRow(tx, input.conversationId)),
+        supersededTurnIds: [],
+        supersededMessageCount: 0,
+        replayed: true,
+      };
+    }
+    const activeRows = await tx.query<TurnRow>(
+      'SELECT * FROM conversation_turn WHERE conversation_id = ? AND superseded_at IS NULL ORDER BY created_at ASC, id ASC',
+      [input.conversationId],
+    );
+    const activeTurns = activeRows.rows.map(mapTurn);
+    const idx = activeTurns.findIndex((t) => t.id === input.turnId);
+    if (idx < 0) throw new DomainError('NOT_FOUND', 'turn not found on active branch', { turnId: input.turnId });
+    const tail = activeTurns.slice(idx);
+    const effectiveText = (input.text !== undefined ? input.text : activeTurns[idx]!.text).trim();
+    if (!effectiveText) throw new DomainError('VALIDATION_FAILED', 'text is required');
+    if (effectiveText.length > 32000) throw new DomainError('VALIDATION_FAILED', 'text is too long');
+    const running = tail.find((t) => t.status === 'queued' || t.status === 'running');
+    if (running) {
+      throw new DomainError('CONFLICT', '当前有正在生成的回复，请先点击「停止」再重试或编辑重发', { code: 'TURN_STILL_RUNNING', turnId: running.id });
+    }
+    const targetIds = tail.map((t) => t.id);
+    for (const id of targetIds) {
+      await tx.query('UPDATE conversation_turn SET superseded_at = ? WHERE id = ? AND superseded_at IS NULL', [nowIso, id]);
+    }
+    const msgCountRow = await tx.query<{ n: number | string }>(
+      'SELECT COUNT(*) AS n FROM conversation_message WHERE conversation_id = ? AND turn_id IN (' + targetIds.map(() => '?').join(',') + ')',
+      [input.conversationId, ...targetIds],
+    );
+    const supersededMessageCount = toNumber(msgCountRow.rows[0]?.n ?? 0);
+    const turnId = randomUUID();
+    await tx.query(
+      'INSERT INTO conversation_turn (id, conversation_id, project_id, actor_user_id, client_message_id, text, context_version, previous_plan_id, status, skill_id, operation, retry_of_turn_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [
+        turnId, input.conversationId, conversation.projectId, actor.userId, input.clientMessageId, effectiveText,
+        conversation.contextVersion, conversation.lastPlanId, 'queued', AGENT_SKILL_ID, AGENT_OPERATION, input.turnId, nowIso,
+      ],
+    );
+    const created = await tx.query<TurnRow>('SELECT * FROM conversation_turn WHERE id = ?', [turnId]);
+    await tx.query('UPDATE conversation SET updated_at = ? WHERE id = ?', [nowIso, input.conversationId]);
+    return {
+      turn: mapTurn(created.rows[0]!),
+      conversation: mapConversation(await loadConversationRow(tx, input.conversationId)),
+      supersededTurnIds: targetIds,
+      supersededMessageCount,
+      replayed: false,
+    };
+  });
 }
 
 export async function startTurn(
@@ -884,9 +984,18 @@ export async function appendMessage(
   return mapMessage(row.rows[0]!);
 }
 
-export async function listMessages(db: DbExecutor, conversationId: string, limit = 100): Promise<MessageRecord[]> {
+export async function listMessages(
+  db: DbExecutor,
+  conversationId: string,
+  limit = 100,
+  options: { includeSuperseded?: boolean } = {},
+): Promise<MessageRecord[]> {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) throw new DomainError('VALIDATION_FAILED', 'limit must be an integer between 1 and 500');
-  const rows = await db.query<MessageRow>('SELECT * FROM conversation_message WHERE conversation_id = ? ORDER BY seq ASC LIMIT ?', [conversationId, limit]);
+  const activeFilter = options.includeSuperseded
+    ? ''
+    : ' AND (turn_id IS NULL OR turn_id IN (SELECT id FROM conversation_turn WHERE conversation_id = ? AND superseded_at IS NULL))';
+  const params: unknown[] = options.includeSuperseded ? [conversationId, limit] : [conversationId, conversationId, limit];
+  const rows = await db.query<MessageRow>('SELECT * FROM conversation_message WHERE conversation_id = ?' + activeFilter + ' ORDER BY seq ASC LIMIT ?', params);
   return rows.rows.map(mapMessage);
 }
 
@@ -897,7 +1006,7 @@ export async function listMessages(db: DbExecutor, conversationId: string, limit
  */
 export async function listRecentMessages(db: DbExecutor, conversationId: string, limit = 100): Promise<MessageRecord[]> {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) throw new DomainError('VALIDATION_FAILED', 'limit must be an integer between 1 and 500');
-  const rows = await db.query<MessageRow>('SELECT * FROM conversation_message WHERE conversation_id = ? ORDER BY seq DESC LIMIT ?', [conversationId, limit]);
+  const rows = await db.query<MessageRow>('SELECT * FROM conversation_message WHERE conversation_id = ? AND (turn_id IS NULL OR turn_id IN (SELECT id FROM conversation_turn WHERE conversation_id = ? AND superseded_at IS NULL)) ORDER BY seq DESC LIMIT ?', [conversationId, conversationId, limit]);
   return rows.rows.reverse().map(mapMessage);
 }
 

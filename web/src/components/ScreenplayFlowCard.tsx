@@ -199,8 +199,8 @@ export function ScreenplayFlowCard({ card, projectId, onOpenPanel, onQuickPrompt
           {onOpenPanel ? (
             <>
               <button type="button" className="flat sf-nav-btn" onClick={() => onOpenPanel('script')}>打开编剧</button>
-              <button type="button" className="flat sf-nav-btn" onClick={() => onOpenPanel('pro')}>专业模式</button>
-              <button type="button" className="flat sf-nav-btn" onClick={() => onOpenPanel('cut')}>粗剪 / 导出</button>
+              <button type="button" className="flat sf-nav-btn" onClick={() => onOpenPanel('pro')}>视频制作</button>
+              <button type="button" className="flat sf-nav-btn" onClick={() => onOpenPanel('cut')}>视频编辑 / 导出</button>
               <button type="button" className="flat sf-nav-btn" onClick={() => onOpenPanel('assets')}>资产库</button>
             </>
           ) : null}

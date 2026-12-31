@@ -10,6 +10,7 @@ export { registerEgressRoutes } from './egress.js';
 export { registerAssetGovernanceRoutes } from './asset-governance.js';
 export { registerImageGenerationRoutes } from './image-generation.js';
 export { registerVideoRoutes } from './video.js';
+export { registerVideoWorkspaceRoutes } from './video-workspace.js';
 export { registerShotAdoptionRoutes } from './shot-adoption.js';
 export { registerCutTimelineRoutes } from './cut-timeline.js';
 export { registerRenderRoutes } from './render.js';

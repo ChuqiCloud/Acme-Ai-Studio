@@ -3,7 +3,7 @@ import type {
   Asset, AssetGovernanceSummary, AssetGovernanceView, AssetKind, AssetLicenseChange, AssetLicenseScope, AssetLicenseStatus, AssetFinalization, AssetRevision,
   AuthSession, BatchConfirmation, BatchProgress, BudgetExceededDetails, BudgetSummary, CompiledPlan,
   Capability, CapabilityStatus, Channel, ContractDefinitions, ContractMatrix, ContractRun,
-  AdoptCandidateRequest, AdoptCandidateResult, AssignReviewerRequest, AssignReviewerResult, Conversation, ConversationEvent, CreateImageGenerationRequest, CreateReviewAnnotationRequest, CreateReviewAnnotationResult, DecideReviewRequest, DecideReviewResult, Episode, EventPage, FreshnessReport, FrozenQuote, ImageCapabilityList, ImageGeneration, MarkAllNotificationsReadResult, MarkNotificationReadResult, MeEnvelope, Message, NotificationList, ProjectMemberRecord, ProjectReviewState, ProShotList, ShotAdoptionState,
+  AdoptCandidateRequest, AdoptCandidateResult, RetryTurnResult, VideoModelRouteOption, VideoTakeRecord, AssignReviewerRequest, AssignReviewerResult, Conversation, ConversationEvent, CreateImageGenerationRequest, CreateReviewAnnotationRequest, CreateReviewAnnotationResult, DecideReviewRequest, DecideReviewResult, Episode, EventPage, FreshnessReport, FrozenQuote, ImageCapabilityList, ImageGeneration, MarkAllNotificationsReadResult, MarkNotificationReadResult, MeEnvelope, Message, NotificationList, ProjectMemberRecord, ProjectReviewState, ProShotList, ShotAdoptionState,
   CreateCutRevisionRequest, CreateRenderRequest, CutRevision, CutState, DraftAttempt, DraftValidationResult, MediaManifest, Plan, PlanningEnvelope, Project, ProjectEventPage, Render, RenderList, RunContractRequest, RunContractResult, ScriptRevision, Shot, ShotRevision, SkillListResponse, SkillPreset, ShotOverrideInput, Turn,
   ArtifactVersionList, AssetLockList, AssetLockRecord, ContinuitySettingCard, ImpactPreview, RepairPlan, RepairPlanList,
   UploadCompleteResult, UploadPartResult, UploadSession,
@@ -389,6 +389,33 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
 
   async cancelTurn(conversationId: string, turnId: string): Promise<Turn> {
     return request<Turn>('/v1/conversations/' + conversationId + '/turns/' + turnId + '/cancel', { method: 'POST', body: {} });
+  },
+
+  async retryTurn(conversationId: string, turnId: string, input: { text?: string; clientMessageId?: string } = {}): Promise<RetryTurnResult> {
+    return request<RetryTurnResult>('/v1/conversations/' + conversationId + '/turns/' + turnId + '/retry', { method: 'POST', body: input });
+  },
+
+  async editAndResendTurn(conversationId: string, turnId: string, input: { text: string; clientMessageId?: string }): Promise<RetryTurnResult> {
+    return request<RetryTurnResult>('/v1/conversations/' + conversationId + '/turns/' + turnId + '/edit-resend', { method: 'POST', body: input });
+  },
+
+  async cancelJob(projectId: string, jobId: string, reason = 'user cancelled from video workspace'): Promise<{ id: string; state: string }> {
+    return request<{ id: string; state: string }>('/v1/projects/' + projectId + '/jobs/' + jobId + '/cancel', { method: 'POST', body: { reason } });
+  },
+
+  async videoCapabilities(projectId: string): Promise<{ routes: VideoModelRouteOption[] }> {
+    return request<{ routes: VideoModelRouteOption[] }>('/v1/projects/' + projectId + '/video-capabilities');
+  },
+
+  async videoTakes(projectId: string, shotId?: string): Promise<{ takes: VideoTakeRecord[] }> {
+    return request<{ takes: VideoTakeRecord[] }>('/v1/projects/' + projectId + '/video-takes' + query({ ...(shotId ? { shotId } : {}), limit: 150 }));
+  },
+
+  async submitVideoGeneration(projectId: string, input: {
+    prompt: string; channelId?: string; modelId?: string; modelVersion?: string; region?: string;
+    durationSeconds?: number; shotId?: string; firstFrameMediaId?: string; clientRequestId?: string;
+  }): Promise<{ job: { id: string; state: string }; replayed: boolean }> {
+    return request<{ job: { id: string; state: string }; replayed: boolean }>('/v1/projects/' + projectId + '/video-generations', { method: 'POST', body: input });
   },
 
   async events(conversationId: string, afterSeq: number): Promise<EventPage> {

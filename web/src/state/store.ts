@@ -53,6 +53,10 @@ interface StudioState {
   /** Which studio panel the workspace shows: the chat, the screenplay workbench, the asset library, the desktop bridge or the admin capability catalog. */
   panel: 'chat' | 'script' | 'assets' | 'continuity' | 'pro' | 'cut' | 'catalog' | 'ops' | 'desktop';
   setPanel(panel: 'chat' | 'script' | 'assets' | 'continuity' | 'pro' | 'cut' | 'catalog' | 'ops' | 'desktop'): void;
+  /** One-shot prompt handed to the next visible ChatPanel (from video workspaces or flow cards). */
+  pendingChatPrompt: { text: string; autoSend: boolean; nonce: number } | null;
+  requestChatPrompt(text: string, autoSend?: boolean): void;
+  clearPendingChatPrompt(): void;
 
   setView(view: 'home' | 'studio' | null): void;
   openWizard(templateId: string | null): void;
@@ -89,6 +93,9 @@ export const useStudio = create<StudioState>((set, get) => ({
   wizardTemplate: null,
   panel: 'chat',
 
+  pendingChatPrompt: null,
+  requestChatPrompt: (text, autoSend = false) => set({ pendingChatPrompt: { text, autoSend, nonce: Date.now() + Math.random() } }),
+  clearPendingChatPrompt: () => set({ pendingChatPrompt: null }),
   setView: (view) => set({ view }),
   setPanel: (panel) => set({ panel }),
   openWizard: (wizardTemplate) => set({ wizardTemplate }),

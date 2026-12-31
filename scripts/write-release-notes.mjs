@@ -14,7 +14,7 @@ export function sha256Hex(data) {
   return createHash('sha256').update(data).digest('hex');
 }
 
-export function buildReleaseNotes({ version, tag, repo, versionCode = 11, certSha256 = EXPECTED_ANDROID_CERT_SHA256 }) {
+export function buildReleaseNotes({ version, tag, repo, versionCode = 12, certSha256 = EXPECTED_ANDROID_CERT_SHA256 }) {
   const hex = certSha256.toUpperCase().replace(/[^0-9A-F]/g, '');
   const certUpper = hex.match(/.{2}/g).join(':');
   const apkName = 'AcmeAIStudio_' + version + '_android.apk';
@@ -26,7 +26,7 @@ export function buildReleaseNotes({ version, tag, repo, versionCode = 11, certSh
     '预览版发布。本 Release 由 GitHub Actions 自动构建、签名并通过证书/清单校验。',
     '',
     '### 本版本亮点',
-    '- **Agent 自我认知与自主配置 Harness**：Agent 现在清楚知道自己当前的大脑模型、所属渠道、协议、路由、限额与确认策略（可问「你是什么模型、用的哪个渠道」）；管理员可直接在对话里让它列渠道、从上游发现真实模型、发起新增/修改渠道、启用文本/图像/视频能力、切换大脑模型或调整运行参数——所有配置变更均生成确认卡，人工批准后才生效。',
+    '- **preview.7 对话可靠性、重试编辑与视频工作台大升级**：修复 OpenAI 兼容渠道（如 extralink 的 gpt-6.3-astra）Base URL 缺少 /v1 时请求打到网页导致「发送后无输出」的问题，升级自动迁移补齐 /v1 并对存量渠道自愈；上游失败/超时给出清晰中文原因并支持自动重试与截断容错；已发消息支持一键「重试」「编辑后重发」与「重新生成」（旧分支自动归档不混入上下文），失败卡片常驻可重试；对话页左侧栏与右侧计划报价栏均支持折叠/展开；原「专业模式」「粗剪」升级为顶栏直达的「视频制作」「视频编辑」页面，两页均内嵌可展开/收起的 AI 导演助手并与页面数据实时联动；视频制作打通「首帧画面 → 镜头视频（选模型/首帧/运动提示词/时长 + 实时分步进度 + 播放器预览）→ 选用入剪 / 一键汇总粗剪 → 视频编辑」完整闭环，视频编辑提供可视化视频/首帧素材库、真实视频播放器、字幕轨与「让 AI 帮我剪一版」；模型选择器过滤掉视频/向量等非文本模型，另修复了内嵌聊天滚动拽走外层页面、流式事件轮询竞态与顶栏会话校验循环刷新等问题。',Agent 现在清楚知道自己当前的大脑模型、所属渠道、协议、路由、限额与确认策略（可问「你是什么模型、用的哪个渠道」）；管理员可直接在对话里让它列渠道、从上游发现真实模型、发起新增/修改渠道、启用文本/图像/视频能力、切换大脑模型或调整运行参数——所有配置变更均生成确认卡，人工批准后才生效。',
     '- **API Key 密码框安全闭环**：模型工具参数、上下文、日志、审计、事件和聊天记录全程不接触密钥明文。需要密钥时确认卡自动出现密码输入框，密钥仅通过本次确认请求直达服务端用 AES-256-GCM 加密保存；修改渠道 Base URL 到不同域名/端口时强制要求重新输入 Key，防止旧密钥泄露给新主机。',
     '- **4 个内置 Harness Skill 规范 + 子模型安全委派**：新增内置规范「模型与渠道运维 `builtin.model-ops`」「专业影视剧本全流程 `builtin.screenplay-flow`」「图像与视频提示词工程 `builtin.prompt-craft`」「多模型协作导演 `builtin.pipeline-director`」（内置规范共 10 个），Agent 可随时用 `read_skill_doc` 阅读。`call_text_model` 可在服务端安全调用其他已启用文本模型当无工具子助手（审稿、翻译、提示词扩写），强制校验项目出境策略与对话/单轮预算。',
     '- **对话内生成闭环与图片/视频内嵌渲染**：对话里生图支持未验证可选参数（尺寸/负面提示词/多候选）自动按目标模型已验证能力降级，避免卡死；生成结果卡片自动轮询后台任务，拿到真实文件后直接内嵌渲染图片网格或视频播放器（鉴权读取，刷新后仍在）。',
@@ -96,7 +96,7 @@ if (process.argv[1] && process.argv[1].endsWith('write-release-notes.mjs')) {
     process.exit(1);
   }
   const appJson = JSON.parse(readFileSync(join(dirname(dirname(fileURLToPath(import.meta.url))), 'mobile', 'app.json'), 'utf8'));
-  const versionCode = Number(appJson.expo?.android?.versionCode ?? 11);
+  const versionCode = Number(appJson.expo?.android?.versionCode ?? 12);
   const notes = buildReleaseNotes({ version, tag, repo, versionCode });
   writeFileSync(join(dirname(outDir), 'release-notes.md'), notes, 'utf8');
   writeSha256Sums(outDir, join(outDir, 'SHA256SUMS.txt'));

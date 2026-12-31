@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type JSX } from 'react';
+import { Component, useEffect, useMemo, useState, type ErrorInfo, type ReactNode, type JSX } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, currentToken, setToken, setUnauthorizedHandler } from './lib/api';
 import { useStudio } from './state/store';
@@ -17,6 +17,7 @@ import { CapabilityCatalog } from './components/CapabilityCatalog';
 import { OperationsPanel } from './components/OperationsPanel';
 import { ProWorkspace } from './components/ProWorkspace';
 import { CutWorkspace } from './components/CutWorkspace';
+import { EmbeddedChat } from './components/EmbeddedChat';
 import { DesktopPanel } from './components/DesktopPanel';
 import { PairingDialog } from './components/PairingDialog';
 import { cacheClear, desktopAvailable } from './lib/desktop';
@@ -37,6 +38,37 @@ import wordmarkDark from './assets/wordmark-dark.svg';
  * Everything on screen is server state; the only client choice that matters is the current
  * project and conversation, which are kept in the store so a remount does not lose the context.
  */
+
+interface WsErrorBoundaryState { error: Error | null; resetKey: string }
+class WorkspaceErrorBoundary extends Component<{ resetKey: string; onBackToChat: () => void; children: ReactNode }, WsErrorBoundaryState> {
+  override state: WsErrorBoundaryState = { error: null, resetKey: this.props.resetKey };
+  static getDerivedStateFromError(error: Error): Partial<WsErrorBoundaryState> { return { error }; }
+  override componentDidUpdate(prev: { resetKey: string }): void {
+    if (prev.resetKey !== this.props.resetKey && this.state.error !== null) {
+      this.setState({ error: null, resetKey: this.props.resetKey });
+    }
+  }
+  override componentDidCatch(error: Error, info: ErrorInfo): void {
+    console.error('[workspace-boundary]', error, info.componentStack);
+  }
+  override render(): ReactNode {
+    if (this.state.error) {
+      return (
+        <div style={{ padding: 32, maxWidth: 640, margin: '40px auto', background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 14 }}>
+          <h3 style={{ marginTop: 0 }}>当前面板加载遇到问题</h3>
+          <p className="muted" style={{ fontSize: 13, lineHeight: 1.6 }}>其他页面不受影响。你可以返回「对话」继续操作，或重新载入当前面板。</p>
+          <pre style={{ fontSize: 12, padding: 10, background: 'var(--field)', borderRadius: 8, overflowX: 'auto' }}>{String(this.state.error.message || this.state.error)}</pre>
+          <div style={{ display: 'flex', gap: 10, marginTop: 12 }}>
+            <button type="button" className="solid" onClick={() => { this.setState({ error: null }); this.props.onBackToChat(); }}>返回对话</button>
+            <button type="button" className="flat" onClick={() => this.setState({ error: null })}>重试加载本页</button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export function App(): JSX.Element {
   const queryClient = useQueryClient();
   const session = useStudio((state) => state.session);
@@ -67,6 +99,35 @@ export function App(): JSX.Element {
     try { window.localStorage.setItem('acme.ui.theme', theme); } catch { /* ignore */ }
   }, [theme]);
   const toggleTheme = (): void => setTheme((t) => (t === 'dark' ? 'light' : 'dark'));
+
+  // Sidebar / context-panel collapse state persisted locally (DeepSeek-style focus mode).
+  const [railCollapsed, setRailCollapsed] = useState<boolean>(() => {
+    try { return window.localStorage.getItem('acme.ui.railCollapsed') === '1'; } catch { return false; }
+  });
+  const [sideCollapsed, setSideCollapsed] = useState<boolean>(() => {
+    try { return window.localStorage.getItem('acme.ui.sideCollapsed') === '1'; } catch { return false; }
+  });
+  const [moreOpen, setMoreOpen] = useState<boolean>(false);
+  useEffect(() => {
+    try { window.localStorage.setItem('acme.ui.railCollapsed', railCollapsed ? '1' : '0'); } catch { /* ignore */ }
+  }, [railCollapsed]);
+  useEffect(() => {
+    try { window.localStorage.setItem('acme.ui.sideCollapsed', sideCollapsed ? '1' : '0'); } catch { /* ignore */ }
+  }, [sideCollapsed]);
+  useEffect(() => {
+    if (!moreOpen) return undefined;
+    const onDown = (ev: MouseEvent): void => {
+      const target = ev.target as HTMLElement | null;
+      if (!target || !target.closest('.topbar-more')) setMoreOpen(false);
+    };
+    const onKey = (ev: KeyboardEvent): void => { if (ev.key === 'Escape') setMoreOpen(false); };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [moreOpen]);
 
   // P4-05 credential revocation: a 401 on a request that used the current token means the session
   // was revoked server-side. Drop local state so the shell lands on the login form, clear cached
@@ -135,6 +196,8 @@ export function App(): JSX.Element {
     api.me()
       .then((envelope) => {
         if (!alive) return;
+        const current = useStudio.getState().session;
+        if (current && current.token === token && current.user.id === envelope.user.id && current.session.id === envelope.session.id && current.expiresAt === envelope.session.expiresAt) return;
         setSession({ token, csrfToken: '', expiresAt: envelope.session.expiresAt, user: envelope.user, session: { id: envelope.session.id } });
       })
       .catch((error: unknown) => {
@@ -150,7 +213,9 @@ export function App(): JSX.Element {
     return () => {
       alive = false;
     };
-  }, [instanceReady, desktop, session, queryClient, setSession]);
+    // Depend on the primitive token rather than the session object identity: setSession creates a new
+    // object, so depending on `session` here would retrigger this fetch in an infinite render loop.
+  }, [instanceReady, desktop, session?.token, queryClient, setSession]);
 
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects, enabled: session !== null });
 
@@ -317,6 +382,13 @@ export function App(): JSX.Element {
     );
   }
 
+  // Reset workbench scroll position when switching studio panels so each page opens at its header.
+  useEffect(() => {
+    for (const sel of ['.studio-with-chat-main', '.proworkspace', '.cutworkspace']) {
+      document.querySelectorAll<HTMLElement>(sel).forEach((el) => { el.scrollTop = 0; });
+    }
+  }, [panel, projectId]);
+
   const panelTab = (id: typeof panel, label: string): JSX.Element => (
     <button
       type="button"
@@ -332,26 +404,75 @@ export function App(): JSX.Element {
 
   return (
     <>
-    <div className="shell">
+    <div className={'shell' + (railCollapsed ? ' rail-collapsed' : '') + (panel === 'chat' && sideCollapsed ? ' side-collapsed' : '')}>
       <header className="topbar">
         <div className="brand"><img src={theme === "dark" ? wordmarkDark : wordmarkLight} alt="Acme AI Studio" style={{ height: 24, width: "auto", display: "block" }} /></div>
         <span className="mode">工作台</span>
         {project !== undefined || isAdmin ? (
-          <span className="modeswitch" role="tablist" aria-label="工作区面板" onKeyDown={onTablistKeyDown}>
-            {project === undefined ? null : (
-              <>
-                {panelTab('chat', '对话')}
-                {panelTab('script', '编剧')}
-                {panelTab('assets', '资产')}
-                {panelTab('continuity', '连续性')}
-                {panelTab('pro', '专业模式')}
-                {panelTab('cut', '粗剪')}
-              </>
-            )}
-            {isAdmin ? panelTab('catalog', '模型配置') : null}
-            {desktop ? panelTab('desktop', '连接与桌面') : null}
-            {isAdmin ? panelTab('ops', '运维基线') : null}
-          </span>
+          <div className="topbar-nav">
+            {railCollapsed ? (
+              <button
+                type="button"
+                className="flat topbar-rail-expand"
+                data-testid="expand-rail-btn"
+                title="展开左侧项目与对话栏"
+                aria-label="展开左侧项目与对话栏"
+                onClick={() => setRailCollapsed(false)}
+              >
+                <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2" /><path d="M8 4v12M11 8l2 2-2 2" /></svg>
+              </button>
+            ) : null}
+            <span className="modeswitch" role="tablist" aria-label="工作区面板" onKeyDown={onTablistKeyDown}>
+              {project === undefined ? null : (
+                <>
+                  {panelTab('chat', '对话')}
+                  {panelTab('script', '编剧')}
+                  {panelTab('pro', '视频制作')}
+                  {panelTab('cut', '视频编辑')}
+                  {panelTab('assets', '资产')}
+                </>
+              )}
+            </span>
+            {(() => {
+              const moreItems = ([
+                { id: 'continuity', label: '连续性管理', show: project !== undefined },
+                { id: 'catalog', label: '模型配置', show: isAdmin },
+                { id: 'desktop', label: '连接与桌面', show: desktop },
+                { id: 'ops', label: '运维基线', show: isAdmin },
+              ] as Array<{ id: typeof panel; label: string; show: boolean }>).filter((m) => m.show);
+              if (moreItems.length === 0) return null;
+              const activeMore = moreItems.find((m) => m.id === panel);
+              return (
+                <div className="topbar-more">
+                  <button
+                    type="button"
+                    className={'flat topbar-more-btn' + (activeMore ? ' is-active' : '')}
+                    aria-haspopup="menu"
+                    aria-expanded={moreOpen}
+                    data-testid="topbar-more-btn"
+                    onClick={() => setMoreOpen((v) => !v)}
+                  >
+                    {activeMore ? activeMore.label : '更多'} ▾
+                  </button>
+                  {moreOpen ? (
+                    <div className="topbar-more-menu" role="menu">
+                      {moreItems.map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          role="menuitem"
+                          className={panel === m.id ? 'on' : ''}
+                          onClick={() => { setPanel(m.id); setView('studio'); setMoreOpen(false); }}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })()}
+          </div>
         ) : null}
         <span className="spacer" />
         {budget.data === undefined ? null : (
@@ -368,7 +489,7 @@ export function App(): JSX.Element {
         <button className="flat" type="button" onClick={() => void signOut()}>退出</button>
       </header>
 
-      <aside className="rail" aria-label="项目与对话">
+      <aside className={"rail" + (railCollapsed ? " is-collapsed" : "")} aria-label="项目与对话" aria-hidden={railCollapsed}>
         <button
           type="button"
           className={"rail-model-entry" + (panel === 'catalog' ? " on" : "")}
@@ -379,7 +500,12 @@ export function App(): JSX.Element {
         </button>
         <div className="railhead">
           <b>项目</b>
-          <button className="icon" type="button" title="刷新" onClick={() => void projects.refetch()}>↻</button>
+          <span className="railhead-ctl">
+            <button className="icon" type="button" title="刷新" onClick={() => void projects.refetch()}>↻</button>
+            <button className="icon" type="button" data-testid="collapse-rail-btn" title="收起左侧栏" aria-label="收起左侧栏" onClick={() => setRailCollapsed(true)}>
+              <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2" /><path d="M8 4v12M12.5 8l-2 2 2 2" /></svg>
+            </button>
+          </span>
         </div>
         <ul className="projectlist">
           {(projects.data?.projects ?? []).map((item) => (
@@ -439,70 +565,92 @@ export function App(): JSX.Element {
           ) : null}
         </ul>
       </aside>
-
-      <main className={(panel === 'script' || panel === 'assets' || panel === 'continuity' || panel === 'pro' || panel === 'cut' || panel === 'desktop') && project !== undefined ? 'workspace fullscript' : (panel === 'catalog' || panel === 'ops') && isAdmin ? 'workspace fullscript' : 'workspace'}>
-        {wizardTemplate === null ? null : <ImportWizard templateId={wizardTemplate} />}
-        {pairingOpen ? <PairingDialog onClose={() => setPairingOpen(false)} /> : null}
-        {panel === 'desktop' && desktop ? (
-          <DesktopPanel projectId={project?.id} />
-        ) : panel === 'cut' && project !== undefined ? (
-          <CutWorkspace projectId={project.id} />
-        ) : panel === 'pro' && project !== undefined ? (
-          <ProWorkspace projectId={project.id} />
-        ) : panel === 'catalog' && isAdmin ? (
-          <CapabilityCatalog />
-        ) : panel === 'ops' && isAdmin ? (
-          <OperationsPanel />
-        ) : panel === 'script' && project !== undefined ? (
-          <ScriptWorkbench projectId={project.id} conversationId={conversation?.id} />
-        ) : panel === 'assets' && project !== undefined ? (
-          <AssetLibrary projectId={project.id} />
-        ) : panel === 'continuity' && project !== undefined ? (
-          <ContinuityPanel projectId={project.id} />
-        ) : conversation === undefined ? (
-          <p className="empty big">
-            选择一个项目与对话开始。Agent 会先给出计划，再由你确认一张整批报价。
-          </p>
-        ) : (
-          <>
-            <ChatPanel
-              conversationId={conversation.id}
-              planning={planningData}
-              projectId={project?.id}
-              isAdmin={isAdmin}
-              onOpenPanel={(target) => { setPanel(target); }}
-            />
-            <div className="side">
-              {notice === null ? null : (
-                <p className="notice" role="status">
-                  {notice}
-                  <button type="button" className="link" onClick={() => setNotice(null)}>知道了</button>
-                </p>
-              )}
-              <PlanCard conversationId={conversation.id} plans={plans.data?.plans ?? []} />
-              {project === undefined ? null : (
-                <QuoteCard
-                  projectId={project.id}
-                  skills={skills.data?.skills ?? []}
-                  presets={skills.data?.presets ?? []}
-                  builtinPresets={skills.data?.builtinPresets ?? []}
-                  shots={shots.data?.shots ?? []}
-                  budget={budget.data}
-                  scopeShotIds={scope.data?.scope.shotIds ?? conversation.shotScopeIds}
-                  scopeMode={scope.data?.scope.mode ?? conversation.shotScopeMode}
-                />
-              )}
-              {project === undefined ? null : <BatchPanel projectId={project.id} />}
-              {project === undefined ? null : (
-                <section className="activity compact" aria-label="项目活动记录">
-                  <header className="sectionhead"><h2>项目活动记录</h2></header>
-                  <ActivityFeed projectId={project.id} limit={30} compact />
-                </section>
-              )}
+      <WorkspaceErrorBoundary resetKey={panel + ":" + (project?.id ?? "")} onBackToChat={() => setPanel('chat')}> 
+      <main className={(panel === 'script' || panel === 'assets' || panel === 'continuity' || panel === 'pro' || panel === 'cut' || panel === 'desktop') && project !== undefined ? 'workspace fullscript' : (panel === 'catalog' || panel === 'ops') && isAdmin ? 'workspace fullscript' : ('workspace' + (sideCollapsed && panel === 'chat' ? ' side-is-collapsed' : ''))}>
+          {wizardTemplate === null ? null : <ImportWizard templateId={wizardTemplate} />}
+          {pairingOpen ? <PairingDialog onClose={() => setPairingOpen(false)} /> : null}
+          {panel === 'desktop' && desktop ? (
+            <DesktopPanel projectId={project?.id} />
+          ) : panel === 'cut' && project !== undefined ? (
+            <div className="studio-with-chat">
+              <div className="studio-with-chat-main"><CutWorkspace projectId={project.id} /></div>
+              <EmbeddedChat projectId={project.id} />
             </div>
-          </>
-        )}
+          ) : panel === 'pro' && project !== undefined ? (
+            <div className="studio-with-chat">
+              <div className="studio-with-chat-main"><ProWorkspace projectId={project.id} /></div>
+              <EmbeddedChat projectId={project.id} />
+            </div>
+          ) : panel === 'catalog' && isAdmin ? (
+            <CapabilityCatalog />
+          ) : panel === 'ops' && isAdmin ? (
+            <OperationsPanel />
+          ) : panel === 'script' && project !== undefined ? (
+            <ScriptWorkbench projectId={project.id} conversationId={conversation?.id} />
+          ) : panel === 'assets' && project !== undefined ? (
+            <AssetLibrary projectId={project.id} />
+          ) : panel === 'continuity' && project !== undefined ? (
+            <ContinuityPanel projectId={project.id} />
+          ) : conversation === undefined ? (
+            <p className="empty big">
+              选择一个项目与对话开始。Agent 会先给出计划，再由你确认一张整批报价。
+            </p>
+          ) : (
+            <>
+              <ChatPanel
+                conversationId={conversation.id}
+                planning={planningData}
+                projectId={project?.id}
+                isAdmin={isAdmin}
+                onOpenPanel={(target) => { setPanel(target); }}
+              />
+              {sideCollapsed ? (
+                <div className="side-collapsed-rail">
+                  <button type="button" className="side-expand-handle" data-testid="expand-side-btn" title="展开右侧计划与报价面板" onClick={() => setSideCollapsed(false)}>
+                    <span className="side-handle-icon" aria-hidden="true">‹</span>
+                    <span className="side-handle-text">计划与报价</span>
+                  </button>
+                </div>
+              ) : (
+              <div className="side">
+                <div className="side-topbar">
+                  <b>项目辅助面板</b>
+                  <button type="button" className="icon" data-testid="collapse-side-btn" title="收起右侧面板" aria-label="收起右侧面板" onClick={() => setSideCollapsed(true)}>
+                    <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2" /><path d="M12 4v12M7.5 8l2 2-2 2" /></svg>
+                  </button>
+                </div>
+                {notice === null ? null : (
+                  <p className="notice" role="status">
+                    {notice}
+                    <button type="button" className="link" onClick={() => setNotice(null)}>知道了</button>
+                  </p>
+                )}
+                <PlanCard conversationId={conversation.id} plans={plans.data?.plans ?? []} />
+                {project === undefined ? null : (
+                  <QuoteCard
+                    projectId={project.id}
+                    skills={skills.data?.skills ?? []}
+                    presets={skills.data?.presets ?? []}
+                    builtinPresets={skills.data?.builtinPresets ?? []}
+                    shots={shots.data?.shots ?? []}
+                    budget={budget.data}
+                    scopeShotIds={scope.data?.scope.shotIds ?? conversation.shotScopeIds}
+                    scopeMode={scope.data?.scope.mode ?? conversation.shotScopeMode}
+                  />
+                )}
+                {project === undefined ? null : <BatchPanel projectId={project.id} />}
+                {project === undefined ? null : (
+                  <section className="activity compact" aria-label="项目活动记录">
+                    <header className="sectionhead"><h2>项目活动记录</h2></header>
+                    <ActivityFeed projectId={project.id} limit={30} compact />
+                  </section>
+                )}
+              </div>
+              )}
+            </>
+          )}
       </main>
+      </WorkspaceErrorBoundary>
     </div>
     {updateBanner}
     </>

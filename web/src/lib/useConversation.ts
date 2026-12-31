@@ -18,46 +18,44 @@ export interface StreamState {
   currentTurnEvents: ConversationEvent[];
 }
 
-export function useConversationEvents(conversationId: string | null, active: boolean): StreamState {
+export function useConversationEvents(conversationId: string | null, active: boolean, activeTurnId?: string | null): StreamState {
   const [events, setEvents] = useState<ConversationEvent[]>([]);
-  const cursor = useRef(0);
-  const seenIds = useRef(new Set<string>());
-  const [activeStartSeq, setActiveStartSeq] = useState<number | null>(null);
-  const prevActive = useRef(false);
+  const activeRef = useRef(active);
+  const activeTurnIdRef = useRef<string | null>(activeTurnId ?? null);
+  activeRef.current = active;
+  activeTurnIdRef.current = activeTurnId ?? null;
 
+  // Single polling loop per conversationId, independent of active flag so rapid state changes
+  // (retry/edit) can never leave two loops racing or stop the timer permanently.
   useEffect(() => {
     setEvents([]);
-    cursor.current = 0;
-    seenIds.current = new Set();
-    setActiveStartSeq(null);
-    prevActive.current = false;
-  }, [conversationId]);
-
-  useEffect(() => {
     if (conversationId === null) return undefined;
     let cancelled = false;
     let timer: number | undefined;
-
-    if (active && !prevActive.current) {
-      // Mark baseline from already loaded events before new send's events arrive.
-      setActiveStartSeq(cursor.current);
-    }
-    prevActive.current = active;
+    let cursor = 0;
+    const seenIds = new Set<string>();
 
     const pull = async (): Promise<void> => {
+      let nextDelay = 2500;
       try {
-        const page = await api.events(conversationId, cursor.current);
+        const page = await api.events(conversationId, cursor);
         if (cancelled) return;
-        const fresh = page.events.filter((e) => !seenIds.current.has(e.id));
+        const fresh = page.events.filter((e) => !seenIds.has(e.id));
         if (fresh.length > 0) {
-          for (const e of fresh) seenIds.current.add(e.id);
-          cursor.current = fresh[fresh.length - 1]!.seq;
+          for (const e of fresh) seenIds.add(e.id);
+          cursor = Math.max(cursor, fresh[fresh.length - 1]!.seq);
           setEvents((prev) => [...prev, ...fresh]);
         }
-        if (page.hasMore || active) timer = window.setTimeout(() => void pull(), 400);
+        const targetTurn = activeTurnIdRef.current;
+        const hasFreshTerminal = targetTurn !== null && fresh.some((e) => e.turnId === targetTurn && (e.type === 'turn_completed' || e.type === 'turn_failed' || e.type === 'turn_cancelled' || e.type === 'planning_blocked'));
+        if (page.hasMore) nextDelay = 60;
+        else if (activeRef.current && !hasFreshTerminal) nextDelay = 350;
+        else if (activeRef.current) nextDelay = 600;
+        else nextDelay = 2000;
       } catch {
-        if (!cancelled) timer = window.setTimeout(() => void pull(), 1500);
+        nextDelay = 1500;
       }
+      if (!cancelled) timer = window.setTimeout(() => void pull(), nextDelay);
     };
 
     void pull();
@@ -65,16 +63,15 @@ export function useConversationEvents(conversationId: string | null, active: boo
       cancelled = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [conversationId, active]);
+  }, [conversationId]);
 
   const currentTurnEvents = useMemo(() => {
-    if (active && activeStartSeq !== null) {
-      return events.filter((e) => e.seq > activeStartSeq);
+    if (activeTurnId) {
+      return events.filter((e) => e.turnId === activeTurnId);
     }
-    // Initial load / idle: restrict to the latest turn so tool badges of ancient turns don't leak
     const lastTurn = [...events].reverse().find((e) => e.type === 'turn_started');
     return lastTurn ? events.filter((e) => e.turnId === lastTurn.turnId && e.seq >= lastTurn.seq) : [];
-  }, [events, active, activeStartSeq]);
+  }, [events, activeTurnId]);
 
   const streamed = useMemo(() => {
     const scope = currentTurnEvents.length > 0 ? currentTurnEvents : events;

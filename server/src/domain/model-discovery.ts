@@ -20,7 +20,7 @@ export interface DiscoveredModel {
 function classifyModelId(id: string): { family: DiscoveredModel['family']; label: string } {
   const m = id.toLowerCase();
   const isImage = /seedream|dall-e|gpt-image|image|cogview-|glm-image|flux|kolors|qwen-image|imagen/.test(m) || /t2i|i2i/.test(m);
-  const isVideo = (/seedance|video|cogvideox|vidu|sora|hailuo|wan[0-9.]*-.*t2[iv]|wanx.*t2[iv]|(^|[-_])(t2v|i2v)([-_]|$)|kling|minimax-h3/.test(m) || /minimax-h3/.test(m)) && !isImage;
+  const isVideo = (/seedance|video|cogvideox|vidu|sora|hailuo|wan[0-9.]*-.*t2[iv]|wanx.*t2[iv]|(^|[-_])(t2v|i2v)([-_]|$)|kling|minimax-h3|(^|[-_])h3[-_][a-z]/.test(m)) && !isImage;
   if (isImage) return { family: 'image', label: '图像' };
   if (isVideo) return { family: 'video', label: '视频' };
   return { family: 'text', label: '文本/其他' };

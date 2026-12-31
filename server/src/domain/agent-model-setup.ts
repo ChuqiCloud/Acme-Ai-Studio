@@ -36,8 +36,22 @@ export function textChatRouteId(modelId: string, modelVersion = AGENT_MODEL_VERS
   return modelId.trim() + ':' + modelVersion + ':' + AGENT_MODEL_OPERATION;
 }
 
+export const TEXT_CHAT_PROTOCOLS = ['openai_compatible', 'deepseek', 'anthropic_compatible', 'gemini', 'internal_http', 'mock_vendor'] as const;
+
+export function supportsTextChatProtocol(protocol: string): boolean {
+  return (TEXT_CHAT_PROTOCOLS as readonly string[]).includes(protocol);
+}
+
+export function looksLikeVideoModelId(modelId: string): boolean {
+  const m = modelId.toLowerCase();
+  if (/seedream|dall-e|gpt-image|cogview|cogvideox|flux|kolors|qwen-image|glm-image|imagen|h3-image|minimax-h3-image/.test(m)) return false;
+  return /seedance|(^|[-_])h3[-_][a-z]|minimax-h3|(^|[-_])video($|[-_])|sora|kling|hailuo|vidu|wan[0-9.]*-.*t2v|wanx.*t2v|(^|[-_])(t2v|i2v)([-_]|$)/.test(m);
+}
+
 function looksLikeTextModel(modelId: string): boolean {
   const m = modelId.toLowerCase();
+  if (looksLikeVideoModelId(m)) return false;
+  if (/embedding|rerank|bge-|tts|whisper|speech/.test(m)) return false;
   if (/seedream|seedance|dall-e|gpt-image|cogview|cogvideox|flux|kolors|wanx.*t2[iv]|qwen-image|glm-image|imagen/.test(m)) return false;
   return true;
 }
@@ -68,10 +82,10 @@ export async function listAgentModelCandidates(db: Database): Promise<{
   const candidates: Awaited<ReturnType<typeof listAgentModelCandidates>>['candidates'] = [];
   const seen = new Set<string>();
   for (const ch of chRows.rows) {
-    if (ch.protocol === 'mock_vendor') continue;
+    if (ch.protocol === 'mock_vendor' || !supportsTextChatProtocol(ch.protocol)) continue;
     const chCaps = capRows.rows.filter((c) => c.channel_id === ch.id);
     for (const cap of chCaps) {
-      if (cap.operation !== 'text.chat') continue;
+      if (cap.operation !== 'text.chat' || looksLikeVideoModelId(cap.model_id)) continue;
       const key = ch.id + '|' + cap.model_id + '|' + cap.model_version;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -136,6 +150,12 @@ export async function selectAgentModel(
   const modelVersion = (input.modelVersion ?? AGENT_MODEL_VERSION).trim() || AGENT_MODEL_VERSION;
   const region = (input.region ?? AGENT_MODEL_REGION).trim() || AGENT_MODEL_REGION;
   const channel = await getChannel(db, channelId);
+  if (!supportsTextChatProtocol(channel.protocol)) {
+    throw new DomainError('VALIDATION_FAILED', '渠道「' + channel.name + '」协议为 ' + channel.protocol + '，不支持文本对话（大脑模型）；请选 OpenAI 兼容 / DeepSeek / Anthropic / Gemini 渠道', { code: 'PROTOCOL_CAPABILITY_MISMATCH' });
+  }
+  if (looksLikeVideoModelId(modelId)) {
+    throw new DomainError('VALIDATION_FAILED', '模型「' + modelId + '」看起来是视频生成模型，不能作为对话大脑模型', { code: 'VIDEO_MODEL_NOT_TEXT_CHAT' });
+  }
   if (!channel.keyRef && channel.protocol !== 'mock_vendor') throw new DomainError('VALIDATION_FAILED', '渠道「' + channel.name + '」还没有保存 API Key，请先在「平台与密钥」里配置 Key');
 
   const bpDoc = /^https?:\/\//i.test(channel.baseUrl) ? channel.baseUrl : 'https://docs.local.invalid';

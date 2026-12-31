@@ -6,6 +6,7 @@ import type { SecretBox } from '../secrets.js';
 import { maskSecret } from '../secrets.js';
 import { DomainError } from './errors.js';
 import { getProjectPolicy } from './egress.js';
+import { normalizeTextProviderBaseUrl } from '../adapters/base-url.js';
 
 /**
  * P1-05 model catalog administration: channels, encrypted credentials, regions, route
@@ -191,17 +192,20 @@ function parseStringArray(value: unknown): string[] {
   return parseJsonArray(value).filter((item): item is string => typeof item === 'string');
 }
 
-function normalizeBaseUrl(raw: unknown): string {
+function normalizeBaseUrl(raw: unknown, protocol?: string): string {
   if (!nonEmpty(raw)) throw new DomainError('VALIDATION_FAILED', 'baseUrl is required');
-  const trimmed = raw.trim();
+  let trimmed = raw.trim();
   if (!/^(https|http|internal):\/\/[^\s/]+/i.test(trimmed)) {
     throw new DomainError('VALIDATION_FAILED', 'baseUrl must be a fixed http(s):// or internal:// address');
   }
-  if (trimmed.length > 2048) throw new DomainError('VALIDATION_FAILED', 'baseUrl is too long');
   const lower = trimmed.toLowerCase();
   if (lower.includes('localhost') || /^https?:\/\/(127\.|10\.|192\.168\.|0\.0\.0\.0|\[::1\])/.test(lower)) {
     throw new DomainError('VALIDATION_FAILED', 'private or local addresses must use internal:// to declare the internal zone');
   }
+  if (protocol === 'openai_compatible' || protocol === 'deepseek') {
+    trimmed = normalizeTextProviderBaseUrl(trimmed, protocol, { preserveInternalScheme: true });
+  }
+  if (trimmed.length > 2048) throw new DomainError('VALIDATION_FAILED', 'baseUrl is too long');
   return trimmed;
 }
 
@@ -533,7 +537,7 @@ export async function createChannel(
   if (!nonEmpty(input.name) || input.name.trim().length > 120) throw new DomainError('VALIDATION_FAILED', 'name is required (max 120 chars)');
   if (!nonEmpty(input.region) || input.region.trim().length > 64) throw new DomainError('VALIDATION_FAILED', 'region is required (max 64 chars)');
   const protocol = parseProtocol(input.protocol);
-  const baseUrl = normalizeBaseUrl(input.baseUrl);
+  const baseUrl = normalizeBaseUrl(input.baseUrl, protocol);
   // An omitted zone is inferred from the fixed address: internal:// is internal, http(s):// is external.
   const zone = input.zone === undefined ? (/^internal:\/\//i.test(baseUrl) ? 'internal' : 'external') : parseZone(input.zone);
   assertZoneMatchesBaseUrl(zone, baseUrl);
@@ -587,7 +591,9 @@ export async function updateChannel(
     const next = {
       name: input.name === undefined ? current.name : input.name.trim(),
       protocol: input.protocol === undefined ? current.protocol : parseProtocol(input.protocol),
-      baseUrl: input.baseUrl === undefined ? current.base_url : normalizeBaseUrl(input.baseUrl),
+      baseUrl: input.baseUrl === undefined
+        ? ((current.protocol === 'openai_compatible' || current.protocol === 'deepseek') ? normalizeBaseUrl(current.base_url, current.protocol) : current.base_url)
+        : normalizeBaseUrl(input.baseUrl, input.protocol === undefined ? current.protocol : parseProtocol(input.protocol)),
       region: input.region === undefined ? current.region : input.region.trim(),
       zone: input.zone === undefined ? (current.zone as EgressZone) : parseZone(input.zone),
       concurrencyLimit: input.concurrencyLimit === undefined ? toNumber(current.concurrency_limit) : parsePositiveInt(input.concurrencyLimit, 'concurrencyLimit'),

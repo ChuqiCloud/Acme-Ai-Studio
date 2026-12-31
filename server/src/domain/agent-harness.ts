@@ -35,12 +35,15 @@ import {
   type PlanningLimits,
 } from './conversations.js';
 import { getAgentSafety, updateAgentSafety } from './agent-safety.js';
-import { selectAgentModel } from './agent-model-setup.js';
+import { selectAgentModel, looksLikeVideoModelId, supportsTextChatProtocol } from './agent-model-setup.js';
+import { describeUpstreamStreamError, salvageTruncatedAssistantMessage } from './agent.js';
+// Both are hoisted function declarations; static ESM import is cycle-safe and bundler-friendly.
 import { getImageGeneration } from './image-generation.js';
 import { getJobRecord, TERMINAL_JOB_STATES } from './jobs.js';
 import { listEpisodes, listScenes, listScriptRevisions, listShots, listAssets } from './content.js';
 import { getLatestCutRevision, createCutRevision } from './cut-timeline.js';
 import { createRender, listRenders } from './render.js';
+import { normalizeTextProviderBaseUrl } from '../adapters/base-url.js';
 
 // ---------------------------------------------------------------------------
 // Small utilities & secret hygiene
@@ -122,7 +125,7 @@ function innerStrip(v: unknown): unknown {
   return v;
 }
 
-export async function assertChannelAllowedForProject(db: Database, projectId: string, channelId: string): Promise<void> {
+export async function assertChannelAllowedForProject(db: DbExecutor, projectId: string, channelId: string): Promise<void> {
   const ch = await getChannel(db, channelId);
   const policy = await getProjectPolicy(db, projectId);
   if (policy.egressPolicy === 'internal_only' && ch.zone !== 'internal') {
@@ -504,6 +507,9 @@ export async function prepareHarnessConfigAction(
     const modelId = str(rawArgs.modelId, 120);
     if (!channelId || !modelId) throw new DomainError('VALIDATION_FAILED', 'set_agent_brain_model 需要 channelId 和 modelId');
     const ch = await getChannel(db, channelId);
+    if (!supportsTextChatProtocol(ch.protocol)) {
+      throw new DomainError('VALIDATION_FAILED', '渠道「' + ch.name + '」协议为 ' + ch.protocol + '，不支持文本对话，不能设为大脑模型');
+    }
     if (!ch.keyRef && ch.protocol !== 'mock_vendor') {
       return {
         toolName: 'configure_provider_channel',
@@ -856,9 +862,8 @@ function providerApiForProtocol(protocol: string): 'openai-completions' | 'anthr
   }
 }
 
-function providerBaseUrl(channelBaseUrl: string): string {
-  if (/^internal:\/\//i.test(channelBaseUrl)) return channelBaseUrl.replace(/^internal:\/\//i, 'http://');
-  return channelBaseUrl.replace(/\/+$/, '');
+function providerBaseUrl(channelBaseUrl: string, protocol = 'openai_compatible'): string {
+  return normalizeTextProviderBaseUrl(channelBaseUrl, protocol);
 }
 
 /**
@@ -898,6 +903,7 @@ export async function runDelegatedTextModel(
     if (requestedChannel && r.channel_id !== requestedChannel) return false;
     if (requestedModel && r.model_id !== requestedModel) return false;
     if (r.channel_status !== 'active') return false;
+    if (!supportsTextChatProtocol(r.protocol) || looksLikeVideoModelId(r.model_id)) return false;
     return providerApiForProtocol(r.protocol) !== null;
   });
 
@@ -931,7 +937,7 @@ export async function runDelegatedTextModel(
   if (!api) throw new DomainError('VALIDATION_FAILED', '该渠道协议不支持文本对话', { code: 'PROTOCOL_UNSUPPORTED' });
   const modelObj = {
     id: picked.model_id, name: picked.model_id, api, provider: providerForProtocol(resolved.channel.protocol),
-    baseUrl: providerBaseUrl(resolved.channel.baseUrl), reasoning: false, input: ['text'],
+    baseUrl: providerBaseUrl(resolved.channel.baseUrl, resolved.channel.protocol), reasoning: false, input: ['text'],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens,
   };
   const subController = new AbortController();
@@ -983,7 +989,16 @@ export async function runDelegatedTextModel(
   }
 
   if (errorMsg || stopReason === 'error') {
-    throw new DomainError('UPSTREAM_UNAVAILABLE', '子模型「' + picked.model_id + '」返回错误：' + String(scrubSecretsInValue(errorMsg ?? 'unknown upstream error', [secret])).slice(0, 300));
+    const salvaged = salvageTruncatedAssistantMessage({
+      role: 'assistant', content: text.trim() ? [{ type: 'text', text }] : [], stopReason: 'error', errorMessage: errorMsg ?? '',
+    } as never);
+    if (salvaged && text.trim()) {
+      stopReason = 'stop';
+      errorMsg = null;
+    } else {
+      const friendly = describeUpstreamStreamError(String(scrubSecretsInValue(errorMsg ?? 'unknown upstream error', [secret])).slice(0, 300));
+      throw new DomainError('UPSTREAM_UNAVAILABLE', '子模型「' + picked.model_id + '」返回错误：' + friendly);
+    }
   }
   const costMinor = computePlanningCost(rateItem?.unitAmount ?? 0, tokensIn + tokensOut, rateItem?.minimumCharge ?? 0);
   return {
@@ -1130,7 +1145,7 @@ async function latestShotPreviews(db: DbExecutor, projectId: string, shotIds: st
   }
   // Latest succeeded direct video job per shot (payload.shotId)
   const jobRows = await db.query<{ id: string; payload: unknown; result_ref: string | null }>(
-    "SELECT id, payload, result_ref FROM job WHERE project_id = ? AND state = 'succeeded' AND kind IN ('video.generate') AND result_ref LIKE 'private://%' ORDER BY completed_at DESC LIMIT 300",
+    "SELECT id, payload, result_ref FROM job WHERE project_id = ? AND state = 'succeeded' AND kind LIKE 'video.%' AND result_ref LIKE 'private://%' ORDER BY completed_at DESC LIMIT 300",
     [projectId],
   );
   const videoJobsByShot = new Map<string, { id: string; result_ref: string | null }>();

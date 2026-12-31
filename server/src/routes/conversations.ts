@@ -21,6 +21,7 @@ import {
   listPlanningConfigAudit,
   listToolAudit,
   listTurns,
+  supersedeAndCreateTurn,
   markTurnCancelled,
   planningBudgetAllows,
   readEvents,
@@ -151,6 +152,97 @@ export interface ConversationRouteOptions {
 }
 
 export function registerConversationRoutes(app: FastifyInstance, database: Database, box: SecretBox, options: ConversationRouteOptions = {}): void {
+  const startTurnInBackground = async (
+    turn: import('../domain/conversations.js').TurnRecord,
+    conv: import('../domain/conversations.js').ConversationRecord,
+    actor: import('../domain/identity.js').Actor,
+    conversationId: string,
+  ): Promise<{ responseTurn: import('../domain/conversations.js').TurnRecord; conversation: import('../domain/conversations.js').ConversationRecord }> => {
+    const failBlocked = async (reason: string, message: string): Promise<never> => {
+      const failed = await failTurn(database, turn.id, { errorCode: reason, errorMessage: message });
+      await appendEvent(database, { conversationId, turnId: turn.id, type: 'planning_blocked', payload: { turnId: turn.id, reason, message } });
+      throw new DomainError('CONFLICT', message, { code: reason, turnId: failed.id, conversationId });
+    };
+    const safety = await getAgentSafety(database);
+    if (!safety.agentEnabled) {
+      return failBlocked('AGENT_DISABLED', 'Agent 当前已被实例管理员关闭');
+    }
+    const subscription = await resolveConfiguredPlanningSubscription(database, conv.projectId);
+    if (!subscription.configured || subscription.disabledReason === 'PLANNING_ROUTE_NOT_CONFIGURED') {
+      return failBlocked('PLANNING_ROUTE_NOT_CONFIGURED', '尚未配置对话文本模型，请先选择对话模型');
+    }
+    if (!subscription.route || !subscription.rate) {
+      return failBlocked(subscription.disabledReason ?? 'PLANNING_BUDGET_NOT_CONFIGURED', '对话模型路由未就绪：' + (subscription.disabledReason ?? 'PLANNING_BUDGET_NOT_CONFIGURED'));
+    }
+    if (!subscription.paidAllowed) {
+      return failBlocked(subscription.disabledReason ?? 'PLANNING_BUDGET_NOT_CONFIGURED', '对话模型当前不可用：' + (subscription.disabledReason ?? 'PLANNING_BUDGET_NOT_CONFIGURED'));
+    }
+    const budget = planningBudgetAllows(conv, subscription.limits);
+    if (!budget.allowed) {
+      return failBlocked(budget.reason ?? 'PLANNING_CONVERSATION_LIMIT_REACHED', '本对话费用额度已用尽');
+    }
+    if (subscription.limits.turnCostLimitMinor <= 0) {
+      return failBlocked('PLANNING_BUDGET_NOT_CONFIGURED', '未设置单轮对话额度');
+    }
+    let route;
+    try {
+      route = await resolvePlanningRouteCredential(database, subscription.route, box, conv.projectId);
+    } catch (error) {
+      if (error instanceof DomainError) {
+        const detailCode = typeof error.details === 'object' && error.details !== null && 'code' in error.details && typeof (error.details as { code?: unknown }).code === 'string'
+          ? (error.details as { code: string }).code
+          : error.code;
+        if (detailCode === 'EGRESS_BLOCKED' || detailCode === 'NO_ACTIVE_KEY' || detailCode === 'PLANNING_RATE_NOT_FOUND') {
+          const failed = await failTurn(database, turn.id, { errorCode: detailCode, errorMessage: error.message });
+          await appendEvent(database, { conversationId, turnId: turn.id, type: 'planning_blocked', payload: { turnId: turn.id, reason: detailCode, message: error.message } });
+          throw new DomainError(error.code, error.message, { ...(typeof error.details === 'object' && error.details !== null ? error.details : {}), code: detailCode, turnId: failed.id, conversationId });
+        }
+      }
+      throw error;
+    }
+    void (async () => {
+      cancelledTurns.delete(turn.id);
+      try {
+        await runPlanningTurn({
+          db: database,
+          actor,
+          conversation: conv,
+          turn,
+          subscription,
+          route,
+          limits: subscription.limits,
+          ...(options.planningStreamFn === undefined ? {} : { streamFn: options.planningStreamFn }),
+          secretBox: box,
+          ...(options.mediaStore === undefined ? {} : { mediaStore: options.mediaStore }),
+          registerAbort: (abort) => {
+            activeTurnAborts.set(turn.id, abort);
+            if (cancelledTurns.has(turn.id)) abort();
+          },
+          unregisterAbort: () => {
+            activeTurnAborts.delete(turn.id);
+            cancelledTurns.delete(turn.id);
+          },
+        });
+      } catch (error) {
+        try {
+          const latest = await getTurn(database, turn.id);
+          if (latest.status === 'queued' || latest.status === 'running') {
+            const errMessage = (error instanceof Error ? error.message : 'planning turn failed').slice(0, 500);
+            const failed = await failTurn(database, turn.id, {
+              errorCode: 'PLANNING_INTERNAL_ERROR',
+              errorMessage: errMessage,
+            });
+            await appendEvent(database, { conversationId, turnId: turn.id, type: 'turn_failed', payload: { turnId: turn.id, errorCode: failed.errorCode ?? 'PLANNING_INTERNAL_ERROR', message: errMessage } });
+          }
+        } catch {
+          // Nothing more can be recorded.
+        }
+        activeTurnAborts.delete(turn.id);
+      }
+    })();
+    return { responseTurn: { ...turn, status: 'running' as const }, conversation: conv };
+  };
+
   // ---- project-scoped conversation list/create ----
   app.get('/v1/projects/:projectId/conversations', async (request) => {
     const actor = requireActor(request);
@@ -243,7 +335,6 @@ export function registerConversationRoutes(app: FastifyInstance, database: Datab
     const text = typeof body.text === 'string' ? body.text : (typeof body.content === 'string' ? body.content : null);
     if (text === null) throw new DomainError('VALIDATION_FAILED', 'text is required');
 
-    // Access is re-checked before anything is read or created.
     const { conversation } = await requireConversationAccess(database, actor, conversationId, 'content_write');
     const created = await createTurn(database, actor, {
       conversationId,
@@ -252,106 +343,11 @@ export function registerConversationRoutes(app: FastifyInstance, database: Datab
       ...(typeof body.contextVersion === 'number' ? { contextVersion: body.contextVersion } : {}),
     });
     if (created.replayed) {
-      // Replays never start inference or touch the event log.
       return { replayed: true, turn: created.turn, conversation: created.conversation };
     }
-    const turn = created.turn;
-
-    const failBlocked = async (reason: string, message: string): Promise<never> => {
-      const failed = await failTurn(database, turn.id, { errorCode: reason, errorMessage: message });
-      await appendEvent(database, { conversationId, turnId: turn.id, type: 'planning_blocked', payload: { turnId: turn.id, reason, message } });
-      throw new DomainError('CONFLICT', message, { code: reason, turnId: failed.id, conversationId });
-    };
-
-    // P2-09: the instance switch is checked before any route, credential or budget lookup, so a
-    // disabled Agent refuses new turns without touching money, credentials or history.
-    const safety = await getAgentSafety(database);
-    if (!safety.agentEnabled) {
-      return failBlocked('AGENT_DISABLED', 'the agent is disabled on this instance');
-    }
-    const subscription = await resolveConfiguredPlanningSubscription(database, conversation.projectId);
-    if (!subscription.configured || subscription.disabledReason === 'PLANNING_ROUTE_NOT_CONFIGURED') {
-      return failBlocked('PLANNING_ROUTE_NOT_CONFIGURED', 'paid planning is not configured');
-    }
-    if (!subscription.route || !subscription.rate) {
-      return failBlocked(subscription.disabledReason ?? 'PLANNING_BUDGET_NOT_CONFIGURED', 'paid planning is disabled: ' + (subscription.disabledReason ?? 'PLANNING_BUDGET_NOT_CONFIGURED'));
-    }
-    if (!subscription.paidAllowed) {
-      return failBlocked(subscription.disabledReason ?? 'PLANNING_BUDGET_NOT_CONFIGURED', 'paid planning is disabled: ' + (subscription.disabledReason ?? 'PLANNING_BUDGET_NOT_CONFIGURED'));
-    }
-    const budget = planningBudgetAllows(conversation, subscription.limits);
-    if (!budget.allowed) {
-      return failBlocked(budget.reason ?? 'PLANNING_CONVERSATION_LIMIT_REACHED', 'paid planning blocked by conversation budget');
-    }
-    if (subscription.limits.turnCostLimitMinor <= 0) {
-      return failBlocked('PLANNING_BUDGET_NOT_CONFIGURED', 'paid planning per-turn allowance is not configured');
-    }
-
-    let route;
-    try {
-      route = await resolvePlanningRouteCredential(database, subscription.route, box, conversation.projectId);
-    } catch (error) {
-      if (error instanceof DomainError) {
-        const detailCode = typeof error.details === 'object' && error.details !== null && 'code' in error.details && typeof (error.details as { code?: unknown }).code === 'string'
-          ? (error.details as { code: string }).code
-          : error.code;
-        // Egress / route rejections from the execution path are appended as a blocked event too.
-        if (detailCode === 'EGRESS_BLOCKED' || detailCode === 'NO_ACTIVE_KEY' || detailCode === 'PLANNING_RATE_NOT_FOUND') {
-          const failed = await failTurn(database, turn.id, { errorCode: detailCode, errorMessage: error.message });
-          await appendEvent(database, { conversationId, turnId: turn.id, type: 'planning_blocked', payload: { turnId: turn.id, reason: detailCode, message: error.message } });
-          throw new DomainError(error.code, error.message, { ...(typeof error.details === 'object' && error.details !== null ? error.details : {}), code: detailCode, turnId: failed.id, conversationId });
-        }
-      }
-      throw error;
-    }
-
-    // Respond immediately; the turn runs in the background and streams events to the log.
+    const started = await startTurnInBackground(created.turn, created.conversation, actor, conversationId);
     reply.code(202);
-    const responseTurn = { ...turn, status: 'running' as const };
-    void (async () => {
-      // A cancel that arrived before the adapter started is honoured at registration time.
-      cancelledTurns.delete(turn.id);
-      try {
-        const result = await runPlanningTurn({
-          db: database,
-          actor,
-          conversation: created.conversation,
-          turn,
-          subscription,
-          route,
-          limits: subscription.limits,
-          ...(options.planningStreamFn === undefined ? {} : { streamFn: options.planningStreamFn }),
-          secretBox: box,
-          ...(options.mediaStore === undefined ? {} : { mediaStore: options.mediaStore }),
-          registerAbort: (abort) => {
-            activeTurnAborts.set(turn.id, abort);
-            // The turn may have been cancelled between submission and this registration.
-            if (cancelledTurns.has(turn.id)) abort();
-          },
-          unregisterAbort: () => {
-            activeTurnAborts.delete(turn.id);
-            cancelledTurns.delete(turn.id);
-          },
-        });
-        void result;
-      } catch (error) {
-        // The turn must never stay running if the adapter threw before its own handlers ran.
-        try {
-          const latest = await getTurn(database, turn.id);
-          if (latest.status === 'queued' || latest.status === 'running') {
-            const failed = await failTurn(database, turn.id, {
-              errorCode: 'PLANNING_INTERNAL_ERROR',
-              errorMessage: (error instanceof Error ? error.message : 'planning turn failed').slice(0, 500),
-            });
-            await appendEvent(database, { conversationId, turnId: turn.id, type: 'turn_failed', payload: { turnId: turn.id, errorCode: failed.errorCode ?? 'PLANNING_INTERNAL_ERROR' } });
-          }
-        } catch {
-          // Nothing more can be recorded.
-        }
-        activeTurnAborts.delete(turn.id);
-      }
-    })();
-    return { replayed: false, turn: responseTurn, conversation: created.conversation };
+    return { replayed: false, turn: started.responseTurn, conversation: started.conversation };
   });
 
   // ---- turns ----
@@ -369,6 +365,56 @@ export function registerConversationRoutes(app: FastifyInstance, database: Datab
     const turn = await getTurn(database, turnId);
     if (turn.conversationId !== conversationId) throw new DomainError('NOT_FOUND', 'turn not found', { turnId });
     return turn;
+  });
+
+  // DeepSeek-style retry: supersede this turn (and any later turns on the branch) and re-run its prompt.
+  app.post('/v1/conversations/:conversationId/turns/:turnId/retry', async (request, reply) => {
+    const actor = requireActor(request);
+    const { conversationId, turnId } = request.params as { conversationId: string; turnId: string };
+    const body = request.body === undefined || request.body === null ? {} : bodyObject(request.body);
+    const { conversation } = await requireConversationAccess(database, actor, conversationId, 'content_write');
+    const original = await getTurn(database, turnId);
+    if (original.conversationId !== conversationId) throw new DomainError('NOT_FOUND', 'turn not found', { turnId });
+    const text = typeof body.text === 'string' && body.text.trim().length > 0 ? body.text : original.text;
+    const clientMessageId = typeof body.clientMessageId === 'string' && body.clientMessageId.trim().length > 0
+      ? body.clientMessageId.trim()
+      : 'retry-' + turnId + '-' + Date.now().toString(36);
+    const replaced = await supersedeAndCreateTurn(database, actor, { conversationId, turnId, text, clientMessageId });
+    if (replaced.replayed) {
+      return { replayed: true, turn: replaced.turn, conversation: replaced.conversation, supersededTurnIds: replaced.supersededTurnIds, supersededMessageCount: replaced.supersededMessageCount };
+    }
+    await appendEvent(database, {
+      conversationId, turnId: replaced.turn.id, type: 'turn_replayed',
+      payload: { turnId: replaced.turn.id, retryOfTurnId: turnId, supersededTurnIds: replaced.supersededTurnIds },
+    });
+    const started = await startTurnInBackground(replaced.turn, conversation, actor, conversationId);
+    reply.code(202);
+    return { replayed: false, turn: started.responseTurn, conversation: started.conversation, supersededTurnIds: replaced.supersededTurnIds, supersededMessageCount: replaced.supersededMessageCount };
+  });
+
+  // DeepSeek-style edit-and-resend: replace a user message's text and re-run from that point onward.
+  app.post('/v1/conversations/:conversationId/turns/:turnId/edit-resend', async (request, reply) => {
+    const actor = requireActor(request);
+    const { conversationId, turnId } = request.params as { conversationId: string; turnId: string };
+    const body = bodyObject(request.body);
+    const text = requireString(body.text, 'text');
+    const clientMessageId = typeof body.clientMessageId === 'string' && body.clientMessageId.trim().length > 0
+      ? body.clientMessageId.trim()
+      : 'edit-' + turnId + '-' + Date.now().toString(36);
+    const { conversation } = await requireConversationAccess(database, actor, conversationId, 'content_write');
+    const original = await getTurn(database, turnId);
+    if (original.conversationId !== conversationId) throw new DomainError('NOT_FOUND', 'turn not found', { turnId });
+    const replaced = await supersedeAndCreateTurn(database, actor, { conversationId, turnId, text, clientMessageId });
+    if (replaced.replayed) {
+      return { replayed: true, turn: replaced.turn, conversation: replaced.conversation, supersededTurnIds: replaced.supersededTurnIds, supersededMessageCount: replaced.supersededMessageCount };
+    }
+    await appendEvent(database, {
+      conversationId, turnId: replaced.turn.id, type: 'turn_replayed',
+      payload: { turnId: replaced.turn.id, retryOfTurnId: turnId, edited: true, supersededTurnIds: replaced.supersededTurnIds },
+    });
+    const started = await startTurnInBackground(replaced.turn, conversation, actor, conversationId);
+    reply.code(202);
+    return { replayed: false, turn: started.responseTurn, conversation: started.conversation, supersededTurnIds: replaced.supersededTurnIds, supersededMessageCount: replaced.supersededMessageCount };
   });
 
   app.post('/v1/conversations/:conversationId/turns/:turnId/cancel', async (request) => {

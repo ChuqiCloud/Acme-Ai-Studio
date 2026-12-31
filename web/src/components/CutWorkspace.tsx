@@ -9,6 +9,10 @@ import {
 } from '../lib/timeline';
 import { RenderPanel } from './RenderPanel';
 import { ReviewPanel } from './ReviewPanel';
+import { useBlobUrl } from './MediaView';
+import { MediaThumb } from './MediaThumb';
+import { hasActiveVideoJobs } from '../lib/videoStudio';
+import { useStudio as useStudioStore } from '../state/store';
 import { useStudio } from '../state/store';
 import type { CutRevision, MediaManifest, Shot } from '../lib/types';
 
@@ -44,6 +48,117 @@ function initialDrafts(revision: CutRevision, shotDurations?: Map<string, number
  * The editor state is local until saved. When the server's latest revision changes (e.g. after
  * a save), the drafts are rebuilt from that revision.
  */
+
+function CleanVideoThumb({ projectId, fileId, posterFileId }: { projectId: string; fileId: string; posterFileId?: string | null }): JSX.Element {
+  const poster = useBlobUrl(projectId, posterFileId ?? null);
+  const vid = useBlobUrl(projectId, posterFileId ? null : fileId);
+  if (poster.url) return <img src={poster.url} alt="视频首帧" className="cutlib-thumb-img" loading="lazy" />;
+  if (vid.url) return <video src={vid.url} className="cutlib-video-clean" muted playsInline preload="metadata" />;
+  return <div className="cutlib-thumb-fallback">视频片段</div>;
+}
+
+function CutPreviewStage({
+  projectId, currentDraft, fileId, isVideo, scrubFrame, inFrame, fpsNum, fpsDen, totalFrames, onScrubChange, cues,
+}: {
+  projectId: string;
+  currentDraft: CutClipDraft | null;
+  fileId: string | null;
+  isVideo: boolean;
+  scrubFrame: number;
+  inFrame: number;
+  fpsNum: number;
+  fpsDen: number;
+  totalFrames: number;
+  onScrubChange: (frame: number) => void;
+  cues: Array<{ id: string; text: string }>;
+}): JSX.Element {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const { url, failed } = useBlobUrl(projectId, fileId);
+
+  useEffect(() => { setPlaying(false); }, [currentDraft?.key]);
+
+  const seekToFrame = (targetFrame: number) => {
+    onScrubChange(Math.max(0, Math.min(Math.max(0, totalFrames - 1), targetFrame)));
+    const el = videoRef.current;
+    if (el && isVideo) {
+      const localSec = Math.max(0, targetFrame - inFrame) * fpsDen / fpsNum;
+      try { el.currentTime = localSec; } catch { /* metadata pending */ }
+    }
+  };
+
+  const togglePlay = () => {
+    if (isVideo && videoRef.current) {
+      if (videoRef.current.paused) void videoRef.current.play().catch(() => undefined);
+      else videoRef.current.pause();
+      return;
+    }
+    setPlaying((p) => !p);
+  };
+
+  useEffect(() => {
+    if (!playing || isVideo || !currentDraft) return undefined;
+    const intervalMs = Math.max(25, Math.round(500 * fpsDen / fpsNum));
+    const timer = window.setInterval(() => {
+      const next = scrubFrame + Math.max(1, Math.round(0.5 * fpsNum / fpsDen));
+      if (next >= inFrame + (currentDraft.outFrame - currentDraft.inFrame) || next >= totalFrames) {
+        setPlaying(false);
+        return;
+      }
+      onScrubChange(next);
+    }, intervalMs);
+    return () => window.clearInterval(timer);
+  }, [playing, isVideo, currentDraft, scrubFrame, fpsNum, fpsDen, inFrame, totalFrames, onScrubChange]);
+
+  return (
+    <div className="cutscreen" aria-label="预演画面">
+      <div className="cutscreenframe cutscreenplayer">
+        {currentDraft === null ? (
+          <span className="emptyshot">尚未加入片段，从下方素材库点「加入时间线」开始剪辑</span>
+        ) : failed ? (
+          <span className="emptyshot">媒体加载失败</span>
+        ) : !fileId ? (
+          <span className="emptyshot">{currentDraft.title || '当前片段尚未绑定媒体文件（占位片段）'}</span>
+        ) : !url ? (
+          <span className="emptyshot">正在载入片段…</span>
+        ) : isVideo ? (
+          <video
+            key={currentDraft.key + '-' + fileId}
+            ref={videoRef}
+            src={url}
+            className="cutscreen-video-real"
+            controls
+            playsInline
+            preload="metadata"
+            data-testid="cut-preview-video"
+            onPlay={() => setPlaying(true)}
+            onPause={() => setPlaying(false)}
+            onTimeUpdate={(e) => {
+              const cur = (e.target as HTMLVideoElement).currentTime;
+              onScrubChange(Math.min(totalFrames - 1, inFrame + Math.round(cur * fpsNum / fpsDen)));
+            }}
+          />
+        ) : (
+          <img src={url} alt="预演画面" className="cutscreen-img-real" />
+        )}
+        <div className="cutcue-overlay">
+          {cues.map((c) => <span key={c.id} className="cutsubtitle">{c.text}</span>)}
+        </div>
+        <div className="cutscreen-badge">
+          {currentDraft ? ('第 ' + currentDraft.shotNo + ' 镜 · ' + currentDraft.title) : '序列起点'}
+        </div>
+      </div>
+      <div className="cutscrub">
+        <button type="button" className="flat cut-play-btn" disabled={!currentDraft || !fileId} onClick={togglePlay} data-testid="cut-play-btn">
+          {playing ? '暂停' : '▶ 播放'}
+        </button>
+        <input type="range" min={0} max={Math.max(0, totalFrames - 1)} value={Math.min(scrubFrame, Math.max(0, totalFrames - 1))} aria-label="拖动查看帧" onChange={(e) => seekToFrame(Number(e.target.value))} />
+        <span className="cutclock">{cutTimecode(scrubFrame, fpsNum, fpsDen)} / {cutTimecode(totalFrames, fpsNum, fpsDen)}</span>
+      </div>
+    </div>
+  );
+}
+
 export function CutWorkspace({ projectId }: { projectId: string }): JSX.Element {
   const queryClient = useQueryClient();
   const notice = useStudio((state) => state.notice);
@@ -53,6 +168,19 @@ export function CutWorkspace({ projectId }: { projectId: string }): JSX.Element 
   const shots = useQuery({ queryKey: ['shots', projectId], queryFn: async () => api.shots(projectId) });
   const shotDurationsRef = useRef<Map<string, number>>(new Map());
   const mediaObjects = useQuery({ queryKey: ['cut-media-objects', projectId], queryFn: async () => api.mediaObjects(projectId) });
+  const videoTakes = useQuery({
+    queryKey: ['video-takes', projectId],
+    queryFn: async () => api.videoTakes(projectId),
+    refetchInterval: (q) => hasActiveVideoJobs(q.state.data?.takes ?? []) ? 3000 : false,
+  });
+  const proShotsForMap = useQuery({ queryKey: ['pro-shots', projectId], queryFn: async () => api.proShots(projectId) });
+  const candidateFileMap = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const s of proShotsForMap.data?.shots ?? []) for (const c of s.candidates) if (c.fileId) m.set(c.id, c.fileId);
+    return m;
+  }, [proShotsForMap.data]);
+  const requestChatPrompt = useStudioStore((st) => st.requestChatPrompt);
+  const [mediaFilter, setMediaFilter] = useState<'video' | 'image' | 'all'>('video');
   const [drafts, setDrafts] = useState<CutClipDraft[]>([]);
   const [cues, setCues] = useState<CueDraft[]>([]);
   const [note, setNote] = useState('');
@@ -67,7 +195,6 @@ export function CutWorkspace({ projectId }: { projectId: string }): JSX.Element 
   const [cueEnd, setCueEnd] = useState(Math.min(50, 50));
   const [cueClipKey, setCueClipKey] = useState<string | null>(null);
   const [addShotKey, setAddShotKey] = useState('');
-  const [addMediaKey, setAddMediaKey] = useState('');
   const loadedRevisionNo = useRef<number | null>(null);
   const keySeed = useRef(0);
   const nextKey = () => 'k' + (keySeed.current += 1);
@@ -146,20 +273,27 @@ export function CutWorkspace({ projectId }: { projectId: string }): JSX.Element 
     setManifest(null);
   }
 
-  function addMediaClip(): void {
-    const mo = (mediaObjects.data?.mediaObjects ?? []).find((m) => m.id === addMediaKey);
+  function addSpecificMediaToTimeline(moId: string, where: 'end' | 'afterSelected' = 'end'): void {
+    const mo = (mediaObjects.data?.mediaObjects ?? []).find((m) => m.id === moId);
     if (mo === undefined || (mo.kind !== 'video' && mo.kind !== 'image')) return;
     const kind: 'video' | 'image' = mo.kind;
-    const shot = projectShots.find((s) => s.id === addShotKey) ?? projectShots[0];
-    if (shot === undefined) { setError('请先建立至少一个镜头，再把视频素材放入时间线。'); return; }
+    const ownerShot = projectShots.find((s) => s.id === (selected?.shotId ?? addShotKey)) ?? projectShots[0];
+    if (ownerShot === undefined) { setError('请先在「编剧」或对话里创建分镜，再把素材放入时间线。'); return; }
     const key = nextKey();
-    setDrafts((prev) => [...prev, draftFromMedia(shot, {
+    const draft = draftFromMedia(ownerShot, {
       id: mo.id, kind, durationMs: mo.durationMs,
-      label: (kind === 'video' ? '视频 ' : '图片 ') + mo.id.slice(0, 8),
-    }, key, fpsNum, fpsDen)]);
+      label: (kind === 'video' ? '视频 ' : '图片 ') + (mo.name ? mo.name.slice(0, 12) : mo.id.slice(0, 8)),
+    }, key, fpsNum, fpsDen);
+    setDrafts((prev) => {
+      if (where === 'afterSelected' && selected !== null) {
+        const idx = prev.findIndex((d) => d.key === selected.key);
+        if (idx >= 0) { const next = [...prev]; next.splice(idx + 1, 0, draft); return next; }
+      }
+      return [...prev, draft];
+    });
     setSelectedKey(key);
-    setAddMediaKey('');
     setManifest(null);
+    setNotice('已把' + (kind === 'video' ? '视频素材' : '图片素材') + '加入编辑草稿，记得点击右侧「保存为新修订」');
   }
 
   function removeClip(key: string): void {
@@ -255,7 +389,7 @@ export function CutWorkspace({ projectId }: { projectId: string }): JSX.Element 
     <div className="cutworkspace">
       <header className="schead">
         <div>
-          <h2>粗剪 <small>剪辑顺序 · 裁头尾 · 字幕轨 · SRT 与媒体清单</small></h2>
+          <h2>视频编辑 <small>素材库 · 时间线 · 裁头尾 · 字幕 · 成片导出</small></h2>
           <p className="hint">
             {displayedRevision === null
               ? '尚未保存粗剪修订。加入镜头、调整顺序后保存第一版。'
@@ -264,7 +398,8 @@ export function CutWorkspace({ projectId }: { projectId: string }): JSX.Element 
           </p>
         </div>
         <div className="scheadctl">
-          <button type="button" className="flat" onClick={() => void refresh()}>刷新</button>
+          <button type="button" className="flat" onClick={() => { void refresh(); void queryClient.invalidateQueries({ queryKey: ['video-takes', projectId] }); }}>刷新</button>
+          <button type="button" className="flat cut-ai-btn" data-testid="ai-edit-cut-btn" onClick={() => requestChatPrompt('请查看当前项目的分镜与已生成的视频素材，帮我生成一版粗剪时间线（调用 create_rough_cut，优先使用已生成的视频镜头），完成后简要说明剪辑结构与总时长。', true)}>✦ 让 AI 帮我剪一版</button>
         </div>
       </header>
       {notice === null ? null : (
@@ -274,6 +409,69 @@ export function CutWorkspace({ projectId }: { projectId: string }): JSX.Element 
         </p>
       )}
       {error === null ? null : <p className="error" role="alert">{error}</p>}
+
+      <section className="cutmedialib cutmedialib-top" data-testid="cut-media-library" aria-label="项目视频与首帧素材库">
+        <header className="problockhead"><b>项目素材库</b><small>视频与首帧缩略图一览 · 点「＋ 加入末尾」放入时间线</small></header>
+            <div className="cutmedialib-head">
+              <div className="cutmedialib-tabs" role="tablist" aria-label="素材类型筛选">
+                <button type="button" role="tab" aria-selected={mediaFilter === 'video'} className={mediaFilter === 'video' ? 'on' : ''} onClick={() => setMediaFilter('video')}>视频素材</button>
+                <button type="button" role="tab" aria-selected={mediaFilter === 'image'} className={mediaFilter === 'image' ? 'on' : ''} onClick={() => setMediaFilter('image')}>首帧/图片</button>
+                <button type="button" role="tab" aria-selected={mediaFilter === 'all'} className={mediaFilter === 'all' ? 'on' : ''} onClick={() => setMediaFilter('all')}>全部</button>
+              </div>
+              {latest !== null ? <button type="button" className="flat cutlib-btn" onClick={() => { loadedRevisionNo.current = latest.revisionNo; setDrafts(initialDrafts(latest)); setCues(cueDraftsFromRevision(latest)); setManifest(null); }}>还原 R{latest.revisionNo}</button> : null}
+            </div>
+            {(() => {
+              const allMos = (mediaObjects.data?.mediaObjects ?? []).filter((m) => (m.kind === 'video' || m.kind === 'image') && (mediaFilter === 'all' || m.kind === mediaFilter));
+              const byId = new Map(allMos.map((m) => [m.id, m]));
+              const takeCards = mediaFilter === 'image' ? [] : (videoTakes.data?.takes ?? []).filter((t) => t.phase === 'succeeded' && t.mediaObjectId && byId.has(t.mediaObjectId));
+              const takeMoIds = new Set(takeCards.map((t) => t.mediaObjectId));
+              const restMos = allMos.filter((m) => !takeMoIds.has(m.id)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+              const totalCards = takeCards.length + restMos.length;
+              return totalCards === 0 ? (
+                <p className="hint cutlib-empty">暂无{mediaFilter === 'video' ? '视频' : mediaFilter === 'image' ? '图片' : ''}素材。去「视频制作」生成镜头视频，或在「对话」里让 Agent 生图/生视频。</p>
+              ) : (
+                <div className="cutlib-grid">
+                  {takeCards.map((t, idx) => {
+                    const mo = byId.get(t.mediaObjectId!)!;
+                    return (
+                      <div key={'take-' + t.jobId} className="cutlib-card" data-media-id={mo.id}>
+                        <div className="cutlib-thumb">
+                          <CleanVideoThumb projectId={projectId} fileId={mo.fileId} posterFileId={t.firstFrameFileId} />
+                          <span className="cutlib-badge">#{idx + 1} · {t.durationSeconds}s</span>
+                        </div>
+                        <div className="cutlib-info">
+                          <b title={t.prompt}>{t.model || '镜头视频'}</b>
+                          <small>{t.shotId ? '镜头视频素材' : '项目视频素材'} · {t.durationSeconds}s</small>
+                          <div className="cutlib-actions">
+                            <button type="button" className="solid cutlib-add" data-testid={'add-media-' + mo.id} onClick={() => addSpecificMediaToTimeline(mo.id, 'end')}>＋ 加入末尾</button>
+                            <button type="button" className="flat cutlib-add" disabled={selected === null} onClick={() => addSpecificMediaToTimeline(mo.id, 'afterSelected')}>插到当前后</button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {restMos.map((mo) => (
+                    <div key={mo.id} className="cutlib-card" data-media-id={mo.id}>
+                      <div className="cutlib-thumb">
+                        {mo.kind === 'video'
+                          ? <CleanVideoThumb projectId={projectId} fileId={mo.fileId} />
+                          : <MediaThumb projectId={projectId} fileId={mo.fileId} alt={mo.name || '图片素材'} />}
+                        <span className="cutlib-badge">{mo.kind === 'video' ? '视频' + (mo.durationMs ? ' · ' + (mo.durationMs / 1000).toFixed(1) + 's' : '') : '图片'}</span>
+                      </div>
+                      <div className="cutlib-info">
+                        <b title={mo.name || mo.id}>{mo.name || (mo.kind === 'video' ? '视频素材' : '图片素材')}</b>
+                        <small>{mo.id.slice(0, 8)}</small>
+                        <div className="cutlib-actions">
+                          <button type="button" className="solid cutlib-add" onClick={() => addSpecificMediaToTimeline(mo.id, 'end')}>＋ 加入末尾</button>
+                          <button type="button" className="flat cutlib-add" disabled={selected === null} onClick={() => addSpecificMediaToTimeline(mo.id, 'afterSelected')}>插到当前后</button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
+      </section>
 
       <div className="cutgrid">
         <section className="cutclips" aria-label="剪辑顺序">
@@ -324,50 +522,43 @@ export function CutWorkspace({ projectId }: { projectId: string }): JSX.Element 
             </select>
             <button type="button" className="flat" disabled={addShotKey === ''} onClick={addClip}>加入时间线</button>
           </div>
-          <div className="cutadd" data-testid="cut-media-picker" style={{ marginTop: 6 }}>
-            <select aria-label="选择视频或图片素材加入" value={addMediaKey} onChange={(e) => setAddMediaKey(e.target.value)}>
-              <option value="">选择项目视频/图片素材（挂到{(projectShots.find((s) => s.id === addShotKey) ?? projectShots[0])?.title ?? '首个'}镜头）…</option>
-              {(mediaObjects.data?.mediaObjects ?? []).filter((m) => m.kind === 'video' || m.kind === 'image').map((m) => (
-                <option key={m.id} value={m.id}>
-                  {(m.kind === 'video' ? '视频' : '图片') + ' · ' + m.id.slice(0, 8) + ' · ' + (m.durationMs ? (m.durationMs / 1000).toFixed(1) + 's' : '时长由渲染探测')}
-                </option>
-              ))}
-            </select>
-            <button type="button" className="flat" disabled={addMediaKey === '' || projectShots.length === 0} onClick={addMediaClip}>素材入剪</button>
-            {latest === null ? null : <button type="button" className="flat" onClick={() => { loadedRevisionNo.current = latest.revisionNo; setDrafts(initialDrafts(latest)); setCues(cueDraftsFromRevision(latest)); setManifest(null); }}>还原为 R{latest.revisionNo}</button>}
-          </div>
         </section>
 
         <section className="cutmain">
-          <div className="cutscreen" aria-label="预演画面">
-            <div className="cutscreenframe">
-              {currentClip === null ? <span className="emptyshot">序列开始，尚无画面</span> : (
-                <>
-                  <span className="cutshotno">{String(currentDraft?.shotNo ?? '').padStart(2, '0')}</span>
-                  <b>{currentDraft?.title ?? ''}</b>
-                  <small>{currentDraft === null ? '' : '源 ' + currentDraft.inFrame + '–' + currentDraft.outFrame + 'f · 目标 ' + effectiveDuration(currentDraft) + 'f'}</small>
-                </>
-              )}
-              {cuesNow.map((c) => <span key={c.id} className="cutsubtitle">{c.text}</span>)}
-            </div>
-            <div className="cutscrub">
-              <input type="range" min={0} max={Math.max(0, totalFrames - 1)} value={Math.min(scrubFrame, Math.max(0, totalFrames - 1))} aria-label="拖动查看帧" onChange={(e) => setScrubFrame(Number(e.target.value))} />
-              <span className="cutclock">{cutTimecode(scrubFrame, fpsNum, fpsDen)} / {cutTimecode(totalFrames, fpsNum, fpsDen)} · 第 {scrubFrame} 帧</span>
-            </div>
-            <div className="cutstrip" aria-label="时间线片段条">
-              {layout.map((row) => {
-                const d = drafts.find((x) => x.key === row.key);
-                if (d === undefined) return null;
-                const active = scrubFrame >= row.targetIn && scrubFrame < row.targetOut;
-                return (
-                  <button key={row.key} type="button" className={'cutstripseg' + (active ? ' on' : '')} style={{ flexGrow: Math.max(1, row.duration) }} title={'第 ' + row.order + ' 段 ' + clipHeadline(d)} onClick={() => { setScrubFrame(row.targetIn); setSelectedKey(d.key); }}>
-                    <span>#{row.order}</span>
-                    <b>{clipHeadline(d)}</b>
-                    <small>{row.duration}f</small>
-                  </button>
-                );
-              })}
-            </div>
+          <CutPreviewStage
+            projectId={projectId}
+            currentDraft={currentDraft}
+            fileId={(() => {
+              if (!currentDraft) return null;
+              if (currentDraft.mediaObjectId) {
+                const mo = (mediaObjects.data?.mediaObjects ?? []).find((m) => m.id === currentDraft.mediaObjectId);
+                if (mo) return mo.fileId;
+              }
+              if (currentDraft.candidateId) return candidateFileMap.get(currentDraft.candidateId) ?? null;
+              return null;
+            })()}
+            isVideo={currentDraft?.mediaObjectId != null ? (mediaObjects.data?.mediaObjects ?? []).find((m) => m.id === currentDraft.mediaObjectId)?.kind === 'video' : false}
+            scrubFrame={scrubFrame}
+            inFrame={currentClip?.targetIn ?? 0}
+            fpsNum={fpsNum}
+            fpsDen={fpsDen}
+            totalFrames={totalFrames}
+            onScrubChange={setScrubFrame}
+            cues={cuesNow}
+          />
+          <div className="cutstrip" aria-label="时间线片段条">
+            {layout.map((row) => {
+              const d = drafts.find((x) => x.key === row.key);
+              if (d === undefined) return null;
+              const active = scrubFrame >= row.targetIn && scrubFrame < row.targetOut;
+              return (
+                <button key={row.key} type="button" className={'cutstripseg' + (active ? ' on' : '')} style={{ flexGrow: Math.max(1, row.duration) }} title={'第 ' + row.order + ' 段 ' + clipHeadline(d)} onClick={() => { setScrubFrame(row.targetIn); setSelectedKey(d.key); }}>
+                  <span>#{row.order}</span>
+                  <b>{clipHeadline(d)}</b>
+                  <small>{row.duration}f</small>
+                </button>
+              );
+            })}
           </div>
 
           {selected === null ? null : (

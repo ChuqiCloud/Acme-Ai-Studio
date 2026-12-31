@@ -5,6 +5,8 @@ import { shortTime } from '../lib/format';
 import { useConversationEvents, useMessages } from '../lib/useConversation';
 import type { AgentActionRequest, PlanningEnvelope, Turn } from '../lib/types';
 import { createChatClientIdStore } from '../lib/chatClientId';
+import { isChatBrainCandidate } from '../lib/modelSetup';
+import { useStudio } from '../state/store';
 import { BrandLogo, brandFromModelId } from './BrandLogo';
 import { Markdown } from './Markdown';
 import { MediaView } from './MediaView';
@@ -16,6 +18,8 @@ interface ChatPanelProps {
   projectId?: string | undefined;
   isAdmin?: boolean | undefined;
   onOpenPanel?: ((panel: 'catalog' | 'script' | 'pro' | 'cut' | 'assets') => void) | undefined;
+  /** Tighter paddings and narrower bubbles for split-screen embedding in video pages. */
+  compact?: boolean;
 }
 
 const QUICK_PROMPTS = [
@@ -29,6 +33,7 @@ const QUICK_PROMPTS = [
 const CONFIG_TOOL_NAMES = new Set([
   'configure_provider_channel', 'enable_model_capability', 'set_agent_brain_model', 'update_agent_settings',
 ]);
+
 
 function toolStatusText(status: AgentActionRequest['status'], isConfig: boolean): string {
   if (status === 'pending') return '待你确认';
@@ -214,11 +219,20 @@ function ActionCard({ action, projectId, decide, busy, onCancelOnly }: {
   );
 }
 
-export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpenPanel }: ChatPanelProps): JSX.Element {
+export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpenPanel, compact }: ChatPanelProps): JSX.Element {
   const queryClient = useQueryClient();
+  const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
+  const activeTurn = activeTurnId !== null;
   const { messages } = useMessages(conversationId);
+  const turnsQuery = useQuery({
+    queryKey: ['turns', conversationId],
+    queryFn: async () => api.turns(conversationId),
+    enabled: conversationId !== '',
+    refetchInterval: activeTurn ? 1500 : 4000,
+  });
+  const turnsById = useMemo(() => new Map((turnsQuery.data?.turns ?? []).map((t) => [t.id, t])), [turnsQuery.data]);
   const [draft, setDraft] = useState('');
-  const [activeTurn, setActiveTurn] = useState(false);
+  const [editing, setEditing] = useState<{ turnId: string; text: string } | null>(null);
   const [turnError, setTurnError] = useState<string | null>(null);
   const [openDocTab, setOpenDocTab] = useState<'guide' | 'tools' | 'skills' | null>(null);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
@@ -228,8 +242,9 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
   const [showCustomModel, setShowCustomModel] = useState(false);
   const modelMenuRef = useRef<HTMLDivElement>(null);
   const modelSearchRef = useRef<HTMLInputElement>(null);
-  const stream = useConversationEvents(conversationId, activeTurn);
+  const stream = useConversationEvents(conversationId, activeTurn, activeTurnId);
   const bottom = useRef<HTMLDivElement>(null);
+  const logRef = useRef<HTMLDivElement>(null);
   const clientIdsRef = useRef(createChatClientIdStore());
 
   const brainModelId = planning?.subscription.modelId ?? planning?.subscription.route?.modelId ?? null;
@@ -275,7 +290,7 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
   }, [messages]);
   const orphanPending = useMemo(() => pendingActions.filter((a) => !inlineActionIds.has(a.id)), [pendingActions, inlineActionIds]);
 
-  const availableModels = useMemo(() => (brainOptions.data?.candidates ?? []).filter((c) => c.hasKey), [brainOptions.data]);
+  const availableModels = useMemo(() => (brainOptions.data?.candidates ?? []).filter((c) => c.hasKey && isChatBrainCandidate(c)), [brainOptions.data]);
   const filteredModels = useMemo(() => {
     const q = modelSearch.trim().toLowerCase();
     if (!q) return availableModels;
@@ -348,17 +363,20 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
 
   const send = useMutation({
     mutationFn: async (text: string) => api.sendMessage(conversationId, clientIdsRef.current.idFor(conversationId, text), text),
-    onSuccess: () => {
+    onSuccess: (res) => {
       clientIdsRef.current.ack(conversationId, draft);
       setDraft('');
-      setActiveTurn(true);
+      setActiveTurnId(res.turn.id);
       setTurnError(null);
       void queryClient.invalidateQueries({ queryKey: ['messages', conversationId] });
+      void queryClient.invalidateQueries({ queryKey: ['turns', conversationId] });
       void queryClient.invalidateQueries({ queryKey: ['plans', conversationId] });
       void queryClient.invalidateQueries({ queryKey: ['planning', conversationId] });
     },
     onError: (error: unknown) => {
-      setActiveTurn(false);
+      setActiveTurnId(null);
+      void queryClient.invalidateQueries({ queryKey: ['messages', conversationId] });
+      void queryClient.invalidateQueries({ queryKey: ['turns', conversationId] });
       if (error instanceof ApiError) {
         const payload = error.details as { code?: string } | null;
         setTurnError(
@@ -378,30 +396,138 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
   const cancel = useMutation({
     mutationFn: async (turn: Turn) => api.cancelTurn(conversationId, turn.id),
     onSuccess: () => {
-      setActiveTurn(false);
+      setActiveTurnId(null);
       void queryClient.invalidateQueries({ queryKey: ['messages', conversationId] });
+      void queryClient.invalidateQueries({ queryKey: ['turns', conversationId] });
     },
   });
 
+  const invalidateProjectWorkspaces = async (): Promise<void> => {
+    const keys: Array<{ queryKey: unknown[] }> = [
+      { queryKey: ['messages', conversationId] },
+      { queryKey: ['turns', conversationId] },
+      { queryKey: ['plans', conversationId] },
+      { queryKey: ['planning', conversationId] },
+      { queryKey: ['conversation-actions', conversationId] },
+      { queryKey: ['pro-shots'] },
+      { queryKey: ['shots'] },
+      { queryKey: ['script'] },
+      { queryKey: ['scripts'] },
+      { queryKey: ['script-revisions'] },
+      { queryKey: ['assets'] },
+      { queryKey: ['cut'] },
+      { queryKey: ['video-takes'] },
+      { queryKey: ['cut-media-objects'] },
+      { queryKey: ['project-media-objects'] },
+      { queryKey: ['renders'] },
+    ];
+    await Promise.all(keys.map((k) => queryClient.invalidateQueries({ queryKey: k.queryKey })));
+  };
+
+  const retryTurnMutation = useMutation({
+    mutationFn: async (input: { turnId: string; text?: string; mode: 'retry' | 'edit' }) =>
+      input.mode === 'edit'
+        ? api.editAndResendTurn(conversationId, input.turnId, { text: input.text ?? '', clientMessageId: `edit-${input.turnId}-${Date.now()}` })
+        : api.retryTurn(conversationId, input.turnId, { ...(input.text !== undefined ? { text: input.text } : {}), clientMessageId: `retry-${input.turnId}-${Date.now()}` }),
+    onSuccess: async (res) => {
+      setEditing(null);
+      setTurnError(null);
+      setActiveTurnId(res.turn.id);
+      clientIdsRef.current.ack(conversationId, draft);
+      await invalidateProjectWorkspaces();
+    },
+    onError: (err: unknown) => {
+      setActiveTurnId(null);
+      setTurnError(err instanceof Error ? err.message : '重新生成失败');
+      void queryClient.invalidateQueries({ queryKey: ['messages', conversationId] });
+      void queryClient.invalidateQueries({ queryKey: ['turns', conversationId] });
+    },
+  });
+
+  // Cross-component prompt requests (e.g. "让 AI 帮我写粗剪" inside the video edit workspace).
+  const pendingChatPrompt = useStudio((s) => s.pendingChatPrompt);
+  const clearPendingChatPrompt = useStudio((s) => s.clearPendingChatPrompt);
+  const handledPromptNonce = useRef<number>(0);
+  useEffect(() => {
+    if (!pendingChatPrompt || pendingChatPrompt.nonce === handledPromptNonce.current) return;
+    handledPromptNonce.current = pendingChatPrompt.nonce;
+    clearPendingChatPrompt();
+    if (pendingChatPrompt.autoSend) {
+      if (!closed && !activeTurn && !send.isPending) {
+        send.mutate(pendingChatPrompt.text);
+      } else {
+        setDraft(pendingChatPrompt.text);
+      }
+    } else {
+      setDraft(pendingChatPrompt.text);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingChatPrompt?.nonce]);
+
+  // Reset active turn when switching conversations.
+  useEffect(() => { setActiveTurnId(null); }, [conversationId]);
+
+  // Adopt an in-flight turn on mount / page refresh so streaming & progress survive reloads.
+  useEffect(() => {
+    if (activeTurnId !== null) return;
+    const list = turnsQuery.data?.turns ?? [];
+    const running = [...list].reverse().find((t) => t.status === 'queued' || t.status === 'running');
+    if (running) setActiveTurnId(running.id);
+  }, [turnsQuery.data, activeTurnId]);
+
   const lastTurnEvents = stream.currentTurnEvents;
-  const settled = activeTurn && lastTurnEvents.length > 0 && (
-    lastTurnEvents.some((e) => e.type === 'turn_started')
-    && lastTurnEvents.some((e) => e.type === 'turn_completed' || e.type === 'turn_failed' || e.type === 'turn_cancelled' || e.type === 'planning_blocked')
+  const settledByEvents = activeTurnId !== null && lastTurnEvents.some((e) =>
+    e.type === 'turn_completed' || e.type === 'turn_failed' || e.type === 'turn_cancelled' || e.type === 'planning_blocked'
   );
+  const settledByTurnRecord = activeTurnId !== null && (turnsQuery.data?.turns ?? []).some((t) =>
+    t.id === activeTurnId && (t.status === 'completed' || t.status === 'failed' || t.status === 'cancelled')
+  );
+  const settled = activeTurnId !== null && (settledByEvents || settledByTurnRecord);
 
   useEffect(() => {
-    if (!activeTurn || !settled) return;
-    setActiveTurn(false);
-    void queryClient.invalidateQueries({ queryKey: ['messages', conversationId] });
-    void queryClient.invalidateQueries({ queryKey: ['plans', conversationId] });
-    void queryClient.invalidateQueries({ queryKey: ['planning', conversationId] });
-    void queryClient.invalidateQueries({ queryKey: ['conversation-actions', conversationId] });
-    void queryClient.invalidateQueries({ queryKey: ['shots'] });
-    void queryClient.invalidateQueries({ queryKey: ['assets'] });
-  }, [activeTurn, settled, queryClient, conversationId]);
+    if (!activeTurnId || !settled) return;
+    setActiveTurnId(null);
+    void invalidateProjectWorkspaces();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTurnId, settled]);
+
+  // Refresh project workbenches (script, shots, rough cut, video takes) as soon as a project-mutating
+  // tool finishes executing, even mid-turn, so split-screen workspaces update live.
+  const handledToolResultsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    let sawMutatingResult = false;
+    for (const e of stream.events) {
+      if (e.type !== 'tool_result' && e.type !== 'action_decided') continue;
+      if (handledToolResultsRef.current.has(e.id)) continue;
+      handledToolResultsRef.current.add(e.id);
+      const toolName = String((e.payload as { toolName?: unknown }).toolName ?? '');
+      const isReadOnly = toolName === 'read_project_context' || toolName === 'list_shots' || toolName === 'list_assets'
+        || toolName === 'list_media_objects' || toolName === 'list_skills' || toolName === 'read_skill_doc'
+        || toolName === 'list_provider_channels' || toolName === 'get_agent_self_config' || toolName === 'check_generation_status';
+      if (e.type === 'action_decided' || !isReadOnly) sawMutatingResult = true;
+    }
+    if (sawMutatingResult) {
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['pro-shots'] }),
+        queryClient.invalidateQueries({ queryKey: ['shots'] }),
+        queryClient.invalidateQueries({ queryKey: ['cut'] }),
+        queryClient.invalidateQueries({ queryKey: ['video-takes'] }),
+        queryClient.invalidateQueries({ queryKey: ['script'] }),
+        queryClient.invalidateQueries({ queryKey: ['scripts'] }),
+        queryClient.invalidateQueries({ queryKey: ['script-revisions'] }),
+        queryClient.invalidateQueries({ queryKey: ['assets'] }),
+        queryClient.invalidateQueries({ queryKey: ['cut-media-objects'] }),
+        queryClient.invalidateQueries({ queryKey: ['project-media-objects'] }),
+      ]);
+    }
+  }, [stream.events, queryClient]);
 
   useEffect(() => {
-    bottom.current?.scrollIntoView({ block: 'end' });
+    const logEl = logRef.current;
+    if (logEl) {
+      const nearBottom = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 240;
+      if (nearBottom) logEl.scrollTop = logEl.scrollHeight;
+    }
   }, [messages.length, stream.streamed, pendingActions.length]);
 
   const runningTurnId = [...lastTurnEvents].reverse().find((e) => e.type === 'turn_started')?.turnId ?? null;
@@ -437,6 +563,10 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
   const submitDraft = (text: string): void => {
     const t = text.trim();
     if (!t || send.isPending || closed || activeTurn) return;
+    if (editing) {
+      if (!retryTurnMutation.isPending) retryTurnMutation.mutate({ turnId: editing.turnId, text: t, mode: 'edit' });
+      return;
+    }
     send.mutate(t);
   };
 
@@ -454,7 +584,7 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
           : (planning.autoApprovePaid ? '自动执行：可直接生成图片和视频' : '确认模式：生图/生视频先问你确认') + ' · 已用 token 费 ' + planning.conversationPlanningCostMinor + ' 分';
 
   return (
-    <section className="chat cp-chat" aria-label="普通模式对话">
+    <section className={'chat cp-chat' + (compact ? ' is-compact' : '')} aria-label={compact ? '项目 AI 助手对话' : '普通模式对话'}>
       {/* Documentation drawer */}
       {openDocTab ? (
         <div className="cp-doc-drawer">
@@ -475,7 +605,7 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
                 <ol className="cp-guide-steps">
                   <li><b>认识自己、配置模型与渠道</b>：Agent 知道自己当前的大脑模型和渠道；管理员可在对话里让它发现上游模型、添加渠道、启用图文/视频能力或切换大脑模型（确认卡安全输入 API Key，密钥不会进入聊天记录）。</li>
                   <li><b>剧本创作与修订</b>：说「帮我写第 1 集悬疑短剧剧本并保存」，Agent 调用 save_script 写入正式剧本并在对话中渲染专业剧本流程看板 → 到顶部「<b>编剧</b>」页查看。</li>
-                  <li><b>拆镜分镜</b>：说「按剧本拆成 8 个分镜，标明景别和运镜」，Agent 调用 create_shots 创建正式分镜 → 到「<b>专业模式</b>」「<b>粗剪</b>」查看镜头。</li>
+                  <li><b>拆镜分镜</b>：说「按剧本拆成 8 个分镜，标明景别和运镜」，Agent 调用 create_shots 创建正式分镜 → 到「<b>视频制作</b>」「<b>视频编辑</b>」查看镜头并生成视频。</li>
                   <li><b>角色 / 场景设定</b>：说「建 3 个角色设定并生成定妆照」，Agent 先建资产卡片（「资产」页可见），再按角色多视图 Skill 规范写提示词生图。</li>
                   <li><b>生图与视频</b>：默认每次会弹出<b>确认卡</b>（点击「确认生成」才调用上游）；生成完成后图片和视频会直接渲染在对话里。</li>
                   <li><b>多模型协作</b>：Agent 可用 call_text_model 请另一个文本模型帮它审稿、翻译或扩写提示词。</li>
@@ -519,7 +649,7 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
         </div>
       ) : null}
 
-      <div className="chatlog">
+      <div className="chatlog" ref={logRef}>
         {messages.length === 0 && stream.streamed.length === 0 ? (
           <div className="cp-welcome">
             <h3>全流程创作助理已就绪</h3>
@@ -534,63 +664,169 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
           </div>
         ) : null}
 
-        {messages.map((message) => {
-          if (message.role === 'tool') {
-            return (
-              <details key={message.id} className="cp-tool-note">
-                <summary>工具执行记录 · {shortTime(message.createdAt)}</summary>
-                <pre className="cp-code">{message.content.slice(0, 1200)}</pre>
-              </details>
-            );
-          }
-          if (message.role === 'system') return null;
-          const cards = message.contentJson && Array.isArray((message.contentJson as { cards?: unknown }).cards)
-            ? ((message.contentJson as { cards?: Array<Record<string, unknown>> }).cards ?? [])
-            : [];
-          return (
-            <article key={message.id} className={'bubble ' + message.role + (cards.length > 0 ? ' has-cards' : '')}>
-              <header>
-                <b>{message.role === 'user' ? '我' : 'Agent'}</b>
-                <time>{shortTime(message.createdAt)}</time>
-              </header>
-              {message.role === 'assistant'
-                ? <Markdown content={message.content} />
-                : <p className="cp-user-text">{message.content}</p>}
-              {cards.length > 0 ? (
-                <div className="cp-msg-cards">
-                  {cards.map((c, idx) => {
-                    if (c.type === 'screenplay_flow') {
-                      return (
-                        <ScreenplayFlowCard
-                          key={message.id + '-sf-' + idx}
-                          card={c}
-                          projectId={projectId}
-                          onOpenPanel={onOpenPanel}
-                          onQuickPrompt={submitDraft}
-                          busy={closed || activeTurn}
-                        />
-                      );
-                    }
-                    if (c.type === 'action_card' && typeof c.actionId === 'string') {
-                      const action = actionsById.get(c.actionId);
-                      if (!action || action.status === 'cancelled') return null;
-                      return (
-                        <ActionCard
-                          key={message.id + '-act-' + action.id}
-                          action={action}
-                          projectId={projectId}
-                          decide={decideMutation.mutate}
-                          busy={decideMutation.isPending}
-                        />
-                      );
-                    }
-                    return null;
-                  })}
-                </div>
-              ) : null}
-            </article>
+        {(() => {
+          const renderedTurns = new Set<string>();
+          const nodes: JSX.Element[] = [];
+          const renderFailedTurnCard = (turn: Turn, key: string) => (
+            <div key={key} className="cp-failure-card" role="alert" data-testid="turn-failed-card" data-turn-id={turn.id}>
+              <div className="cp-failure-head">
+                <span className="cp-failure-icon" aria-hidden="true">!</span>
+                <b>{turn.status === 'cancelled' ? '本轮已停止生成' : turn.status === 'failed' && turn.errorCode === 'TURN_TIMEOUT' ? '本轮响应超时' : '本轮生成失败，未产生完整回复'}</b>
+                <span className="chip warn">{turn.errorCode ?? turn.status}</span>
+              </div>
+              <p className="cp-failure-msg">
+                {turn.status === 'cancelled'
+                  ? '你可以修改问题后重新发送，或直接重试本轮。'
+                  : (turn.errorMessage ?? '模型服务未返回有效内容。常见原因：渠道 Base URL 缺少 /v1、API Key 失效或上游限流。')}
+              </p>
+              <div className="cp-failure-actions">
+                <button
+                  type="button"
+                  className="solid cp-retry-btn"
+                  data-testid="retry-turn-btn"
+                  disabled={retryTurnMutation.isPending || activeTurn}
+                  onClick={() => retryTurnMutation.mutate({ turnId: turn.id, mode: 'retry' })}
+                >
+                  {retryTurnMutation.isPending ? '正在重新生成…' : '↻ 重试本条'}
+                </button>
+                <button
+                  type="button"
+                  className="flat"
+                  disabled={retryTurnMutation.isPending || activeTurn}
+                  onClick={() => {
+                    setEditing({ turnId: turn.id, text: turn.text });
+                    setDraft(turn.text);
+                  }}
+                >
+                  ✎ 编辑问题后重发
+                </button>
+                <button type="button" className="flat cp-link-btn" onClick={() => onOpenPanel?.('catalog')}>
+                  检查模型配置
+                </button>
+              </div>
+            </div>
           );
-        })}
+
+          for (const message of messages) {
+            if (message.role === 'tool') {
+              nodes.push(
+                <details key={message.id} className="cp-tool-note">
+                  <summary>工具执行记录 · {shortTime(message.createdAt)}</summary>
+                  <pre className="cp-code">{message.content.slice(0, 1200)}</pre>
+                </details>
+              );
+              continue;
+            }
+            if (message.role === 'system') continue;
+            const turn = message.turnId ? turnsById.get(message.turnId) : undefined;
+            const isLastAssistantOfTurn = message.role === 'assistant' && message.turnId !== null
+              && !messages.some((m) => m.role === 'assistant' && m.turnId === message.turnId && m.seq > message.seq);
+            const cards = message.contentJson && Array.isArray((message.contentJson as { cards?: unknown }).cards)
+              ? ((message.contentJson as { cards?: Array<Record<string, unknown>> }).cards ?? [])
+              : [];
+            const partialFlag = Boolean((message.contentJson as { partial?: unknown } | undefined)?.partial);
+            nodes.push(
+              <div key={message.id} className={'cp-msg-wrap ' + message.role}>
+                <article className={'bubble ' + message.role + (cards.length > 0 ? ' has-cards' : '') + (partialFlag ? ' is-partial' : '')}>
+                  <header>
+                    <b>{message.role === 'user' ? '我' : 'Agent'}</b>
+                    <time>{partialFlag ? '部分输出（本轮中断） · ' : ''}{shortTime(message.createdAt)}</time>
+                  </header>
+                  {message.role === 'assistant'
+                    ? <Markdown content={message.content} />
+                    : <p className="cp-user-text">{message.content}</p>}
+                  {cards.length > 0 ? (
+                    <div className="cp-msg-cards">
+                      {cards.map((c, idx) => {
+                        if (c.type === 'screenplay_flow') {
+                          return (
+                            <ScreenplayFlowCard
+                              key={message.id + '-sf-' + idx}
+                              card={c}
+                              projectId={projectId}
+                              onOpenPanel={onOpenPanel}
+                              onQuickPrompt={submitDraft}
+                              busy={closed || activeTurn}
+                            />
+                          );
+                        }
+                        if (c.type === 'action_card' && typeof c.actionId === 'string') {
+                          const action = actionsById.get(c.actionId);
+                          if (!action || action.status === 'cancelled') return null;
+                          return (
+                            <ActionCard
+                              key={message.id + '-act-' + action.id}
+                              action={action}
+                              projectId={projectId}
+                              decide={decideMutation.mutate}
+                              busy={decideMutation.isPending}
+                            />
+                          );
+                        }
+                        return null;
+                      })}
+                    </div>
+                  ) : null}
+                </article>
+                {message.turnId && turn && turn.status !== 'queued' && turn.status !== 'running' ? (
+                  <div className={'cp-msg-actions ' + message.role}>
+                    {message.role === 'user' ? (
+                      <>
+                        <button
+                          type="button"
+                          className="cp-msg-act-btn"
+                          data-testid="edit-message-btn"
+                          disabled={activeTurn || retryTurnMutation.isPending}
+                          title="编辑这条消息并从这条重新生成后续回复"
+                          onClick={() => {
+                            setEditing({ turnId: turn.id, text: turn.text });
+                            setDraft(turn.text);
+                            window.setTimeout(() => { const el = document.querySelector<HTMLTextAreaElement>('.cp-composer textarea'); el?.focus(); }, 40);
+                          }}
+                        >
+                          ✎ 编辑
+                        </button>
+                        <button
+                          type="button"
+                          className="cp-msg-act-btn"
+                          data-testid="message-retry-btn"
+                          disabled={activeTurn || retryTurnMutation.isPending}
+                          title="用同样的问题重新生成"
+                          onClick={() => retryTurnMutation.mutate({ turnId: turn.id, mode: 'retry' })}
+                        >
+                          ↻ 重试
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        className="cp-msg-act-btn"
+                        data-testid="regenerate-assistant-btn"
+                        disabled={activeTurn || retryTurnMutation.isPending}
+                        title="重新生成本条回答（从其对应的问题重新推理）"
+                        onClick={() => retryTurnMutation.mutate({ turnId: turn.id, mode: 'retry' })}
+                      >
+                        ↻ 重新生成
+                      </button>
+                    )}
+                  </div>
+                ) : null}
+              </div>
+            );
+            if (isLastAssistantOfTurn && turn && (turn.status === 'failed' || turn.status === 'cancelled') && turn.id && !renderedTurns.has(turn.id)) {
+              renderedTurns.add(turn.id);
+              nodes.push(renderFailedTurnCard(turn, message.id + '-failed'));
+            }
+          }
+
+          // Failed / cancelled turns that never produced an assistant message (the "silent nothing happens" case).
+          const activeTurnsList = turnsQuery.data?.turns ?? [];
+          const lastTurn = activeTurnsList[activeTurnsList.length - 1];
+          if (lastTurn && (lastTurn.status === 'failed' || lastTurn.status === 'cancelled') && !renderedTurns.has(lastTurn.id)) {
+            nodes.push(renderFailedTurnCard(lastTurn, 'trailing-failed-' + lastTurn.id));
+          }
+          return nodes;
+        })()}
 
         {/* Live tool timeline */}
         {toolTimeline.length > 0 && !persisted ? (
@@ -634,6 +870,32 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
           </div>
         ) : null}
 
+        {(() => {
+          const failedEv = [...lastTurnEvents].reverse().find((e) => e.type === 'turn_failed');
+          if (!failedEv || !activeTurn) return null;
+          const failedId = failedEv.turnId ?? String(failedEv.payload.turnId ?? '');
+          const known = turnsById.get(failedId);
+          if (known) return null; // persisted card below already covers it once turns refresh
+          const errCode = String(failedEv.payload.errorCode ?? 'PLANNING_UPSTREAM_ERROR');
+          const msg = String(failedEv.payload.message ?? (errCode === 'TURN_TIMEOUT' ? '本轮响应超时，请重试。' : '模型服务连接中断或未返回结果。请点下方重试，或检查渠道 Base URL 是否包含 /v1。'));
+          return (
+            <div className="cp-failure-card" role="alert" data-testid="turn-failed-card-live">
+              <div className="cp-failure-head">
+                <span className="cp-failure-icon" aria-hidden="true">!</span>
+                <b>本轮生成失败</b>
+                <span className="chip warn">{errCode}</span>
+              </div>
+              <p className="cp-failure-msg">{msg}</p>
+              <div className="cp-failure-actions">
+                {runningTurnId ? (
+                  <button type="button" className="solid cp-retry-btn" disabled={retryTurnMutation.isPending} onClick={() => retryTurnMutation.mutate({ turnId: runningTurnId, mode: 'retry' })}>↻ 重试本条</button>
+                ) : null}
+                <button type="button" className="flat" onClick={() => onOpenPanel?.('catalog')}>检查模型配置</button>
+              </div>
+            </div>
+          );
+        })()}
+
         {blockedEvent ? (
           <p className="error" role="alert">
             {String((blockedEvent.payload as { message?: unknown }).message ?? '本轮被拒绝')}
@@ -650,6 +912,12 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
           submitDraft(draft);
         }}
       >
+        {editing ? (
+          <div className="cp-editing-banner" role="status">
+            <span>正在编辑并重发这条消息（发送后本条之后的旧回复将被替换为新分支）</span>
+            <button type="button" className="flat cp-mini-btn" onClick={() => { setEditing(null); setDraft(''); }}>取消编辑</button>
+          </div>
+        ) : null}
         <div className="cp-composer-box">
           <textarea
             value={draft}
@@ -679,13 +947,13 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
                   <BrandLogo brand={brainModelId ? brandFromModelId(brainModelId) : 'acme'} size={18} rounded={5} />
                   <span className="cp-model-name">{brainModelId ?? '选择对话模型'}</span>
                   {brainChannelName && brainModelId ? <span className="cp-model-chan">{brainChannelName}</span> : null}
-                  <svg className="cp-model-caret" viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                  <svg className="cp-model-caret" viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
                 </button>
 
                 {modelMenuOpen ? (
                   <div className="cp-model-menu" role="listbox" aria-label="选择对话模型">
                     <div className="cp-model-search">
-                      <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><circle cx="7" cy="7" r="4.4" fill="none" stroke="currentColor" stroke-width="1.4" /><path d="M10.4 10.4L14 14" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
+                      <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><circle cx="7" cy="7" r="4.4" fill="none" stroke="currentColor" strokeWidth="1.4" /><path d="M10.4 10.4L14 14" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
                       <input
                         ref={modelSearchRef}
                         value={modelSearch}
@@ -721,7 +989,7 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
                               <small>{c.channelName}{c.alreadyConfigured ? ' · 当前使用' : ''}</small>
                             </span>
                             {selected ? (
-                              <svg className="cp-model-check" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 8.4l3.2 3.2L13 4.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                              <svg className="cp-model-check" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 8.4l3.2 3.2L13 4.8" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
                             ) : null}
                           </button>
                         );
@@ -784,7 +1052,7 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
                 title="工具与 Skill 文档"
                 aria-label="工具与 Skill 文档"
               >
-                <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H9v12H5.5A1.5 1.5 0 0 1 4 14.5zM16 5.5A1.5 1.5 0 0 0 14.5 4H11v12h3.5a1.5 1.5 0 0 0 1.5-1.5z" /></svg>
+                <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H9v12H5.5A1.5 1.5 0 0 1 4 14.5zM16 5.5A1.5 1.5 0 0 0 14.5 4H11v12h3.5a1.5 1.5 0 0 0 1.5-1.5z" /></svg>
               </button>
               {activeTurn && runningTurnId !== null ? (
                 <button type="button" className="flat cp-stop-btn" onClick={() => cancel.mutate({ id: runningTurnId } as Turn)} disabled={cancel.isPending}>
@@ -801,7 +1069,7 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
                 {activeTurn ? (
                   <span className="cp-send-spin" aria-hidden="true" />
                 ) : (
-                  <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 15V5M5 9.5L10 4.5l5 5" /></svg>
+                  <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M10 15V5M5 9.5L10 4.5l5 5" /></svg>
                 )}
               </button>
             </div>
