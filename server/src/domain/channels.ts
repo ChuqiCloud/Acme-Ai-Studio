@@ -443,6 +443,15 @@ async function readKeyRow(db: DbExecutor, keyId: string): Promise<KeyRow> {
   return row;
 }
 
+let lastKeyAuditTimestampMs = 0;
+
+/** Strictly increasing ISO timestamp so same-millisecond audit entries never reorder behind random UUIDs. */
+function nextKeyAuditIso(now: Date): string {
+  const ms = Math.max(now.getTime(), lastKeyAuditTimestampMs + 1);
+  lastKeyAuditTimestampMs = ms;
+  return new Date(ms).toISOString();
+}
+
 async function appendKeyAudit(
   tx: DbExecutor,
   input: { channelId: string; keyId: string; action: KeyAuditRecord['action']; actor: Actor; previousKeyId?: string | null; note?: string; now: Date },
@@ -457,7 +466,7 @@ async function appendKeyAudit(
       input.actor.userId,
       input.previousKeyId ?? null,
       (input.note ?? '').slice(0, 500),
-      input.now.toISOString(),
+      nextKeyAuditIso(input.now),
     ],
   );
 }
