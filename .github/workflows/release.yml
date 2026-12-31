@@ -310,10 +310,11 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist-pages
+      # Note: GitHub Actions reserves GITHUB_SHA (deploy-pages uses it as pages_build_version, and the
+      # Pages backend deduplicates by it). If pages.yml already deployed this exact commit SHA from main,
+      # deploy-pages reuses that deployment. Re-dispatch pages.yml with manifest_tag=<tag> on a follow-up
+      # commit to publish that tag's signed manifest without touching release artifacts.
       - uses: actions/deploy-pages@v4
-        env:
-          # Unique build version per run so tag releases never reuse an earlier main push deployment on the same commit
-          GITHUB_SHA: ${{ github.sha }}-r${{ github.run_id }}-a${{ github.run_attempt }}
       - name: Verify public Pages manifest converges to this release tag
         run: |
           set -euo pipefail

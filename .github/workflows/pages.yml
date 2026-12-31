@@ -22,7 +22,7 @@ permissions:
 
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build-and-deploy:
@@ -70,6 +70,3 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
-        env:
-          # Unique build version per run so GitHub Pages never deduplicates two deployments on the same commit SHA
-          GITHUB_SHA: ${{ github.sha }}-r${{ github.run_id }}-a${{ github.run_attempt }}
