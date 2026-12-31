@@ -7,7 +7,7 @@ import { hashPassword } from '../dist/domain/identity.js';
 import { createChannel, listCapabilities } from '../dist/domain/channels.js';
 import { createProject } from '../dist/domain/projects.js';
 import { setProjectPolicy } from '../dist/domain/egress.js';
-import { createConversation, getPlanningConfig } from '../dist/domain/conversations.js';
+import { createConversation, createTurn, getPlanningConfig } from '../dist/domain/conversations.js';
 import {
   STUDIO_TOOL_CATALOG, createActionRequest, decideActionRequest, executeWriteTool,
   listActionRequests, readSkillDocuments, runPaidGeneration,
@@ -43,9 +43,13 @@ async function withDb(fn) {
   }
 }
 
-function makeToolCtx(db, admin, conv, turnId, extra = {}) {
+const turnSeqMap = new Map();
+async function makeToolCtx(db, admin, conv, turnLabel, extra = {}) {
+  const seq = (turnSeqMap.get(conv.id) ?? 0) + 1;
+  turnSeqMap.set(conv.id, seq);
+  const { turn } = await createTurn(db, admin, { conversationId: conv.id, clientMessageId: 'cli-' + turnLabel + '-' + seq, text: '测试回合 ' + turnLabel });
   return {
-    db, actor: admin, conversation: conv, turn: { id: turnId },
+    db, actor: admin, conversation: conv, turn,
     routeId: 'test:text.chat', limits: { maxToolCallsPerTurn: 40 },
     toolCalls: { count: 0, blocked: 0 }, auditDetailMode: 'codes_only',
     emit: async () => {}, ...extra,
@@ -84,7 +88,7 @@ test('catalog, PLANNING_TOOL_NAMES and buildPlanningTools expose all 12 harness 
     assert.ok(requiresHumanConfirmation('generate_video'));
     assert.ok(!requiresHumanConfirmation('save_script'));
 
-    const ctx = makeToolCtx(db, admin, conv, 'turn-cat');
+    const ctx = await makeToolCtx(db, admin, conv, 'turn-cat');
     const planning = buildPlanningTools(ctx);
     for (const name of newTools) {
       assert.ok(planning.some((t) => t.name === name), 'buildPlanningTools missing ' + name);
@@ -162,7 +166,7 @@ test('config prepare/confirm-card lifecycle: keys never touch args/result/messag
 
     const cards = [];
     const emitted = [];
-    const toolCtx = makeToolCtx(db, admin, conv, 'turn-cfg', { cards, secretBox: box, emit: async (type, payload) => { emitted.push({ type, payload }); } });
+    const toolCtx = await makeToolCtx(db, admin, conv, 'turn-cfg', { cards, secretBox: box, emit: async (type, payload) => { emitted.push({ type, payload }); } });
     const cfgTool = findPlanningTool(toolCtx, 'configure_provider_channel');
     const prep = await cfgTool.execute('tc-1', { name: 'DeepSeek Harness', protocol: 'openai_compatible', baseUrl: 'https://api.deepseek.com/v1', region: 'cn', needApiKey: true });
     assert.equal(prep.isError ?? false, false, JSON.stringify(prep));
@@ -357,7 +361,7 @@ test('runDelegatedTextModel calls OpenAI-compatible child model via SSE with in-
       const proj = await createProject(db, admin, { name: '委派项目', template: 'comic_drama', aspect: '16:9' });
       const conv = await createConversation(db, admin, { projectId: proj.id, title: '委派' });
       const ch = await createChannel(db, admin, box, {
-        name: '子模型渠道', protocol: 'openai_compatible', baseUrl: 'http://127.0.0.1:' + port + '/v1', region: 'cn',
+        name: '子模型渠道', protocol: 'openai_compatible', baseUrl: 'internal://127.0.0.1:' + port + '/v1', region: 'cn',
         concurrencyLimit: 1, rateLimitPerMinute: 60, apiKey: secret,
       });
       const prep = await prepareHarnessConfigAction(db, admin, 'enable_model_capability', {
@@ -442,7 +446,7 @@ test('screenplay flow card, rough cut creation and package export via tools', as
     const proj = await createProject(db, admin, { name: '剧本流程', template: 'comic_drama', aspect: '16:9' });
     const conv = await createConversation(db, admin, { projectId: proj.id, title: '剧本流' });
 
-    const cutCtx = makeToolCtx(db, admin, conv, 't-1');
+    const cutCtx = await makeToolCtx(db, admin, conv, 't-1');
     const cutResEmpty = await findPlanningTool(cutCtx, 'create_rough_cut').execute('c0', {});
     assert.equal(cutResEmpty.isError, true, 'empty project rough cut must return isError');
 
@@ -459,7 +463,7 @@ test('screenplay flow card, rough cut creation and package export via tools', as
     });
     await executeWriteTool(db, admin, conv.id, 'create_asset', { kind: 'character', name: '阿遥', description: '短发侦探' });
 
-    const ctx = makeToolCtx(db, admin, conv, 't-2');
+    const ctx = await makeToolCtx(db, admin, conv, 't-2');
     const sfOut = await findPlanningTool(ctx, 'render_screenplay_flow').execute('c1', {});
     assert.equal(sfOut.isError ?? false, false);
     assert.ok(ctx.screenplayCard, 'render_screenplay_flow sets ctx.screenplayCard');
