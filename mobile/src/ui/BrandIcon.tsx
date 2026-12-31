@@ -3,12 +3,6 @@ import type { StyleProp, ViewStyle } from 'react-native';
 import Svg, { Circle, ClipPath, Defs, Ellipse, G, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { LOBEHUB_ICONS, type LobeIconNode } from '../lib/lobehubIcons';
 
-export type MobileBrandKey =
-  | 'ark' | 'doubao' | 'deepseek' | 'openai' | 'qwen' | 'zhipu' | 'minimax'
-  | 'kimi' | 'siliconflow' | 'xai' | 'anthropic' | 'gemini' | 'kolors' | 'flux'
-  | 'hailuo' | 'jimeng' | 'kling' | 'bailian' | 'wenxin' | 'hunyuan'
-  | 'bytedance' | 'alibaba' | 'baidu' | 'tencent' | 'runway' | 'luma';
-
 const MONO_BRANDS: ReadonlySet<string> = new Set(['openai', 'xai', 'flux', 'runway', 'luma']);
 
 /** Map a model id / channel name / provider kind to an official lobehub icon key. */
@@ -41,17 +35,24 @@ export function mobileBrandFromModelOrProvider(input: string | null | undefined,
   return null;
 }
 
-const TAG_MAP: Record<string, unknown> = {
-  path: Path,
-  rect: Rect,
-  circle: Circle,
-  ellipse: Ellipse,
-  g: G,
-  defs: Defs,
-  linearGradient: LinearGradient,
-  radialGradient: RadialGradient,
-  stop: Stop,
-  clipPath: ClipPath,
+type ElementFactory = (props: Record<string, unknown>, children: ReactNode[], key: string) => ReactNode;
+function el(Component: unknown): ElementFactory {
+  // Component is a concrete react-native-svg component; cast through unknown to avoid overload mismatch on dynamic tag table.
+  const C = Component as React.FunctionComponent<Record<string, unknown>>;
+  return (props, children, key) => createElement(C, { ...props, key }, ...children);
+}
+
+const TAG_MAP: Record<string, ElementFactory> = {
+  path: el(Path),
+  rect: el(Rect),
+  circle: el(Circle),
+  ellipse: el(Ellipse),
+  g: el(G),
+  defs: el(Defs),
+  linearGradient: el(LinearGradient),
+  radialGradient: el(RadialGradient),
+  stop: el(Stop),
+  clipPath: el(ClipPath),
 };
 
 function camelKey(k: string): string {
@@ -63,9 +64,9 @@ function renderNodes(nodes: LobeIconNode[] | undefined, uid: string, mono: boole
   const out: ReactNode[] = [];
   for (let i = 0; i < nodes.length; i += 1) {
     const node = nodes[i]!;
-    const Comp = TAG_MAP[node.tag];
-    if (!Comp) continue;
-    const props: Record<string, unknown> = { key: uid + '-k' + i };
+    const make = TAG_MAP[node.tag];
+    if (!make) continue;
+    const props: Record<string, unknown> = {};
     for (const [rawK, rawV] of Object.entries(node.attrs)) {
       if (rawK === 'xmlns' || rawK === 'xmlns:xlink') continue;
       const k = camelKey(rawK);
@@ -81,8 +82,7 @@ function renderNodes(nodes: LobeIconNode[] | undefined, uid: string, mono: boole
     }
     const inherited = typeof props.fill === 'string' && !(props.fill as string).startsWith('url(') ? (props.fill as string) : parentFill;
     const children = renderNodes(node.children, uid, mono, monoColor, inherited);
-    if (node.tag === 'stop') out.push(createElement(Comp, props));
-    else out.push(createElement(Comp as never, props as never, ...children));
+    out.push(make(props, children, uid + '-k' + i));
   }
   return out;
 }
@@ -99,16 +99,13 @@ export function BrandIcon({
   const rawId = useId().replace(/[^a-zA-Z0-9]/g, '');
   if (!data) return null;
   const isMono = iconKey ? MONO_BRANDS.has(iconKey) : false;
-  return (
-    <Svg
-      width={size}
-      height={size}
-      viewBox={data.viewBox}
-      fill={isMono ? color : undefined}
-      style={[{ flexShrink: 0 }, style]}
-      accessibilityLabel={iconKey ?? undefined}
-    >
-      {renderNodes(data.nodes, 'ic' + rawId, isMono, color, isMono ? color : undefined)}
-    </Svg>
-  );
+  const svgProps: Record<string, unknown> = {
+    width: size,
+    height: size,
+    viewBox: data.viewBox,
+    style: [{ flexShrink: 0 }, style],
+  };
+  if (isMono) svgProps.fill = color;
+  if (iconKey) svgProps.accessibilityLabel = iconKey;
+  return createElement(Svg, svgProps as never, ...renderNodes(data.nodes, 'ic' + rawId, isMono, color, isMono ? color : undefined));
 }
