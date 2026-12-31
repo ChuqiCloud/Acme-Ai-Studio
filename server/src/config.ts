@@ -38,7 +38,7 @@ export interface Config {
   clientPolicy: ClientPolicy | undefined;
 }
 
-export const SERVER_VERSION = '0.2.4';
+export const SERVER_VERSION = '0.2.5';
 export const DEFAULT_SQLITE_PATH = '.studio/acme.sqlite';
 export const DEFAULT_MEDIA_STORAGE_DIR = '.studio/media';
 /** Upload parts arrive base64 in JSON; one 4 MiB part is ~5.6 MiB of base64 plus the envelope. */

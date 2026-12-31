@@ -10,7 +10,7 @@ import { ed25519 } from '@noble/curves/ed25519';
 import * as FileSystemLegacy from 'expo-file-system/legacy';
 import { Directory, File, FileMode, Paths } from 'expo-file-system';
 import { APP_VERSION } from './appUpdate';
-import { isReleaseNewer, verifySignedManifest, type SignedUpdateManifest } from './minisign';
+import { isReleaseNewer, verifySignedManifest } from './minisign';
 import { canRequestPackageInstalls, launchApkInstaller, nativeInstallerAvailable, openInstallPermissionSettings } from '../native/installer';
 
 /** Pinned minisign public key (matches GitHub variable ACME_UPDATE_PUBLIC_KEY). Never fetched over network. */
@@ -209,7 +209,9 @@ export async function downloadAndVerifyMobileApk(
       activeDownload = task;
       let result: { status: number; uri: string };
       try {
-        result = await task.downloadAsync();
+        const res = await task.downloadAsync();
+        if (!res) throw new Error('下载已取消');
+        result = res;
       } finally {
         if (activeDownload === task) activeDownload = null;
       }
