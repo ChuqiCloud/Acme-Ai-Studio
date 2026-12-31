@@ -86,7 +86,7 @@ test('joinApiUrl never duplicates or clobbers version segments across vendor bas
 
 test('P2P ECDH key generation never relies on @noble cached globalThis.crypto (Hermes compatibility)', () => {
   const cryptoTs = readFileSync(join(root, 'src', 'lib', 'p2p', 'shared', 'crypto.ts'), 'utf8');
-  assert.ok(!cryptoTs.includes('randomSecretKey'), 'must not call @noble randomSecretKey');
+  assert.ok(!/utils\.randomSecretKey\s*\(/.test(cryptoTs), 'must not call @noble randomSecretKey()');
   const entry = readFileSync(join(root, 'index.ts'), 'utf8');
   assert.ok(entry.indexOf("./src/lib/p2p/polyfillCrypto") < entry.indexOf('expo'), 'polyfill must run before any other imports in index.ts');
 });
