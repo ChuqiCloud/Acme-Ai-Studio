@@ -17,6 +17,7 @@ import {
   listKeyAudit,
   listRateVersions,
   publishRateVersion,
+  copyChannelKey,
   rotateChannelKey,
   setCapabilityStatus,
   setChannelKey,
@@ -158,6 +159,17 @@ export function registerChannelRoutes(app: FastifyInstance, database: Database, 
       ...(body.label === undefined ? {} : { label: body.label as string }),
       ...(body.note === undefined ? {} : { note: body.note as string }),
     });
+    reply.code(201);
+    return result;
+  });
+
+  app.post('/v1/admin/channels/:channelId/keys/copy', async (request, reply) => {
+    const actor = requireActor(request);
+    requireInstanceAdmin(actor);
+    const { channelId } = request.params as { channelId: string };
+    const body = bodyObject(request.body);
+    const sourceChannelId = requireString(body.sourceChannelId, 'sourceChannelId');
+    const result = await copyChannelKey(database, actor, secretBox, { targetChannelId: channelId, sourceChannelId });
     reply.code(201);
     return result;
   });

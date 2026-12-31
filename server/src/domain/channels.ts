@@ -666,6 +666,34 @@ export async function rotateChannelKey(
   });
 }
 
+/** Copies the active credential of another channel onto a channel that has no active key (plaintext stays in memory). */
+export async function copyChannelKey(
+  db: Database,
+  actor: Actor,
+  box: SecretBox,
+  input: { targetChannelId: string; sourceChannelId: string; label?: string },
+  now: Date = new Date(),
+): Promise<{ key: ChannelKeyRecord; channel: ChannelRecord }> {
+  if (input.targetChannelId === input.sourceChannelId) {
+    throw new DomainError('VALIDATION_FAILED', 'source and target channel must differ');
+  }
+  const cred = await readActiveChannelCredential(db, input.sourceChannelId, box);
+  const target = await getChannel(db, input.targetChannelId);
+  if (target.keyRef) {
+    return rotateChannelKey(db, actor, box, {
+      channelId: input.targetChannelId,
+      secret: cred.secret,
+      label: input.label ?? 'copied',
+      note: 'copy from channel',
+    }, now);
+  }
+  return setChannelKey(db, actor, box, {
+    channelId: input.targetChannelId,
+    secret: cred.secret,
+    label: input.label ?? 'copied',
+  }, now);
+}
+
 /** Disables the active credential and clears the channel reference; audited. */
 export async function disableChannelKey(
   db: Database,

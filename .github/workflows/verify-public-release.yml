@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Published release tag, e.g. v0.2.1-preview.1'
+        description: 'Published release tag, e.g. v0.2.3-preview.1'
         type: string
         required: true
 
@@ -24,45 +24,74 @@ jobs:
         with:
           node-version: '24'
       - uses: dtolnay/rust-toolchain@stable
-      - name: Download all release assets anonymously via public HTTPS
+      - name: Download all release assets anonymously via public HTTPS (no API token)
         env:
           TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
           mkdir -p public-dl
           cd public-dl
-          API="https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}"
-          curl -fsSL "$API" -o release.json
+          REPO="${GITHUB_REPOSITORY}"
+          # Fetch the public release page + expanded_assets fragment (no api.github.com rate limit)
+          curl -fSL --retry 3 -A "Mozilla/5.0 (compatible; AcmeReleaseVerifier)" -D headers.txt "https://github.com/${REPO}/releases/tag/${TAG}" -o release-page.html
+          grep -i '^content-type:' headers.txt | tail -n 1
+          curl -fSL --retry 3 -A "Mozilla/5.0 (compatible; AcmeReleaseVerifier)" "https://github.com/${REPO}/releases/expanded_assets/${TAG}" -o expanded-assets.html
+          cat release-page.html expanded-assets.html > combined.html
           node -e '
             const fs = require("fs");
-            const r = JSON.parse(fs.readFileSync("release.json", "utf8"));
-            if (!Array.isArray(r.assets) || r.assets.length < 5) { console.error("Too few assets", r.assets?.map(a=>a.name)); process.exit(1); }
-            fs.writeFileSync("asset-urls.txt", r.assets.map(a => a.browser_download_url).join("\n") + "\n");
-            console.log("prerelease:", r.prerelease, "draft:", r.draft, "tag:", r.tag_name);
-            for (const a of r.assets) console.log("asset:", a.name, a.size, a.browser_download_url);
+            const html = fs.readFileSync("combined.html", "utf8");
+            const tag = process.env.TAG;
+            const re = /href="(\/[^"\s]+\/releases\/download\/[^"\s]+)"/g;
+            const paths = new Set();
+            let m;
+            while ((m = re.exec(html)) !== null) {
+              const p = m[1];
+              if (p.includes("/releases/download/" + tag + "/") && !p.endsWith(".asc")) paths.add(p);
+            }
+            const urls = [...paths].map(p => "https://github.com" + p).sort();
+            if (urls.length < 5) { console.error("Too few public asset URLs found:", urls); process.exit(1); }
+            fs.writeFileSync("asset-urls.txt", urls.join("\n") + "\n");
+            console.log("Found public asset URLs:", urls);
           '
           while IFS= read -r url; do
             echo "Downloading $url"
-            curl -fSL --retry 3 -o "$(basename "$url")" "$url"
+            curl -fSL --retry 3 -A "Mozilla/5.0 (compatible; AcmeReleaseVerifier)" -o "$(basename "$url")" "$url"
           done < asset-urls.txt
-      - name: Verify SHA256SUMS.txt checksums
+          ls -lh
+      - name: Verify SHA256SUMS.txt checksums and signed manifest version matches tag
         working-directory: public-dl
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
           sha256sum -c SHA256SUMS.txt
-      - name: Verify APK signature, package, versionCode and WebRTC native lib
+          node -e '
+            const fs = require("fs");
+            const expected = String(process.env.INPUT_TAG || "").replace(/^v/, "").replace(/-preview\..*$/, "");
+            const m = JSON.parse(fs.readFileSync("update-manifest.json", "utf8"));
+            console.log("update-manifest version:", m.version, "expected base:", expected);
+            if (!expected || m.version !== expected) { console.error("Manifest version mismatch"); process.exit(1); }
+          '
+      - name: Verify APK signature, package, versionName/versionCode and WebRTC native lib
         working-directory: public-dl
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          APK="$(ls AcmeAIStudio_*_android.apk)"
+          APK="$(ls AcmeAIStudio_*_android.apk | head -n 1)"
           BUILD_TOOLS_DIR="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
-          "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$APK" | tee apksigner.txt
+          "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$APK" > apksigner.txt
+          cat apksigner.txt
           FOUND="$(grep -E '(Signer #1 certificate SHA-256 digest:|certificate SHA-256 digest:)' apksigner.txt | head -n 1 | awk '{print $NF}' | tr '[:upper:]' '[:lower:]' | tr -d ':')"
           test "$FOUND" = "$EXPECTED_CERT_SHA256"
-          "$BUILD_TOOLS_DIR/aapt" dump badging "$APK" | head -n 3 | tee badging.txt
+          "$BUILD_TOOLS_DIR/aapt" dump badging "$APK" > badging-full.txt
+          head -n 3 badging-full.txt | tee badging.txt
+          VER="$(echo "$INPUT_TAG" | sed -E 's/^v([0-9]+\.[0-9]+\.[0-9]+).*/\1/')"
+          VC="$(grep -o "versionCode='[0-9]*'" badging.txt | grep -o '[0-9]*' | head -n 1)"
           grep -F -q "package: name='com.mryunqi.acmeaistudio'" badging.txt
-          grep -F -q "versionName='0.2.3'" badging.txt
-          grep -F -q "versionCode='4'" badging.txt
+          grep -F -q "versionName='${VER}'" badging.txt
+          test -n "$VC" && test "$VC" -ge 1
+          echo "Verified APK versionName=$VER versionCode=$VC"
           unzip -l "$APK" 'lib/arm64-v8a/libjingle_peerconnection_so.so' | grep -F 'lib/arm64-v8a/libjingle_peerconnection_so.so'
       - name: Verify minisign update manifest with Rust verifier
         working-directory: public-dl

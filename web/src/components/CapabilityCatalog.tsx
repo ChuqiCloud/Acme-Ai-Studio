@@ -62,6 +62,8 @@ export function CapabilityCatalog(): JSX.Element {
   const [manualModel, setManualModel] = useState('');
   const [pulled, setPulled] = useState<Array<{ id: string; family: string }> | null>(null);
   const [wizPriceOverride, setWizPriceOverride] = useState('');
+  const [modelKindOverrides, setModelKindOverrides] = useState<Record<string, 'image' | 'video'>>({});
+  const familyOf = (id: string): 'image' | 'video' => modelKindOverrides[id] ?? (isVideoModelName(id) ? 'video' : 'image');
   const [wizSkipPrice, setWizSkipPrice] = useState(true);
 
   // ---- Per-channel key editor state ----
@@ -188,15 +190,16 @@ export function CapabilityCatalog(): JSX.Element {
     const baseUrl = (targetChannel ? targetChannel.baseUrl : wizBaseUrl).trim();
     if (!baseUrl) { setError('请填写平台的接口地址（Base URL）'); return; }
     const keyToUse = wizKey.trim();
-    if (!targetChannel && keyToUse.length < 8) { setError('首次添加该平台模型需要填写有效的 API Key（至少 8 位）'); return; }
-    if (!targetChannel && !keyToUse && wizardSource === 'preset') {
-      setError('请粘贴 API Key；如果该平台之前已添加过渠道，可切换到「使用已有平台」');
-      return;
+    const normUrl = (u: string) => u.trim().replace(/\/+$/, '');
+    const donorChannel = (targetChannel?.keyRef ? targetChannel : undefined)
+      ?? (wizardSource === 'existing' ? undefined : channelList.find((c) => normUrl(c.baseUrl) === normUrl(baseUrl) && c.keyRef));
+    if (!targetChannel && keyToUse.length < 8 && !donorChannel?.keyRef) {
+      setError('首次添加该平台模型需要填写有效的 API Key（至少 8 位）'); return;
     }
 
     // Separate video models and image models because they may use different backend channel protocols
-    const imagePicks = picks.filter((m) => !isVideoModelName(m));
-    const videoPicks = picks.filter((m) => isVideoModelName(m));
+    const imagePicks = picks.filter((m) => familyOf(m) === 'image');
+    const videoPicks = picks.filter((m) => familyOf(m) === 'video');
 
     // Video protocols that have a real Worker adapter: ark_video or xai_video (or mock)
     const vProtoOverride = wizVideoProto === 'auto' ? undefined : wizVideoProto;
@@ -218,9 +221,11 @@ export function CapabilityCatalog(): JSX.Element {
 
       for (const batch of batches) {
         // Find or create channel matching this protocol + baseUrl (reuses user's existing channel when compatible)
-        let ch: Channel | undefined = targetChannel && targetChannel.protocol === batch.proto && targetChannel.baseUrl.replace(/\/+$/, '') === baseUrl.replace(/\/+$/, '')
+        let ch: Channel | undefined = targetChannel && targetChannel.protocol === batch.proto && normUrl(targetChannel.baseUrl) === normUrl(baseUrl)
           ? targetChannel
-          : channelList.find((c) => c.protocol === batch.proto && c.baseUrl.replace(/\/+$/, '') === baseUrl.replace(/\/+$/, '') && c.status === 'active');
+          : channelList.find((c) => c.protocol === batch.proto && normUrl(c.baseUrl) === normUrl(baseUrl) && c.status === 'active');
+        const reusableDonor = (targetChannel?.keyRef ? targetChannel : undefined)
+          ?? channelList.find((c) => normUrl(c.baseUrl) === normUrl(baseUrl) && Boolean(c.keyRef) && c.id !== ch?.id);
 
         if (!ch) {
           const suffix = batch.family === 'image' ? ' · 图像' : ' · 视频';
@@ -240,22 +245,21 @@ export function CapabilityCatalog(): JSX.Element {
             rateLimitPerMinute: 60,
             ...(keyToUse ? { apiKey: keyToUse } : {}),
           });
+          if (!keyToUse && reusableDonor) {
+            await api.copyChannelKey(ch.id, reusableDonor.id);
+          }
         } else if (keyToUse) {
           // Updating or supplying a new key on an existing channel
           if (ch.keyRef) await api.rotateChannelKey(ch.id, { secret: keyToUse, note: '添加模型时更新' });
           else await api.setChannelKey(ch.id, { secret: keyToUse });
-        }
-
-        // Reuse an already-set key when user picked an existing channel with a saved key
-        if (targetChannel && targetChannel.id !== ch.id && !keyToUse && targetChannel.keyRef) {
-          setError('所选已有渠道与新模型的接口协议不同（需拆分为两个渠道），请粘贴 API Key 或分开添加');
-          continue;
+        } else if (!ch.keyRef && reusableDonor) {
+          await api.copyChannelKey(ch.id, reusableDonor.id);
         }
 
         const batchChannel: Channel = ch;
         for (const modelId of batch.models) {
           try {
-            const bp = buildCapabilityBlueprint(modelId, baseUrl);
+            const bp = buildCapabilityBlueprint(modelId, baseUrl, new Date().toISOString(), familyOf(modelId));
             const existingCap = capList.find((c) => c.channelId === batchChannel.id && c.modelId === modelId && c.operation === bp.operation);
             if (!existingCap) {
               await api.createCapability(batchChannel.id, {
@@ -269,6 +273,8 @@ export function CapabilityCatalog(): JSX.Element {
                 passedTests: bp.passedTests,
                 limits: bp.limits,
               });
+            } else if (existingCap.status !== 'enabled') {
+              await api.patchCapability(existingCap.id, { status: 'enabled' });
             }
             const clsKey = batchChannel.id + '::' + bp.routeId;
             if (!existingClassified.has(clsKey)) {
@@ -555,15 +561,23 @@ export function CapabilityCatalog(): JSX.Element {
             </div>
 
             {selectedModels.length > 0 ? (
-              <div className="mh-selected-tags" aria-label="待添加模型清单">
-                {selectedModels.map((m) => (
-                  <span key={m} className="mh-sel-tag">
-                    <small className={'mh-kinddot ' + (isVideoModelName(m) ? 'vid' : 'img')} />
-                    {m}
-                    <button type="button" aria-label={'移除 ' + m} onClick={() => setSelectedModels((p) => p.filter((x) => x !== m))}>×</button>
-                  </span>
-                ))}
-              </div>
+              <>
+                <p className="hint" style={{ marginTop: 10 }}>已选清单（点「图/视」可切换该模型按图像还是视频接入，火山方舟 ep- 接入点也适用）：</p>
+                <div className="mh-selected-tags" aria-label="待添加模型清单">
+                  {selectedModels.map((m) => (
+                    <span key={m} className="mh-sel-tag">
+                      <button
+                        type="button"
+                        className={'mh-kindbtn ' + familyOf(m)}
+                        title="点击切换图像/视频类型"
+                        onClick={() => setModelKindOverrides((prev) => ({ ...prev, [m]: familyOf(m) === 'image' ? 'video' : 'image' }))}
+                      >{familyOf(m) === 'video' ? '视' : '图'}</button>
+                      {m}
+                      <button type="button" className="mh-tagx" aria-label={'移除 ' + m} onClick={() => setSelectedModels((p) => p.filter((x) => x !== m))}>×</button>
+                    </span>
+                  ))}
+                </div>
+              </>
             ) : null}
 
             <div className="mh-advrow">
@@ -594,7 +608,7 @@ export function CapabilityCatalog(): JSX.Element {
         <button type="button" className={tab === 'models' ? 'on' : ''} onClick={() => setTab('models')}>
           已接入的模型 <span className="mh-badge">{groupedModels.length}</span>
         </button>
-        <button type="button" className={tab === 'providers'} onClick={() => setTab('providers')}>
+        <button type="button" className={tab === 'providers' ? 'on' : ''} onClick={() => setTab('providers')}>
           平台与密钥 <span className="mh-badge">{channelList.length}</span>
         </button>
       </nav>

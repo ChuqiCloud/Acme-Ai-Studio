@@ -42,3 +42,21 @@ test('model name family classification avoids misclassifying wan image or H3 ima
   assert.equal(ms.isVideoModelName('doubao-seedance-1-5-pro'), true);
   assert.equal(ms.isVideoModelName('grok-imagine-video'), true);
 });
+
+test('classifyPulledModels puts LLM/embedding models into other and honors blueprint family override for ep- ids', () => {
+  const g = ms.classifyPulledModels([
+    { id: 'doubao-seedream-4-5-251128', family: 'image' },
+    { id: 'doubao-seedance-1-5-pro', family: 'video' },
+    { id: 'deepseek-v3-2', family: 'text' },
+    { id: 'doubao-pro-32k', family: 'text' },
+    { id: 'text-embedding-3-large', family: 'text' },
+  ]);
+  assert.deepEqual(g.image, ['doubao-seedream-4-5-251128']);
+  assert.deepEqual(g.video, ['doubao-seedance-1-5-pro']);
+  assert.deepEqual(g.other, ['deepseek-v3-2', 'doubao-pro-32k', 'text-embedding-3-large']);
+  assert.equal(ms.isTextModelName('gpt-4o'), true);
+  assert.equal(ms.isTextModelName('qwen-image'), false);
+  const epVid = ms.buildCapabilityBlueprint('ep-20251201000000-abcd', 'https://ark.cn-beijing.volces.com/api/v3', '2026-12-31T00:00:00.000Z', 'video');
+  assert.equal(epVid.operation, 'video.generate');
+  assert.equal(epVid.family, 'video');
+});

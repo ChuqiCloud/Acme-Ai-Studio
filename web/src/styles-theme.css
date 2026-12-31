@@ -419,3 +419,153 @@ input[type="checkbox"] { min-height: 0; width: 15px; height: 15px; accent-color:
   .mh-model-grid, .mh-provider-grid { grid-template-columns: minmax(0, 1fr); }
   .mh-sourcetabs { margin-left: 0; }
 }
+
+/* ==========================================================================
+   Global token-driven surface overrides — eliminate legacy hardcoded amber/brown
+   backgrounds from styles.css so BOTH dark (Indigo) and light (Porcelain) themes
+   look coherent across Chat, Screenplay, Assets, Continuity, Pro, Cut, Desktop & Ops.
+   ========================================================================== */
+:root {
+  --surface-subtle: #111a2e;
+  --surface-muted: #17223a;
+  --surface-selected: rgba(91, 140, 255, 0.14);
+  --border-selected: rgba(91, 140, 255, 0.55);
+  --ok-bg: rgba(52, 211, 153, 0.1);
+  --ok-border: rgba(52, 211, 153, 0.32);
+  --ok-text: #34d399;
+  --warn-bg: rgba(251, 191, 36, 0.1);
+  --warn-border: rgba(251, 191, 36, 0.34);
+  --warn-text: #fbbf24;
+  --danger-bg: rgba(248, 113, 113, 0.11);
+  --danger-border: rgba(248, 113, 113, 0.34);
+  --danger-text: #f87171;
+}
+:root[data-theme="light"] {
+  --surface-subtle: #f5f7fc;
+  --surface-muted: #eef3fb;
+  --surface-selected: rgba(59, 111, 245, 0.09);
+  --border-selected: rgba(59, 111, 245, 0.5);
+  --ok-bg: #ecfdf5;
+  --ok-border: #a7f3d0;
+  --ok-text: #047857;
+  --warn-bg: #fffbeb;
+  --warn-border: #fde68a;
+  --warn-text: #b45309;
+  --danger-bg: #fef2f2;
+  --danger-border: #fecaca;
+  --danger-text: #b91c1c;
+}
+
+/* Chat & bubbles & composer */
+.chat { background: var(--bg); }
+.composer { background: var(--rail); }
+.bubble { background: var(--panel); border-color: var(--line); }
+.bubble.user { background: var(--surface-selected); border-color: var(--border-selected); }
+.bubble.live { border-color: var(--accent); }
+.bubble header { color: var(--muted); }
+
+/* Selected states across lists & tabs */
+.modeswitch button.on,
+.projectlist li button[aria-pressed="true"],
+.convlist li button[aria-pressed="true"],
+.schistory li.on button,
+.assetlib .scheadctl .flat.on,
+.proshotrow.on,
+.proshotrow:hover,
+.procand.on,
+.cutstripseg.on,
+.cutrow.on .cutpick,
+.renderhistorylist li.on,
+.cuthistorylist li.on,
+.reviewshot.on,
+.skill.on,
+.presetbtn.on,
+.proop button.on,
+.promonitorctl .flat.on,
+.scheadctl .flat.on {
+  background: var(--surface-selected);
+  color: var(--accent);
+  border-color: var(--border-selected);
+}
+.modeswitch button.on { border-color: transparent; }
+.presetbtn { background: var(--surface-subtle); border-color: var(--line); }
+.proop { border-color: var(--line); }
+.proop button { background: transparent; color: var(--muted); }
+
+/* Badges & status pills — readable in light theme */
+.chip.ok { color: var(--ok-text); background: var(--ok-bg); border-color: var(--ok-border); }
+.chip.warn { color: var(--warn-text); background: var(--warn-bg); border-color: var(--warn-border); }
+.chip.neutral, .chip.blue { color: var(--blue); background: var(--accent-soft); border-color: rgba(91, 140, 255, 0.28); }
+.chip.bad, .chip.crit { color: var(--danger-text); background: var(--danger-bg); border-color: var(--danger-border); }
+
+/* Cards, panels, inner cells */
+.skill, .budgetgrid div, .summary div, .costsplit div,
+.deskplan dl div, .deskcache div, .deskgrats li, .synccard, .syncfacts div, .syncset, .syncpreview .thumbbox,
+.acard, .arev, .delta, .scaffected li, .scshots li, .algov li, .alhistory li, .algov, .alhistory,
+.projectcard, .node, .proshotrow, .procand, .cuthistorylist li, .renderhistorylist li, .overridechips li,
+.reviewshot, .reviewannotation, .prerefitem, .prohistory li, .cutlist li, .reviewnotice,
+.proshots, .promain, .proside, .proskillpanel, .cutscreen, .cuttrim, .cutcues, .cutsave, .cuthistory, .cutmanifest,
+.renderpanel, .renderdetail, .reviewpanel, .scside {
+  border-color: var(--line);
+}
+.budgetgrid div, .summary div, .costsplit div, .deskplan dl div, .deskcache div, .skill, .presetbtn,
+.overrideeditor, .algov li, .alhistory li, .projectcard, .node, .proshotrow, .procand,
+.reviewannotation, .prerefitem {
+  background: var(--surface-subtle);
+}
+.skill.on, .acard.on, .delta.modified, .projectcard.on, .proshotrow.on, .procand.on, .cutrow.on .cutpick {
+  background: var(--surface-selected);
+  border-color: var(--border-selected);
+}
+.acard.on .ahead b, .proshotrow.on b, .procand.on b, .skill.on b { color: var(--ink); }
+
+/* Status boxes: failure, delta, sync diff, issues, pairing done */
+.failure, .delta.removed, .syncdiff { background: var(--danger-bg); border-color: var(--danger-border); }
+.failure b, .syncdiff, .delta.removed .badge { color: var(--danger-text); }
+.delta.added, .alhistory li.on, .procand.adopted, .promonitorctl .flat.on { background: var(--ok-bg); border-color: var(--ok-border); }
+.delta.added .badge, .promonitorctl .flat.on { color: var(--ok-text); }
+.delta pre.old { background: var(--danger-bg); color: var(--danger-text); text-decoration-color: var(--danger-border); }
+.delta pre.new { background: var(--ok-bg); color: var(--ok-text); }
+.issue { background: var(--warn-bg); border-color: var(--warn-border); }
+.reviewnotice.unread { background: var(--accent-soft); border-color: var(--border-selected); }
+.reviewannotation.stale, .reviewnotice.unread { border-color: var(--warn-border); }
+.pairingdone { background: var(--ok-bg); border-color: var(--ok-border); }
+.steps li span { border-color: var(--border-selected); color: var(--accent); background: var(--surface-selected); }
+.wizard { background: var(--panel); border-color: var(--line); box-shadow: 0 24px 64px rgba(0, 0, 0, 0.42); }
+.wizardsteps li { border-color: var(--line); background: var(--surface-subtle); }
+.wizardsteps li[aria-current="step"] { background: var(--surface-selected); border-color: var(--accent); color: var(--accent); }
+.lines td { border-bottom-color: var(--line-soft); }
+.eventlist li, .pershotcost li, .cutstripseg, .cutlist li, .deskfiles li, .cuerow { border-color: var(--line-soft); }
+
+/* Progress, dots, update link button */
+.progress .bar { background: var(--field); }
+.progress .bar span { background: linear-gradient(90deg, #4f83ff, #7c5cff); }
+.node { border-color: var(--line-soft); background: var(--panel); }
+.node.failed .state, .node.blocked .state { color: var(--warn-text); }
+.dot.failed, .dot.blocked { background: #f59e0b; }
+.dot.submitting { background: var(--accent); }
+.promonitorframe { background: #0b1220; border-color: var(--line); }
+.promowatermark { border-color: var(--warn-border); color: var(--warn-text); background: rgba(11, 16, 32, 0.85); }
+.promowatermark.ok { border-color: var(--ok-border); color: var(--ok-text); }
+.updatebtn { background: var(--accent); color: #ffffff; }
+.updatebanner { background: var(--panel); border-color: var(--line); border-left-color: var(--accent); box-shadow: var(--shadow-soft); }
+.error-inline { color: var(--danger-text); background: var(--danger-bg); border-color: var(--danger-border); }
+
+/* Topbar button row alignment & polish */
+.topbar .who { font-weight: 500; }
+.topbar-theme { border-radius: 999px !important; }
+
+/* Model Hub small controls */
+.mh-kindbtn { min-height: 22px; padding: 0 6px; border-radius: 5px; font-size: 11px; font-weight: 700; border: 1px solid var(--line); }
+.mh-kindbtn.image { background: var(--ok-bg); color: var(--ok-text); border-color: var(--ok-border); }
+.mh-kindbtn.video { background: rgba(124, 92, 255, 0.16); color: #a78bfa; border-color: rgba(124, 92, 255, 0.4); }
+:root[data-theme="light"] .mh-kindbtn.video { color: #6d28d9; }
+.mh-sel-tag > .mh-tagx { min-height: 0; padding: 0 4px; border: none; background: none; color: var(--muted); font-size: 15px; }
+.mh-sel-tag > .mh-tagx:hover { color: var(--danger-text); background: none; }
+
+/* Scrollbar polish */
+* { scrollbar-color: rgba(148, 163, 184, 0.32) transparent; }
+*::-webkit-scrollbar { width: 8px; height: 8px; }
+*::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.28); border-radius: 999px; }
+*::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.5); }
+*::-webkit-scrollbar-track { background: transparent; }

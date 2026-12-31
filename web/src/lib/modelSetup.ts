@@ -104,8 +104,15 @@ export function isVideoModelName(modelId: string): boolean {
   return /seedance|video|cogvideox|vidu|sora|hailuo|kling|grok-imagine-video/.test(m) || /(^|[-_])t2v/.test(m);
 }
 
+export function isTextModelName(modelId: string): boolean {
+  const m = modelId.toLowerCase();
+  if (isVideoModelName(m)) return false;
+  if (/seedream|dall-e|gpt-image|image|cogview-|glm-image|flux|kolors|qwen-image|imagen|t2i/.test(m)) return false;
+  return /(deepseek|qwen|glm-|doubao-|gpt-|claude|llama|mistral|gemini|embedding|bge-|rerank|tts|voice|whisper|moonshot|kimi|yi-|baichuan|abab)/.test(m);
+}
+
 export function isImageModelName(modelId: string): boolean {
-  return !isVideoModelName(modelId);
+  return !isVideoModelName(modelId) && !isTextModelName(modelId);
 }
 
 /** Picks the backend channel protocol that actually has a Worker adapter registered. */
@@ -141,9 +148,10 @@ export function buildCapabilityBlueprint(
   modelId: string,
   baseUrl: string,
   nowIso: string = new Date().toISOString(),
+  familyOverride?: 'image' | 'video',
 ): CapabilityBlueprint {
   const id = modelId.trim();
-  const video = isVideoModelName(id);
+  const video = familyOverride ? familyOverride === 'video' : isVideoModelName(id);
   const operation = video ? 'video.generate' : 'image.generate';
   const modelVersion = 'default';
   const passedTests = video
@@ -189,8 +197,11 @@ export function classifyPulledModels(models: Array<{ id: string; family: string 
   const video: string[] = [];
   const other: string[] = [];
   for (const m of models) {
-    if (m.family === 'video' || isVideoModelName(m.id)) video.push(m.id);
-    else if (m.family === 'image' || isImageModelName(m.id)) image.push(m.id);
+    const fam = String(m.family || '').toLowerCase();
+    if (fam === 'video' || isVideoModelName(m.id)) video.push(m.id);
+    else if (fam === 'image') image.push(m.id);
+    else if (fam === 'text' || fam === 'other') other.push(m.id);
+    else if (isImageModelName(m.id)) image.push(m.id);
     else other.push(m.id);
   }
   return { image, video, other };

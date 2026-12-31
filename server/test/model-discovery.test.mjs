@@ -20,9 +20,13 @@ test('discoverChannelModels uses Bearer auth, returns classified models, and nev
     }), { status: 200 });
   };
   const res = await discoverChannelModels({}, {}, { baseUrl: 'https://ark.cn-beijing.volces.com/api/v3', apiKey: secretKey, fetchImpl: fakeFetch });
-  assert.equal(res.models[0].id, 'doubao-seedream-4-5');
-  assert.ok(res.imageCount >= 2);
-  assert.ok(res.videoCount >= 1);
+  const familyById = Object.fromEntries(res.models.map((m) => [m.id, m.family]));
+  assert.equal(familyById['doubao-seedream-4-5'], 'image');
+  assert.equal(familyById['MiniMax-H3-Image'], 'image');
+  assert.equal(familyById['doubao-seedance-1-5-pro'], 'video');
+  assert.equal(res.imageCount, 2);
+  assert.equal(res.videoCount, 1);
+  assert.ok(res.models.some((m) => m.id === 'gpt-4o' && m.family === 'text'));
   assert.ok(!JSON.stringify(res).includes(secretKey));
 
   const failingFetch = async () => new Response(JSON.stringify({ error: { message: 'invalid key ' + secretKey } }), { status: 401 });

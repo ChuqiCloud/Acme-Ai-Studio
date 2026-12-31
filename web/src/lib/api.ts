@@ -472,6 +472,10 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
     return request('/v1/admin/channels/' + channelId + '/keys/rotate', { method: 'POST', body: input });
   },
 
+  async copyChannelKey(channelId: string, sourceChannelId: string): Promise<{ key: { id: string; maskedHint: string; status: string }; channel: Channel }> {
+    return request('/v1/admin/channels/' + channelId + '/keys/copy', { method: 'POST', body: { sourceChannelId } });
+  },
+
   async discoverChannelModels(input: { channelId?: string; baseUrl?: string; apiKey?: string }): Promise<{ models: Array<{ id: string; family: 'image' | 'video' | 'text' | 'other'; label: string }>; imageCount: number; videoCount: number; endpoint: string }> {
     return request('/v1/admin/channel-models/discover', { method: 'POST', body: input });
   },
