@@ -43,7 +43,7 @@ test('model name family classification avoids misclassifying wan image or H3 ima
   assert.equal(ms.isVideoModelName('grok-imagine-video'), true);
 });
 
-test('classifyPulledModels puts LLM/embedding models into other and honors blueprint family override for ep- ids', () => {
+test('classifyPulledModels separates LLM chat models from embeddings/others and honors blueprint family override for ep- ids', () => {
   const g = ms.classifyPulledModels([
     { id: 'doubao-seedream-4-5-251128', family: 'image' },
     { id: 'doubao-seedance-1-5-pro', family: 'video' },

@@ -115,8 +115,10 @@ export function isVideoModelName(modelId: string): boolean {
 export function isTextModelName(modelId: string): boolean {
   const m = modelId.toLowerCase();
   if (isVideoModelName(m)) return false;
+  // Embeddings, rerankers, TTS/ASR are not chat LLMs — keep them out of Chat brain candidates
+  if (/embedding|bge-|rerank|tts|voice|whisper|speech|cosyvoice/.test(m)) return false;
   if (/seedream|dall-e|gpt-image|image|cogview-|glm-image|flux|kolors|qwen-image|imagen|t2i/.test(m)) return false;
-  return /(deepseek|qwen|glm-|doubao-|gpt-|claude|llama|mistral|gemini|embedding|bge-|rerank|tts|voice|whisper|moonshot|kimi|yi-|baichuan|abab)/.test(m);
+  return /(deepseek|qwen|glm-|doubao-|gpt-|claude|llama|mistral|gemini|moonshot|kimi|yi-|baichuan|abab)/.test(m);
 }
 
 export function isImageModelName(modelId: string): boolean {
