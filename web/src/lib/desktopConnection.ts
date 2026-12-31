@@ -79,7 +79,12 @@ export async function wipeDesktopCredentials(deps: DesktopConnectionDeps): Promi
  * (with token=null so they authenticate on the external server, never reusing local token).
  */
 export async function bootDesktopConnection(deps: DesktopConnectionDeps): Promise<DesktopBootResult> {
-  await wipeDesktopCredentials(deps);
+  deps.clearToken();
+  deps.setToken(null);
+  deps.clearSessionState();
+  deps.clearMediaCache();
+  deps.clearQueryCache();
+  await deps.clearDiskCache().catch(() => undefined);
   let modePref = { mode: 'local', external_url: '' };
   try { modePref = await deps.desktopModeGet(); } catch { /* default local */ }
 
