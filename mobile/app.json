@@ -9,11 +9,11 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.mryunqi.acmeaistudio",
-      "buildNumber": "7"
+      "buildNumber": "8"
     },
     "android": {
       "package": "com.mryunqi.acmeaistudio",
-      "versionCode": 7
+      "versionCode": 8
     },
     "plugins": [
       "expo-secure-store",

@@ -9,6 +9,7 @@ import {
   type ImageProtocolPreference, type ProviderKind, type ProtocolPreference,
 } from '../lib/localStudio';
 import { theme } from './theme';
+import { BrandIcon, mobileBrandFromModelOrProvider } from './BrandIcon';
 
 function VideoPlayerCard({ uri }: { uri: string }) {
   const player = useVideoPlayer(uri, (p) => { p.loop = false; });
@@ -70,7 +71,8 @@ export function LocalGenCard({ item, expanded, onToggle, onMakeVideoFromImage }:
   return (
     <View style={styles.genCard}>
       <View style={styles.genHead}>
-        <Text style={styles.genTitle}>
+        <BrandIcon iconKey={mobileBrandFromModelOrProvider(item.model)} size={16} color={theme.color.text} />
+        <Text style={[styles.genTitle, { flex: 1, flexShrink: 1 }]}>
           {item.kind === 'video' ? '视频' : item.kind === 'image_to_image' ? '图生图' : '文生图'} · {item.model}
         </Text>
         <Text style={{ color: item.status === 'succeeded' ? theme.color.ok : item.status === 'failed' || item.status === 'submit_unknown' ? theme.color.bad : theme.color.warn, fontSize: theme.font.sm }}>
@@ -240,6 +242,7 @@ function ProviderScopeCard(props: {
             accessibilityRole="button"
             accessibilityLabel={'平台-' + p.label}
           >
+            <BrandIcon iconKey={mobileBrandFromModelOrProvider(p.kind, p.defaultBaseUrl)} size={16} color={state.provider === p.kind ? '#0b6bcb' : theme.color.text} />
             <Text style={[styles.chipText, state.provider === p.kind && styles.chipTextOn]}>{p.label}</Text>
           </Pressable>
         ))}
@@ -280,6 +283,7 @@ function ProviderScopeCard(props: {
         <View style={styles.chipRow}>
           {suggestedModels.map((m) => (
             <Pressable key={m} style={[styles.chip, state.model === m && styles.chipOn]} onPress={() => props.onChange({ ...state, model: m })}>
+              <BrandIcon iconKey={mobileBrandFromModelOrProvider(m, state.baseUrl)} size={15} color={state.model === m ? '#0b6bcb' : theme.color.textMuted} />
               <Text style={[styles.chipText, state.model === m && styles.chipTextOn]}>{m}</Text>
             </Pressable>
           ))}
@@ -626,7 +630,7 @@ const styles = StyleSheet.create({
   rowInputs: { flexDirection: 'row', alignItems: 'center', gap: theme.space.sm, flexWrap: 'wrap' },
   rowButtons: { flexDirection: 'row', alignItems: 'center', gap: theme.space.md, marginTop: theme.space.sm, flexWrap: 'wrap' },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.space.sm, marginVertical: theme.space.xs },
-  chip: { paddingHorizontal: theme.space.md, paddingVertical: 8, borderRadius: 18, backgroundColor: theme.color.bg, borderWidth: 1, borderColor: theme.color.border, minHeight: 36, justifyContent: 'center', maxWidth: '100%' },
+  chip: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: theme.space.md, paddingVertical: 8, borderRadius: 18, backgroundColor: theme.color.bg, borderWidth: 1, borderColor: theme.color.border, minHeight: 36, justifyContent: 'center', maxWidth: '100%' },
   chipOn: { borderColor: theme.color.accent, backgroundColor: '#16304d' },
   chipText: { color: theme.color.textMuted, fontSize: theme.font.sm },
   chipTextOn: { color: theme.color.accent, fontWeight: '700' },

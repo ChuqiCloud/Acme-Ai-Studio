@@ -5,6 +5,7 @@ import type { RemoteOps, AllowedRouteInfo, JobInfo, VerifiedImageRouteInfo } fro
 import { createRemoteOps } from '../lib/remoteOps';
 import type { FetchLike } from '../lib/api';
 import { theme } from './theme';
+import { BrandIcon, mobileBrandFromModelOrProvider } from './BrandIcon';
 
 export function RemoteCreateScreen(props: {
   baseUrl: string;
@@ -182,6 +183,7 @@ export function RemoteCreateScreen(props: {
                 <View style={styles.chipRow}>
                   {imgRoutes.map((r, i) => (
                     <Pressable key={r.routeId + r.channelId + i} style={[styles.chip, imgRouteIdx === i && styles.chipOn]} onPress={() => setImgRouteIdx(i)}>
+                      <BrandIcon iconKey={mobileBrandFromModelOrProvider(r.modelId, r.channelName)} size={15} color={theme.color.text} />
                       <Text style={[styles.chipText, imgRouteIdx === i && styles.chipTextOn]}>{r.channelName} · {r.modelId}</Text>
                     </Pressable>
                   ))}
@@ -196,6 +198,7 @@ export function RemoteCreateScreen(props: {
               <View style={styles.chipRow}>
                 {allowedRoutes.map((r, i) => (
                   <Pressable key={r.routeId + r.channelId + i} style={[styles.chip, vidRouteIdx === i && styles.chipOn]} onPress={() => setVidRouteIdx(i)}>
+                    <BrandIcon iconKey={mobileBrandFromModelOrProvider(r.channelName + ' ' + r.protocol + ' ' + r.routeId)} size={15} color={theme.color.text} />
                     <Text style={[styles.chipText, vidRouteIdx === i && styles.chipTextOn]}>{r.channelName}</Text>
                   </Pressable>
                 ))}
@@ -251,7 +254,7 @@ const styles = StyleSheet.create({
   input: { backgroundColor: theme.color.surface, color: theme.color.text, borderRadius: theme.radius.sm, minHeight: theme.touch.minHeight, paddingHorizontal: theme.space.md, fontSize: theme.font.md, borderWidth: 1, borderColor: theme.color.border },
   textarea: { minHeight: 88, paddingTop: 10, textAlignVertical: 'top' },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.space.sm },
-  chip: { paddingHorizontal: theme.space.md, paddingVertical: 7, borderRadius: 16, backgroundColor: theme.color.surface, borderWidth: 1, borderColor: theme.color.border },
+  chip: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: theme.space.md, paddingVertical: 7, borderRadius: 16, backgroundColor: theme.color.surface, borderWidth: 1, borderColor: theme.color.border },
   chipOn: { borderColor: theme.color.accent, backgroundColor: '#16304d' },
   chipText: { color: theme.color.textMuted, fontSize: theme.font.sm },
   chipTextOn: { color: theme.color.accent, fontWeight: '700' },

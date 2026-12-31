@@ -30,8 +30,9 @@ test('Pages scripts parse cleanly and prepare-pages-dist validates local asset l
   const r = spawnSync(process.execPath, [join(root, 'scripts/prepare-pages-dist.mjs'), outDir], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr || r.stdout);
   const html = readFileSync(join(outDir, 'index.html'), 'utf8');
-  assert.ok(html.includes('id="verify"'), 'page includes local verification section');
-  assert.ok(html.includes('Ed25519'), 'page documents signature verification');
+  assert.ok(html.includes('id="download-cards"'), 'page includes download cards section');
+  assert.ok(html.includes('./assets/lobehub-icons.js'), 'page loads lobehub official brand icons');
+  assert.ok(!html.includes('官方原版认证') && !html.includes('id="verify"'), 'page has no self-attestation verify stamp section');
 });
 
 test('Browser minisign verifier accepts modern ED and legacy Ed signatures and rejects tampering', () => {

@@ -3,426 +3,269 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#050a14" />
-  <meta name="description" content="Acme AI Studio — 全流程 AI 影视创作工作台。文本模型智能导演 Agent、PC 双击即用内置服务端、手机 P2P 远程与本地双模式。官方签名版本下载、国内加速镜像与 SHA-256 本地验真。" />
-  <meta property="og:title" content="Acme AI Studio · 让一个故事自己长成电影" />
-  <meta property="og:description" content="文本模型全流程 Agent · 双端无缝协同 · 官方签名与安全验真" />
+  <meta name="theme-color" content="#f7f8fa" />
+  <meta name="description" content="Acme AI Studio 官方下载页 — 支持 Windows 桌面版与 Android 手机版。AI 影视创作工作台：剧本、分镜、角色设定与镜头生成。" />
+  <meta property="og:title" content="Acme AI Studio — 下载" />
+  <meta property="og:description" content="支持 Windows 与 Android 的 AI 影视创作工作台" />
   <meta property="og:type" content="website" />
-  <title>Acme AI Studio · 让一个故事自己长成电影</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23f4b460'/%3E%3Cstop offset='1' stop-color='%2362c8ff'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='%23081220'/%3E%3Cpath d='M22 18l26 14-26 14z' fill='url(%23g)'/%3E%3C/svg%3E" />
+  <title>Acme AI Studio — 下载</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='10' fill='%2314171c'/%3E%3Cpath d='M14 11l16 9-16 9z' fill='%23ffffff'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./assets/site.css" />
 </head>
 <body>
-  <!-- Ambient layers: projector beam, light-dust particles, film grain, spotlight grid -->
-  <div class="ambient" aria-hidden="true">
-    <canvas id="lightCanvas"></canvas>
-    <div class="grain"></div>
-    <div class="vignette"></div>
-    <div class="horizon-glow"></div>
-  </div>
-
-  <div class="filmstrip filmstrip-top" aria-hidden="true"><div class="filmstrip-track" id="topTrack"></div></div>
-
   <header class="topnav" id="topnav">
     <a class="brand" href="#top" aria-label="Acme AI Studio 首页">
       <span class="brand-mark" aria-hidden="true">
-        <svg viewBox="0 0 40 40" width="32" height="32"><defs><linearGradient id="bm" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f4b460"/><stop offset="1" stop-color="#62c8ff"/></linearGradient></defs><rect x="1.5" y="1.5" width="37" height="37" rx="11" fill="rgba(98,200,255,0.07)" stroke="rgba(244,180,96,0.4)"/><path d="M15 12l16 8-16 8z" fill="url(#bm)"/></svg>
+        <svg viewBox="0 0 40 40" width="30" height="30"><rect width="40" height="40" rx="10" fill="#14171c"/><path d="M14 11l16 9-16 9z" fill="#ffffff"/></svg>
       </span>
-      <span class="brand-text"><b>Acme AI Studio</b><small>DIRECTOR'S CUT</small></span>
+      <span class="brand-name">Acme AI Studio</span>
     </a>
     <nav class="navlinks" aria-label="主导航">
-      <a href="#capabilities">能力</a>
+      <a href="#features">功能</a>
       <a href="#download">下载</a>
-      <a href="#verify">安全验真</a>
-      <a href="#faq">问答</a>
+      <a href="#install">安装说明</a>
+      <a href="#faq">常见问题</a>
     </nav>
     <div class="nav-right">
-      <span class="sig-badge" id="sigBadge" data-state="loading">
-        <i class="sig-dot"></i><span id="sigBadgeText">正在验证更新签名…</span>
-      </span>
-      <a class="gh-pill" href="https://github.com/ChuqiCloud/Acme-Ai-Studio" target="_blank" rel="noreferrer">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.09 3.29 9.4 7.86 10.92.58.11.79-.25.79-.56v-2c-3.2.69-3.88-1.54-3.88-1.54-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.78 1.2 1.78 1.2 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.72-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.38-5.26 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg>
+      <a class="gh-link" href="https://github.com/ChuqiCloud/Acme-Ai-Studio" target="_blank" rel="noreferrer">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.09 3.29 9.4 7.86 10.92.58.11.79-.25.79-.56v-2c-3.2.69-3.88-1.54-3.88-1.54-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.78 1.2 1.78 1.2 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.72-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.38-5.26 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg>
         <span>GitHub</span>
       </a>
     </div>
   </header>
 
   <main id="top">
-    <!-- HERO -->
     <section class="hero" id="hero">
-      <div class="hero-watermark" aria-hidden="true">STUDIO</div>
       <div class="hero-inner">
-        <div class="hero-copy reveal">
-          <div class="eyebrow"><span class="eyebrow-line"></span>AI FILM DIRECTING SUITE · <span id="heroVersionTag">v0.2.5</span></div>
-          <h1 class="hero-title">
-            <span class="line-serif">让一个故事，</span>
-            <span class="line-sans">自己长成<span class="accent-text">电影</span>。</span>
-          </h1>
+        <div class="hero-copy">
+          <div class="eyebrow">AI 影视创作工作台 <span class="ver-pill" id="heroVersionTag">v0.2.5</span></div>
+          <h1 class="hero-title">Acme AI Studio</h1>
+          <p class="hero-sub">剧本、分镜、角色设定与镜头生成，在一个工作台里完成。</p>
           <p class="hero-lead">
-            文本模型就是你的全流程导演 Agent：聊一句话，写剧本、拆分镜、建角色与场景设定，再把生图与试拍镜头稳稳交到你手上确认。
-            <strong>电脑双击即用，手机远程或独立创作。</strong>
+            接入常用文本和图像模型，用对话的方式写剧本、拆分镜、整理角色场景设定并生成画面。电脑装好就能用，手机可以远程审片，也可以独立创作。
           </p>
 
-          <!-- Primary download cockpit -->
-          <div class="cockpit" id="download">
-            <div class="cockpit-head">
-              <div class="device-recognition" id="deviceRecognition">
-                <span class="rec-dot"></span>正在识别你的设备…
-              </div>
-              <div class="release-meta" id="releaseMeta">版本信息加载中</div>
+          <div class="download-box" id="download">
+            <div class="platform-tabs" role="tablist" aria-label="选择下载平台">
+              <button type="button" class="platform-tab active" data-platform-tab="windows" role="tab" aria-selected="true">Windows</button>
+              <button type="button" class="platform-tab" data-platform-tab="android" role="tab" aria-selected="false">Android</button>
             </div>
 
-            <!-- Primary button -->
-            <div class="primary-dl-row">
-              <a class="dl-hero-btn spotlight" id="primaryDownloadBtn" href="#download-cards" rel="noopener">
-                <span class="dl-hero-icon" id="primaryDlIcon" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M3 5.5l7.5-1v7H3zM11.5 4.3L21 3v8.5h-9.5zM3 12.5h7.5v7L3 18.5zM11.5 12.5H21V21l-9.5-1.3z"/></svg>
+            <div class="dl-main-row">
+              <a class="dl-primary" id="primaryDownloadBtn" href="#download-cards" rel="noopener">
+                <span class="dl-icon" id="primaryDlIcon" aria-hidden="true"></span>
+                <span class="dl-text">
+                  <b id="primaryBtnTitle">下载 Windows 版</b>
+                  <small id="primaryBtnSub">版本加载中…</small>
                 </span>
-                <span class="dl-hero-label">
-                  <b id="primaryBtnTitle">正在获取最新版本…</b>
-                  <small id="primaryBtnSub">Ed25519 签名清单 · 随时支持 App 内自动更新</small>
-                </span>
-                <span class="dl-hero-arrow" aria-hidden="true">↓</span>
+                <span class="dl-arrow" aria-hidden="true">↓</span>
               </a>
-              <button class="icon-btn" id="copyPrimaryBtn" type="button" title="复制当前线路下载链接" aria-label="复制当前线路下载链接">
-                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="9" y="9" width="12" height="12" rx="2.5"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              <button class="btn-square" id="copyPrimaryBtn" type="button" title="复制下载链接" aria-label="复制下载链接">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="9" y="9" width="12" height="12" rx="2.5"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
               </button>
             </div>
 
-            <!-- Route selector with latency probe -->
-            <div class="route-bar" role="radiogroup" aria-label="下载线路选择">
+            <div class="route-row" role="radiogroup" aria-label="下载线路">
+              <span class="route-label">下载线路</span>
               <button type="button" class="route-chip active" data-route="official" role="radio" aria-checked="true">
-                <span class="route-name">官方直连</span>
-                <span class="route-ping" data-ping="official">测速中</span>
+                <span>GitHub 直连</span><span class="route-ping" data-ping="official">…</span>
               </button>
               <button type="button" class="route-chip" data-route="mirror1" role="radio" aria-checked="false">
-                <span class="route-name">国内加速 A</span>
-                <span class="route-ping" data-ping="mirror1">测速中</span>
+                <span>加速线路 1</span><span class="route-ping" data-ping="mirror1">…</span>
               </button>
               <button type="button" class="route-chip" data-route="mirror2" role="radio" aria-checked="false">
-                <span class="route-name">国内加速 B</span>
-                <span class="route-ping" data-ping="mirror2">测速中</span>
+                <span>加速线路 2</span><span class="route-ping" data-ping="mirror2">…</span>
               </button>
             </div>
 
-            <div class="cockpit-foot">
-              <span id="activeFileHint">文件哈希与 SHA-256 由签名清单锁定</span>
-              <a href="#download-cards" class="text-link">查看全部双端版本 →</a>
+            <div class="dl-foot">
+              <span id="activeFileHint" class="file-hint"></span>
+              <a href="#download-cards" class="quiet-link">手机扫码下载 →</a>
             </div>
           </div>
 
-          <div class="trust-strip">
-            <div class="trust-item"><b>minisign</b><span>Ed25519 离线验签</span></div>
-            <div class="trust-item"><b>P2P 优先</b><span>自动回退加密中继</span></div>
-            <div class="trust-item"><b>本地 SQLite</b><span>无需部署数据库</span></div>
-            <div class="trust-item"><b>内网可用</b><span>零外部 CDN 依赖</span></div>
-          </div>
+          <div class="plain-meta" id="releaseMeta">版本信息加载中</div>
         </div>
 
-        <!-- 3D Perspective Device & Live Agent Simulation -->
-        <div class="hero-stage reveal" id="heroStage">
-          <div class="stage-halo" aria-hidden="true"></div>
-
-          <!-- Desktop floating frame behind -->
-          <div class="stage-desktop-card" aria-hidden="true">
-            <div class="sdc-bar"><i></i><i></i><i></i><span>Acme Studio · 创作工作台</span></div>
-            <div class="sdc-body">
-              <div class="sdc-side"><span class="on"></span><span></span><span></span><span></span></div>
-              <div class="sdc-main">
-                <div class="sdc-chat">
-                  <div class="bubble user">帮我把第一集写成 6 个分镜，先出主角定妆照</div>
-                  <div class="bubble ai">
-                    <div class="tool-line"><i class="ok"></i>save_script · 剧本已写入项目</div>
-                    <div class="tool-line"><i class="ok"></i>create_shots · 已创建 6 个镜头分镜</div>
-                    <div class="tool-line warn"><i></i>generate_image · 待你确认生成</div>
+        <div class="hero-visual" aria-hidden="true">
+          <div class="preview-window">
+            <div class="pw-bar">
+              <div class="pw-dots"><i></i><i></i><i></i></div>
+              <span>Acme AI Studio · 工作台</span>
+              <span class="pw-badge">Windows</span>
+            </div>
+            <div class="pw-body">
+              <div class="pw-sidebar">
+                <div class="pw-side-item active">对话创作</div>
+                <div class="pw-side-item">剧本与分镜</div>
+                <div class="pw-side-item">角色与场景</div>
+                <div class="pw-side-item">镜头任务</div>
+                <div class="pw-side-item">模型配置</div>
+              </div>
+              <div class="pw-main">
+                <div class="pw-msg user">把第一集整理成 6 个分镜，先出主角定妆照</div>
+                <div class="pw-msg assistant">
+                  <div class="pw-step done"><i></i>已写入第 1 集剧本</div>
+                  <div class="pw-step done"><i></i>已创建 6 个分镜镜头</div>
+                  <div class="pw-confirm">
+                    <div class="pw-confirm-title">生成主角定妆照（图像模型）</div>
+                    <div class="pw-confirm-sub">确认后将提交生成任务</div>
+                    <div class="pw-confirm-btns"><span class="yes">确认生成</span><span class="no">取消</span></div>
                   </div>
                 </div>
-                <div class="sdc-grid"><div></div><div></div><div></div></div>
+                <div class="pw-inputbar">输入你的想法或修改要求…</div>
               </div>
             </div>
           </div>
-
-          <!-- Mobile phone 3D mockup in front -->
-          <div class="phone-mockup" id="phoneMockup">
-            <div class="phone-frame">
-              <div class="phone-screen">
-                <div class="phone-notch"></div>
-                <div class="phone-status"><span>21:45</span><span>5G · 86%</span></div>
-                <div class="phone-appbar">
-                  <span class="pa-title">遥控电脑</span>
-                  <span class="pa-p2p" id="p2pChip">P2P 直连</span>
-                </div>
-                <div class="phone-content">
-                  <div class="phone-project">
-                    <div class="pp-thumb"><span>SCENE 01</span></div>
-                    <div class="pp-info"><b>雾中海岬 · 第 1 集</b><small>6 个分镜 · 3 项待审片</small></div>
-                  </div>
-                  <div class="shot-cards">
-                    <div class="shot-card active"><span>01</span><small>远景 · 缓慢横移</small></div>
-                    <div class="shot-card"><span>02</span><small>特写 · 定镜</small></div>
-                    <div class="shot-card"><span>03</span><small>跟拍 · 侧逆光</small></div>
-                  </div>
-                  <div class="agent-live-card">
-                    <div class="alc-head"><span class="alc-pulse"></span>对话大脑 · DeepSeek / 豆包</div>
-                    <p class="alc-text" id="typewriterText">帮我把第一集剧本写出来并拆成 6 个分镜…</p>
-                    <div class="alc-confirm" id="liveConfirmCard">
-                      <div class="alc-confirm-top">生图确认卡 · 主角定妆照</div>
-                      <div class="alc-confirm-actions"><span class="btn-ok">确认生成</span><span class="btn-no">取消</span></div>
-                    </div>
-                  </div>
-                </div>
-                <div class="phone-home-bar"></div>
-              </div>
-            </div>
+          <div class="preview-phone">
+            <div class="pv-notch"></div>
+            <div class="pv-title">手机遥控</div>
+            <div class="pv-proj">雾中海岬 · 第 1 集</div>
+            <div class="pv-shots"><div>01<small>远景</small></div><div>02<small>特写</small></div><div>03<small>跟拍</small></div></div>
+            <div class="pv-tag">P2P 直连</div>
           </div>
-
-          <div class="floating-chip chip-a">✦ 文本模型全流程 Agent</div>
-          <div class="floating-chip chip-b">✦ 手机本地独立创作</div>
         </div>
       </div>
-      <div class="scroll-cue" aria-hidden="true"><span>向下探索</span><i></i></div>
     </section>
 
-    <div class="filmstrip" aria-hidden="true"><div class="filmstrip-track slow"></div></div>
-
-    <!-- CAPABILITIES -->
-    <section class="section capabilities" id="capabilities">
-      <div class="section-head reveal">
-        <div class="eyebrow"><span class="eyebrow-line"></span>WHAT IT DOES</div>
-        <h2>从第一句灵感，<br />到最后一帧镜头。</h2>
-        <p>不是又一个聊天框，而是能真正操作项目、管理设定、控制预算的影视创作中枢。</p>
+    <section class="section" id="features">
+      <div class="section-head">
+        <h2>主要功能</h2>
+        <p>覆盖从剧本整理、分镜拆分到图像和视频生成的日常流程。</p>
       </div>
-
-      <div class="bento-grid">
-        <article class="bento-card span-7 spotlight reveal">
-          <div class="bento-num">01 / AGENT</div>
-          <h3>文本模型驱动全流程 Agent</h3>
-          <p>接入 DeepSeek、豆包、通义千问、智谱 GLM、Kimi、GPT、Claude 等常用模型一键设为「对话大脑」。24 个内置工具覆盖写剧本、建场次、拆镜改镜、建角色场景资产到图像与视频生成。</p>
-          <div class="tool-pills">
-            <span>save_script</span><span>create_shots</span><span>create_asset</span><span>read_skill_doc</span><span>generate_image</span><span>generate_video</span><span class="more">+18 工具</span>
-          </div>
+      <div class="feature-grid">
+        <article class="feature-card">
+          <h3>对话式创作助手</h3>
+          <p>接入文本模型后，可以直接在对话里写剧本、建剧集场次、批量生成分镜、维护角色和场景设定。生图与视频任务默认先生成确认卡片，确认后再执行。</p>
         </article>
-
-        <article class="bento-card span-5 spotlight reveal">
-          <div class="bento-num">02 / SAFETY</div>
-          <h3>付费操作，你点头才花钱</h3>
-          <p>写剧本、拆镜、建设定直接落盘且不扣生成费；生图与视频默认生成一键确认卡，由你确认才调用上游扣费。内置 6 个 Skill 完整规范与工具文档抽屉。</p>
-          <div class="shield-badge">Ed25519 · 权限隔离 · 锁定事实保护</div>
+        <article class="feature-card">
+          <h3>桌面端开箱即用</h3>
+          <p>Windows 安装包自带运行环境、本地数据库、后台任务与 FFmpeg，不需要单独装 Node 或数据库，打开就能进入工作台。</p>
         </article>
-
-        <article class="bento-card span-5 spotlight reveal">
-          <div class="bento-num">03 / DESKTOP</div>
-          <h3>Windows 双击即用，内置服务端</h3>
-          <p>安装包自带 Node 24 运行时、SQLite 数据库、后台 Worker 与静态 FFmpeg。开机即用自动登录，自动后台升级，无需配置环境。</p>
+        <article class="feature-card">
+          <h3>手机远程连接电脑</h3>
+          <p>扫码配对后可在手机上查看分镜、审片批注和下发图像/视频任务。同一 Wi-Fi 直接连接，异地网络优先 P2P 打洞，失败时走加密中继。</p>
         </article>
-
-        <article class="bento-card span-7 spotlight reveal">
-          <div class="bento-num">04 / MOBILE</div>
-          <h3>一部手机，两种创作方式</h3>
-          <p><strong>远程控制电脑：</strong>扫码配对即连，WebRTC P2P 打洞优先，弱网自动回退 AES-256-GCM 加密中继，顶栏实时显示链路。<br /><strong>手机本地独立运行：</strong>选平台、粘 Key、拉模型三步接入国内主流大模型，Key 只存系统安全存储，作品立即落盘本地。</p>
+        <article class="feature-card">
+          <h3>手机独立生成</h3>
+          <p>电脑不在身边时，手机本地填入平台 API Key 就能直接生成图片和视频，作品保存在手机本地。</p>
         </article>
       </div>
 
-      <!-- Brand constellation (inline SVG logos, zero network) -->
-      <div class="brand-constellation reveal" aria-label="支持的模型与渠道生态">
-        <span class="constellation-label">兼容主流模型与渠道</span>
-        <div class="constellation-items" id="brandConstellation"></div>
+      <div class="brands-block">
+        <div class="brands-title">支持的模型与平台</div>
+        <div class="brands-grid" id="brandConstellation"></div>
       </div>
     </section>
 
-    <!-- DOWNLOAD CARDS -->
-    <section class="section downloads" id="download-cards">
-      <div class="section-head reveal">
-        <div class="eyebrow"><span class="eyebrow-line"></span>GET THE STUDIO</div>
-        <h2>选择你的创作终端</h2>
-        <p>同一签名证书，直接覆盖旧版安装，保留全部项目数据与素材。安装后可在 App 内一键检测后续更新。</p>
+    <section class="section" id="download-cards">
+      <div class="section-head">
+        <h2>下载</h2>
+        <p>直接覆盖安装即可，已有项目和素材会保留。</p>
       </div>
 
-      <div class="dl-cards-grid">
-        <!-- Windows -->
-        <article class="dl-card spotlight reveal" id="winCard">
-          <div class="dl-card-top">
-            <div class="os-emblem win-emblem">
-              <svg viewBox="0 0 24 24" width="30" height="30" fill="currentColor"><path d="M3 5.5l7.5-1v7H3zM11.5 4.3L21 3v8.5h-9.5zM3 12.5h7.5v7L3 18.5zM11.5 12.5H21V21l-9.5-1.3z"/></svg>
+      <div class="dl-grid">
+        <article class="dl-card" id="winCard">
+          <div class="dl-card-head">
+            <div class="os-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor"><path d="M3 5.5l7.5-1v7H3zM11.5 4.3L21 3v8.5h-9.5zM3 12.5h7.5v7L3 18.5zM11.5 12.5H21V21l-9.5-1.3z"/></svg>
             </div>
-            <div class="dl-card-meta">
+            <div>
               <h3>Windows 桌面版</h3>
-              <p>Windows 10 / 11 · x86_64 · 内置完整服务端</p>
+              <p>Windows 10 / 11 · 64 位</p>
             </div>
-            <span class="rec-tag" data-rec="windows" hidden>为你推荐</span>
           </div>
-
-          <ul class="dl-spec-list">
-            <li><span>版本</span><b id="winVersionText">—</b></li>
-            <li><span>安装包大小</span><b id="winSizeText">—</b></li>
-            <li><span>安装方式</span><b>NSIS 一键覆盖 · 自动升级</b></li>
-          </ul>
-
-          <a class="dl-card-btn solid" id="winDownloadBtn" href="#" rel="noopener">下载 Windows 安装包</a>
-
-          <div class="mirror-links">
-            <span>其他线路：</span>
-            <button type="button" class="mini-link" data-open-platform="win" data-mirror="official">官方</button>
-            <button type="button" class="mini-link" data-open-platform="win" data-mirror="mirror1">加速 A</button>
-            <button type="button" class="mini-link" data-open-platform="win" data-mirror="mirror2">加速 B</button>
-            <button type="button" class="mini-link copy-link" data-copy-platform="win">复制链接</button>
+          <dl class="dl-meta">
+            <div><dt>版本</dt><dd id="winVersionText">—</dd></div>
+            <div><dt>大小</dt><dd id="winSizeText">—</dd></div>
+            <div><dt>后续升级</dt><dd>应用内一键更新</dd></div>
+          </dl>
+          <a class="card-btn primary-dark" id="winDownloadBtn" href="#" rel="noopener">下载 Windows 版</a>
+          <div class="alt-links">
+            <button type="button" class="text-btn" data-open-platform="win" data-mirror="mirror1">加速线路 1</button>
+            <button type="button" class="text-btn" data-open-platform="win" data-mirror="mirror2">加速线路 2</button>
+            <button type="button" class="text-btn" data-copy-platform="win">复制链接</button>
           </div>
-
-          <details class="hash-details">
-            <summary>查看 SHA-256 校验值</summary>
-            <code class="hash-code" id="winHashText">—</code>
-          </details>
         </article>
 
-        <!-- Android -->
-        <article class="dl-card spotlight reveal" id="androidCard">
-          <div class="dl-card-top">
-            <div class="os-emblem android-emblem">
-              <svg viewBox="0 0 24 24" width="30" height="30" fill="currentColor"><path d="M7.2 16.5h9.6v-7H7.2v7zm10.8-8.5a.9.9 0 0 1 .9.9v4.6a.9.9 0 0 1-1.8 0V8.9a.9.9 0 0 1 .9-.9zm-12 0a.9.9 0 0 1 .9.9v4.6a.9.9 0 0 1-1.8 0V8.9a.9.9 0 0 1 .9-.9zM15.6 6.4l1.1-1.1a.3.3 0 0 0-.4-.4l-1.2 1.2a6 6 0 0 0-5.8 0L8.1 4.9a.3.3 0 0 0-.4.4l1.1 1.1a5.5 5.5 0 0 0-2.8 4.8h9.9a5.5 5.5 0 0 0-2.3-4.8zM9.4 7.7a.5.5 0 1 1 0-1 .5.5 0 0 1 0 1zm5.2 0a.5.5 0 1 1 0-1 .5.5 0 0 1 0 1zM7.2 17h9.6v.8a1 1 0 0 1-1 1H8.2a1 1 0 0 1-1-1V17z"/></svg>
+        <article class="dl-card" id="androidCard">
+          <div class="dl-card-head">
+            <div class="os-icon android" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor"><path d="M7.2 16.5h9.6v-7H7.2v7zm10.8-8.5a.9.9 0 0 1 .9.9v4.6a.9.9 0 0 1-1.8 0V8.9a.9.9 0 0 1 .9-.9zm-12 0a.9.9 0 0 1 .9.9v4.6a.9.9 0 0 1-1.8 0V8.9a.9.9 0 0 1 .9-.9zM15.6 6.4l1.1-1.1a.3.3 0 0 0-.4-.4l-1.2 1.2a6 6 0 0 0-5.8 0L8.1 4.9a.3.3 0 0 0-.4.4l1.1 1.1a5.5 5.5 0 0 0-2.8 4.8h9.9a5.5 5.5 0 0 0-2.3-4.8zM9.4 7.7a.5.5 0 1 1 0-1 .5.5 0 0 1 0 1zm5.2 0a.5.5 0 1 1 0-1 .5.5 0 0 1 0 1zM7.2 17h9.6v.8a1 1 0 0 1-1 1H8.2a1 1 0 0 1-1-1V17z"/></svg>
             </div>
-            <div class="dl-card-meta">
+            <div>
               <h3>Android 手机版</h3>
-              <p>Android 10+ · arm64-v8a · 远程 + 本地双模式</p>
+              <p>Android 10 及以上</p>
             </div>
-            <span class="rec-tag" data-rec="android" hidden>为你推荐</span>
           </div>
-
-          <ul class="dl-spec-list">
-            <li><span>版本</span><b id="androidVersionText">—</b></li>
-            <li><span>安装包大小</span><b id="androidSizeText">—</b></li>
-            <li><span>签名指纹</span><b>官方固定证书（SHA-256 已验）</b></li>
-          </ul>
-
-          <a class="dl-card-btn solid" id="androidDownloadBtn" href="#" rel="noopener">下载 Android APK</a>
-
-          <div class="mirror-links">
-            <span>其他线路：</span>
-            <button type="button" class="mini-link" data-open-platform="android" data-mirror="official">官方</button>
-            <button type="button" class="mini-link" data-open-platform="android" data-mirror="mirror1">加速 A</button>
-            <button type="button" class="mini-link" data-open-platform="android" data-mirror="mirror2">加速 B</button>
-            <button type="button" class="mini-link copy-link" data-copy-platform="android">复制链接</button>
+          <dl class="dl-meta">
+            <div><dt>版本</dt><dd id="androidVersionText">—</dd></div>
+            <div><dt>大小</dt><dd id="androidSizeText">—</dd></div>
+            <div><dt>后续升级</dt><dd>应用内检查与安装</dd></div>
+          </dl>
+          <a class="card-btn primary-dark" id="androidDownloadBtn" href="#" rel="noopener">下载 Android 版</a>
+          <div class="alt-links">
+            <button type="button" class="text-btn" data-open-platform="android" data-mirror="mirror1">加速线路 1</button>
+            <button type="button" class="text-btn" data-open-platform="android" data-mirror="mirror2">加速线路 2</button>
+            <button type="button" class="text-btn" data-copy-platform="android">复制链接</button>
           </div>
-
-          <details class="hash-details">
-            <summary>查看 SHA-256 校验值</summary>
-            <code class="hash-code" id="androidHashText">—</code>
-          </details>
         </article>
 
-        <!-- QR handoff card -->
-        <aside class="dl-card qr-card spotlight reveal" aria-label="扫码手机互传">
-          <div class="qr-wrap" id="qrCodeBox" aria-live="polite"></div>
-          <h3>手机扫码，直接带走</h3>
-          <p id="qrHintText">用手机相机或微信扫一扫，直接把当前线路的安装包链接发到手机上下载。</p>
+        <aside class="dl-card qr-card" aria-label="扫码下载">
+          <div class="qr-box" id="qrCodeBox"></div>
+          <h3>手机扫码下载</h3>
+          <p id="qrHintText">用手机相机或微信扫一扫，将下载链接发送到手机。</p>
           <div class="qr-tabs">
-            <button type="button" class="qr-tab active" data-qr-mode="apk" type="button">APK 直链</button>
-            <button type="button" class="qr-tab" data-qr-mode="site" type="button">本页地址</button>
-          </div>
-          <div class="cert-block">
-            <small>Android 官方证书 SHA-256</small>
-            <code id="certShaText">b980ec9e…53ecb67</code>
+            <button type="button" class="qr-tab active" data-qr-mode="apk">安卓安装包</button>
+            <button type="button" class="qr-tab" data-qr-mode="site">本页地址</button>
           </div>
         </aside>
       </div>
+    </section>
 
-      <!-- Install steps filmstrip -->
-      <div class="steps-timeline reveal">
-        <div class="step-item">
-          <div class="step-num">01</div>
+    <section class="section" id="install">
+      <div class="section-head">
+        <h2>安装说明</h2>
+      </div>
+      <div class="install-grid">
+        <div class="install-item">
+          <div class="step-n">01</div>
           <h4>下载安装包</h4>
-          <p>国内网络建议先点「加速 A / B」；下载慢可一键复制链接交给迅雷或 IDM。</p>
+          <p>GitHub 直连较慢时，把下载线路切到「加速线路 1 / 2」，或复制链接用下载工具下载。</p>
         </div>
-        <div class="step-item">
-          <div class="step-num">02</div>
-          <h4>直接覆盖安装</h4>
-          <p>Windows 如弹蓝色 SmartScreen 提示，点「更多信息 → 仍要运行」；安卓如提示未知来源，按系统引导允许一次即可。</p>
+        <div class="install-item">
+          <div class="step-n">02</div>
+          <h4>运行并覆盖安装</h4>
+          <p>Windows 若弹出蓝色 SmartScreen 提示，点「更多信息 → 仍要运行」。覆盖旧版不会删除项目数据。</p>
         </div>
-        <div class="step-item">
-          <div class="step-num">03</div>
-          <h4>三步接入模型</h4>
-          <p>左侧「模型与密钥配置」选平台 → 粘 API Key → 勾选文本与图像模型，立即和 Agent 开聊创作。手机扫码即可遥控。</p>
-        </div>
-      </div>
-    </section>
-
-    <!-- VERIFY LAB -->
-    <section class="section verify" id="verify">
-      <div class="verify-grid">
-        <div class="verify-copy reveal">
-          <div class="eyebrow"><span class="eyebrow-line"></span>ZERO TRUST · LOCAL VERIFY</div>
-          <h2>哪怕走加速镜像，<br />也能证明是原版。</h2>
-          <p>网页上展示的每一个下载地址、文件大小与 SHA-256 哈希，都来自 CI 私钥签名、并在你的浏览器本地完成 Ed25519 验签的更新清单。</p>
-          <p>把下载好的安装包拖进右边的验真舱：<strong>文件全程只在你的设备内存里流式计算哈希，绝不会上传到任何服务器。</strong></p>
-          <div class="verify-tech">
-            <div><span>签名算法</span><b>Ed25519 + BLAKE2b-512</b></div>
-            <div><span>文件摘要</span><b>SHA-256（4MB 流式分片）</b></div>
-            <div><span>密钥托管</span><b>GitHub Secrets（私钥永不离仓）</b></div>
-          </div>
-        </div>
-
-        <div class="verify-lab spotlight reveal" id="dropZone">
-          <input type="file" id="verifyFileInput" accept=".exe,.apk" hidden />
-          <div class="verify-idle" id="verifyIdle">
-            <div class="drop-icon" aria-hidden="true">
-              <svg viewBox="0 0 48 48" width="44" height="44" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M24 32V12m0 0l-8 8m8-8l8 8" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 30v6a4 4 0 0 0 4 4h24a4 4 0 0 0 4-4v-6" stroke-linecap="round"/></svg>
-            </div>
-            <h3>拖入安装包，立即本地验真</h3>
-            <p>支持 <code>AcmeAIStudio_*_setup.exe</code> 或 <code>*.apk</code></p>
-            <button type="button" class="outline-btn" id="pickVerifyFileBtn">选择本地安装包</button>
-          </div>
-
-          <div class="verify-working" id="verifyWorking" hidden>
-            <div class="progress-ring-wrap">
-              <svg viewBox="0 0 120 120" width="120" height="120">
-                <circle cx="60" cy="60" r="52" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="6" />
-                <circle id="hashProgressCircle" cx="60" cy="60" r="52" fill="none" stroke="#62c8ff" stroke-width="6" stroke-linecap="round" stroke-dasharray="326.7" stroke-dashoffset="326.7" transform="rotate(-90 60 60)" />
-              </svg>
-              <b id="hashPercentText">0%</b>
-            </div>
-            <h3 id="verifyFileName">正在读取文件…</h3>
-            <p class="muted" id="verifyStatusText">流式计算 SHA-256 中（文件不会离开你的设备）</p>
-          </div>
-
-          <div class="verify-result" id="verifyResult" hidden>
-            <div class="stamp" id="verifyStamp">
-              <span class="stamp-top" id="stampTop">VERIFIED</span>
-              <span class="stamp-bottom" id="stampBottom">官方原版认证</span>
-            </div>
-            <h3 id="resultFileName">—</h3>
-            <div class="result-meta" id="resultMeta"></div>
-            <div class="result-hash-box"><small>实测 SHA-256</small><code id="resultActualHash">—</code></div>
-            <button type="button" class="outline-btn" id="resetVerifyBtn">验证另一个文件</button>
-          </div>
+        <div class="install-item">
+          <div class="step-n">03</div>
+          <h4>填入 API Key</h4>
+          <p>打开「模型与密钥配置」，选平台、粘贴 Key、勾选要用的模型即可。手机和电脑扫码即可配对。</p>
         </div>
       </div>
     </section>
 
-    <!-- FAQ -->
-    <section class="section faq" id="faq">
-      <div class="section-head reveal">
-        <div class="eyebrow"><span class="eyebrow-line"></span>QUESTIONS</div>
+    <section class="section" id="faq">
+      <div class="section-head">
         <h2>常见问题</h2>
       </div>
-      <div class="faq-list reveal">
+      <div class="faq-list">
         <details class="faq-item" open>
-          <summary>装了 0.2.4 或更早版本，怎么用上自动更新？</summary>
-          <p>在线自动检查、下载与静默覆盖安装是从 0.2.5 开始加入桌面端的（旧版只有手动离线验签）。所以这一次请先在本页下载安装 0.2.5 覆盖一次（保留所有项目数据）。从此以后，以后的新版本只需点击桌面右上角「更新」按钮即可一键升级。安卓端同样从 0.2.5 起支持应用内检查与下载安装。</p>
+          <summary>旧版本能直接在线升级到最新版吗？</summary>
+          <p>0.2.5 开始加入了应用内自动更新。如果你还在用 0.2.4 或更早版本，请先在本页下载安装一次新版覆盖旧版，之后的版本更新直接点 App 里的「更新」按钮即可。</p>
         </details>
         <details class="faq-item">
-          <summary>Windows 下载后提示 SmartScreen 蓝色警告怎么办？</summary>
-          <p>安装包由 CI 在 GitHub 上自动构建，暂未购买商业 OV 代码签名证书，因此首次下载可能触发 Windows SmartScreen 信誉提示。点击「更多信息」→「仍要运行」即可正常安装；你也可以先拖到上方「验真舱」确认 SHA-256 与官方签名清单完全一致。</p>
+          <summary>Windows 提示 SmartScreen 安全警告怎么办？</summary>
+          <p>安装包暂未购买商业代码签名证书，Windows 首次运行可能出现信誉提示。点击「更多信息」，再点「仍要运行」即可继续安装。</p>
         </details>
         <details class="faq-item">
-          <summary>加速镜像安全吗？会不会被篡改安装包？</summary>
-          <p>加速镜像只是传输层代理，本身不可信——这正是我们强制验签的原因：桌面端和手机端在 App 内下载更新时只信内置公钥验证过的 SHA-256，哈希不符直接删除文件；网页端也提供本地拖入验真工具；安卓系统还会强制校验与已安装 App 相同的签名证书，非官方证书根本无法覆盖安装。</p>
+          <summary>支持哪些模型？视频生成支持哪些渠道？</summary>
+          <p>对话助手支持 OpenAI 兼容接口的文本模型（DeepSeek、豆包、通义千问、智谱 GLM、Kimi、GPT 等），火山方舟 ep- 接入点也可以直接填写。生图支持已接入的各平台图像模型；电脑后台视频任务支持火山方舟与 xAI 协议，手机本地模式额外支持阿里百炼与智谱视频。</p>
         </details>
         <details class="faq-item">
-          <summary>文本模型选哪家？视频生成支持哪些渠道？</summary>
-          <p>对话大脑支持任何 OpenAI 兼容文本模型（DeepSeek、豆包 Seed、通义千问 Qwen、智谱 GLM、Kimi、GPT、硅基流动等），火山方舟的 <code>ep-xxx</code> 推理接入点也可以直接填。生图支持所有已配置的图像模型；电脑端后台视频生成目前支持火山方舟（ark_video）与 xAI（xai_video）协议，手机本地模式另支持百炼与智谱视频。</p>
-        </details>
-        <details class="faq-item">
-          <summary>手机远程控制电脑必须同一局域网吗？</summary>
-          <p>不必须。同一 Wi-Fi 下可直接局域网连接；异地网络下，电脑「手机配对」二维码内置 P2P 直连密钥，手机优先通过 WebRTC 打洞直连你的电脑，打洞失败或断线会自动回退到 AES-256-GCM 端到端加密的 WSS 中继，顶栏实时显示当前链路。</p>
+          <summary>手机远程连接电脑需要在同一个局域网吗？</summary>
+          <p>不需要。手机和电脑通过配对码连接后，会自动尝试 P2P 直连；如果当前网络打洞失败，会自动切换到加密中继转发，顶栏可以看到当前连接方式。</p>
         </details>
       </div>
     </section>
@@ -430,14 +273,10 @@
 
   <footer class="footer">
     <div class="footer-inner">
-      <div class="footer-brand">
-        <b>Acme AI Studio</b>
-        <span>为创作者打造的 AI 影视制片厂 · 让一个故事自己长成电影</span>
-      </div>
+      <span>© Acme AI Studio</span>
       <div class="footer-links">
-        <a href="https://github.com/ChuqiCloud/Acme-Ai-Studio" target="_blank" rel="noreferrer">GitHub 仓库</a>
-        <a href="https://github.com/ChuqiCloud/Acme-Ai-Studio/releases" target="_blank" rel="noreferrer">全部历史版本</a>
-        <a href="./latest/update-manifest.json" target="_blank" rel="noreferrer">签名更新清单</a>
+        <a href="https://github.com/ChuqiCloud/Acme-Ai-Studio" target="_blank" rel="noreferrer">GitHub</a>
+        <a href="https://github.com/ChuqiCloud/Acme-Ai-Studio/releases" target="_blank" rel="noreferrer">历史版本</a>
       </div>
     </div>
   </footer>
@@ -446,6 +285,7 @@
 
   <script src="./assets/minisign-web.js"></script>
   <script src="./assets/qr.js"></script>
+  <script src="./assets/lobehub-icons.js"></script>
   <script src="./assets/site-config.js"></script>
   <script src="./assets/site.js"></script>
 </body>
