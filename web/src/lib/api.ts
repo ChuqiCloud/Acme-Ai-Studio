@@ -477,7 +477,7 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
 
   async submitVideoGeneration(projectId: string, input: {
     prompt: string; channelId?: string; modelId?: string; modelVersion?: string; region?: string;
-    durationSeconds?: number; shotId?: string; firstFrameMediaId?: string; clientRequestId?: string;
+    durationSeconds?: number; ratio?: string; shotId?: string; firstFrameMediaId?: string; clientRequestId?: string;
   }): Promise<{ job: { id: string; state: string }; replayed: boolean }> {
     return request<{ job: { id: string; state: string }; replayed: boolean }>('/v1/projects/' + projectId + '/video-generations', { method: 'POST', body: input });
   },

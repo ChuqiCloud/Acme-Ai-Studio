@@ -15,6 +15,7 @@ import { requireProjectPermission } from './projects.js';
 import { resolveRouteCapability, getChannel } from './channels.js';
 import { enqueueJob, type JobRecord } from './jobs.js';
 import { assertChannelAllowedForProject, resolveVideoJobMedia } from './agent-harness.js';
+import { resolveVideoRatio } from './video-ratio.js';
 
 export interface VideoModelRouteOption {
   routeId: string;
@@ -237,6 +238,8 @@ export interface SubmitVideoTakeInput {
   modelVersion?: string;
   region?: string;
   durationSeconds?: number;
+  ratio?: string;
+  aspectRatio?: string;
   shotId?: string;
   firstFrameMediaId?: string;
   clientRequestId?: string;
@@ -308,12 +311,15 @@ export async function submitVideoTake(
   if (ch.status !== 'active') throw new DomainError('CONFLICT', '该视频渠道当前已停用');
   await assertChannelAllowedForProject(db, projectId, picked.channelId);
 
+  const projAspectRow = await db.query<{ aspect: string | null }>('SELECT aspect FROM project WHERE id = ?', [projectId]).catch(() => ({ rows: [] as Array<{ aspect: string | null }> }));
+  const ratio = resolveVideoRatio(input.ratio ?? input.aspectRatio, projAspectRow.rows[0]?.aspect);
   const payload: Record<string, unknown> = {
     model: picked.modelId,
     modelVersion: picked.modelVersion,
     operation,
     prompt,
     durationSeconds,
+    ratio,
     routeId: picked.modelId + ':' + picked.modelVersion + ':' + operation,
     source: 'page',
     ...(shotId ? { shotId } : {}),

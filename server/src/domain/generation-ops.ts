@@ -7,6 +7,7 @@ import { forceCancelJobLocal, getJobRecord, enqueueJob, nudgeJobsDueNow, notifyW
 import { getImageGeneration, listImageGenerations } from './image-generation.js';
 import { readGenerationStatus } from './agent-harness.js';
 import { runPaidGeneration } from './agent-actions.js';
+import { normalizeVideoRatio } from './video-ratio.js';
 import { settleBatchNodeForJob } from './batch-run.js';
 import { createVideoAdapter } from '../adapters/video.js';
 import type { MediaStore } from '../media/store.js';
@@ -390,12 +391,29 @@ export async function retryGenerationTargets(
       });
       return { retried: true, kind: 'video', jobId: localRetried.jobId, actionIds };
     }
+    // Legacy video jobs enqueued before ratio support have no payload.ratio (which defaulted to
+    // adaptive 4:7 on H3). Backfill from linked action args or project.aspect on retry.
+    const retryPayload: Record<string, unknown> = { ...job.payload };
+    const isVideoPayload = job.kind.startsWith('video.') || (typeof retryPayload.operation === 'string' && retryPayload.operation.startsWith('video.'));
+    if (isVideoPayload && !normalizeVideoRatio(retryPayload.ratio) && !normalizeVideoRatio(retryPayload.aspectRatio)) {
+      const linkedActionIds = await findActionIdsByTargets(db, projectId, [], [jobId]).catch(() => [] as string[]);
+      if (linkedActionIds.length > 0) {
+        const aRows = await db.query<{ args_json: unknown }>('SELECT args_json FROM agent_action_request WHERE id = ? LIMIT 1', [linkedActionIds[0]]).catch(() => ({ rows: [] as Array<{ args_json: unknown }> }));
+        const aArgs = aRows.rows[0] ? parseRecord(aRows.rows[0].args_json) : {};
+        const fromArgs = normalizeVideoRatio(aArgs.ratio ?? aArgs.aspectRatio);
+        if (fromArgs) retryPayload.ratio = fromArgs;
+      }
+      if (!normalizeVideoRatio(retryPayload.ratio)) {
+        const pRows = await db.query<{ aspect: string | null }>('SELECT aspect FROM project WHERE id = ? LIMIT 1', [projectId]).catch(() => ({ rows: [] as Array<{ aspect: string | null }> }));
+        retryPayload.ratio = normalizeVideoRatio(pRows.rows[0]?.aspect) ?? '16:9';
+      }
+    }
     const enq = await enqueueJob(db, {
       projectId,
       kind: job.kind,
       idempotencyKey: 'retry-' + jobId.slice(0, 16) + '-' + Date.now().toString(36) + '-' + randomUUID().slice(0, 4),
       ...(job.channelId ? { channelId: job.channelId } : {}),
-      payload: job.payload,
+      payload: retryPayload,
     });
     notifyWorkerWake();
     await nudgeJobsDueNow(db, { jobIds: [enq.job.id], minAgeMs: 0 }).catch(() => []);

@@ -3,6 +3,7 @@ import type { Database } from '../db/database.js';
 import type { SecretBox } from '../secrets.js';
 import { readActiveChannelCredential } from '../domain/channels.js';
 import { joinVersionedUrl, normalizeChannelBaseUrl } from './base-url.js';
+import { resolveVideoRatio, withArkRatioPrompt } from '../domain/video-ratio.js';
 import type { AdapterJobContext, CancelOutcome, CollectOutcome, PollOutcome, SubmitOutcome, VendorAdapter } from '../domain/worker.js';
 
 /**
@@ -228,9 +229,16 @@ export function createGrokVideoAdapter(options: VideoAdapterOptions): VendorAdap
     async submit(job): Promise<SubmitOutcome> {
       const { baseUrl, secret } = await channelContext(options, { jobId: job.id, channelId: job.channelId ?? null, payload: job.payload });
       const payload = job.payload;
+      // Upstream H3 / Grok-compatible gateways read structured `ratio` only (never prompt text).
+      // Never send `aspect_ratio` alongside `ratio`: TokenFree rejects mismatched pairs.
       const body: Record<string, unknown> = {
         model: String(payload.model ?? 'grok-imagine-video'),
         prompt: String(payload.prompt ?? ''),
+        ratio: resolveVideoRatio(
+          payload.ratio ?? payload.aspectRatio ?? payload.aspect_ratio,
+          payload.projectAspect,
+        ),
+        ...(typeof payload.resolution === 'string' && payload.resolution.trim() ? { resolution: payload.resolution.trim() } : {}),
         ...(payload.durationSeconds === undefined ? {} : { duration: payload.durationSeconds }),
         ...(function () {
           const ff = (typeof payload.resolvedFirstFrameUrl === 'string' && payload.resolvedFirstFrameUrl.length > 0 ? payload.resolvedFirstFrameUrl : null)
@@ -361,7 +369,16 @@ export function createArkVideoAdapter(options: VideoAdapterOptions): VendorAdapt
       const { baseUrl, secret } = await channelContext(options, { jobId: job.id, channelId: job.channelId ?? null, payload: job.payload });
       const payload = job.payload;
       const content: Array<Record<string, unknown>> = [];
-      if (typeof payload.prompt === 'string' && payload.prompt.length > 0) content.push({ type: 'text', text: payload.prompt });
+      // Ark Seedance reads --ratio in the prompt text (native parameter syntax, distinct from the
+      // upstream text-to-image style description). Only append when ratio is provided on the job;
+      // preparePayloadForChannelAdapter fills payload.ratio on every real channel-bound job.
+      const explicitRatio = payload.ratio ?? payload.aspectRatio ?? payload.aspect_ratio;
+      const arkRatio = explicitRatio !== undefined && explicitRatio !== null && String(explicitRatio).trim() !== ''
+        ? resolveVideoRatio(explicitRatio, payload.projectAspect)
+        : null;
+      if (typeof payload.prompt === 'string' && payload.prompt.length > 0) {
+        content.push({ type: 'text', text: arkRatio ? withArkRatioPrompt(payload.prompt, arkRatio) : payload.prompt });
+      }
       const ffUrl = (typeof payload.resolvedFirstFrameUrl === 'string' && payload.resolvedFirstFrameUrl.length > 0 ? payload.resolvedFirstFrameUrl : null)
         ?? (typeof payload.firstFrameUrl === 'string' && payload.firstFrameUrl.length > 0 ? payload.firstFrameUrl : null)
         ?? (typeof payload.firstFrameRef === 'string' && payload.firstFrameRef.length > 0 ? payload.firstFrameRef : null);

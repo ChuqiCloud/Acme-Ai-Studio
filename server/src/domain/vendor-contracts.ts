@@ -248,7 +248,7 @@ function buildProbePayload(operation: string, combo: string, modelId: string, mo
     return null;
   }
   if (operation === 'video.generate' || operation === 'video.firstFrame') {
-    const base: Record<string, unknown> = { model, prompt: '合同测试: 海雾灯塔', durationSeconds: 5 };
+    const base: Record<string, unknown> = { model, prompt: '合同测试: 海雾灯塔', durationSeconds: 5, ratio: '16:9' };
     if (operation === 'video.firstFrame' || combo === 'first_frame') {
       if (combo === 'first_frame' || operation === 'video.firstFrame') return { kind: 'video.generate', payload: { ...base, firstFrameRef: 'https://assets.example.invalid/first-frame.png' } };
     }
@@ -261,7 +261,7 @@ function buildProbePayload(operation: string, combo: string, modelId: string, mo
     }
     return null;
   }
-  if (combo === 'text') return { kind: 'video.generate', payload: { model, prompt: '合同测试: ' + operation } };
+  if (combo === 'text') return { kind: 'video.generate', payload: { model, prompt: '合同测试: ' + operation, ratio: '16:9' } };
   return null;
 }
 

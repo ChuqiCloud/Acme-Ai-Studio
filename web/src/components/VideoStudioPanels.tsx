@@ -13,6 +13,12 @@ import { cutSeconds, cuesInputFromDrafts } from '../lib/timeline';
 import { cueDraftsFromRevision } from '../lib/timeline';
 import { useStudio } from '../state/store';
 
+export const VIDEO_RATIO_OPTIONS = ['16:9', '9:16', '4:3', '3:4', '1:1', '21:9', 'adaptive'] as const;
+const VIDEO_RATIO_LABELS: Record<string, string> = {
+  '16:9': '16:9（横屏）', '9:16': '9:16（竖屏）', '4:3': '4:3（横屏）', '3:4': '3:4（竖屏）',
+  '1:1': '1:1（方形）', '21:9': '21:9（宽银幕）', adaptive: 'adaptive（自适应）',
+};
+
 /** Step progress indicator (排队中 / 提交上游 / 生成中 / 下载成片) with indeterminate motion. */
 export function VideoTakeProgress({ take }: { take: VideoTakeRecord }): JSX.Element {
   const step = take.phase === 'queued' ? 0 : take.state === 'submitting' ? 1 : take.state === 'collecting' ? 3 : 2;
@@ -66,8 +72,21 @@ export function VideoGenerationPanel({
   const [routeId, setRouteId] = useState('');
   const chosenRoute = routes.find((r) => r.routeId === routeId) ?? routes[0];
 
+  const projectQuery = useQuery({
+    queryKey: ['projects'],
+    queryFn: async () => api.projects(),
+  });
+  const projectAspect = useMemo(() => {
+    const found = projectQuery.data?.projects.find((p) => p.id === projectId);
+    const a = found?.aspect ?? '';
+    return (VIDEO_RATIO_OPTIONS as readonly string[]).includes(a) ? a : '16:9';
+  }, [projectQuery.data, projectId]);
+
   const [prompt, setPrompt] = useState('');
   const [durationSeconds, setDurationSeconds] = useState(5);
+  const [ratio, setRatio] = useState<string>('16:9');
+  const [ratioTouched, setRatioTouched] = useState(false);
+  const effectiveRatio = ratioTouched ? ratio : projectAspect;
   const [manualKeyframeMoId, setManualKeyframeMoId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -116,6 +135,7 @@ export function VideoGenerationPanel({
         modelVersion: chosenRoute.modelVersion,
         region: chosenRoute.region,
         durationSeconds,
+        ratio: effectiveRatio,
         ...(shot ? { shotId: shot.shotId } : {}),
         ...(effectiveKfMediaId ? { firstFrameMediaId: effectiveKfMediaId } : {}),
         clientRequestId: 'vs-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7),
@@ -292,11 +312,22 @@ export function VideoGenerationPanel({
                 {[3, 4, 5, 6, 8, 10].map((n) => <option key={n} value={n}>{n} 秒</option>)}
               </select>
             </label>
-            <div className="profield">
-              <span>参考费率</span>
-              <div className="vt-rate-chip">
-                {chosenRoute?.unitAmount !== null && chosenRoute?.unitAmount !== undefined ? `${chosenRoute.unitAmount} 分/${chosenRoute.unit === 'second' ? '秒' : chosenRoute.unit}` : '按渠道计量'}
-              </div>
+            <label className="profield">
+              <span>画幅</span>
+              <select
+                aria-label="视频画幅"
+                data-testid="video-ratio-select"
+                value={effectiveRatio}
+                onChange={(e) => { setRatioTouched(true); setRatio(e.target.value); }}
+              >
+                {VIDEO_RATIO_OPTIONS.map((r) => <option key={r} value={r}>{VIDEO_RATIO_LABELS[r]}</option>)}
+              </select>
+            </label>
+          </div>
+          <div className="profield">
+            <span>参考费率</span>
+            <div className="vt-rate-chip">
+              {chosenRoute?.unitAmount !== null && chosenRoute?.unitAmount !== undefined ? `${chosenRoute.unitAmount} 分/${chosenRoute.unit === 'second' ? '秒' : chosenRoute.unit}` : '按渠道计量'}
             </div>
           </div>
 

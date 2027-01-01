@@ -10,12 +10,12 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.mryunqi.acmeaistudio",
-      "buildNumber": "16",
+      "buildNumber": "17",
       "icon": "./assets/icon.png"
     },
     "android": {
       "package": "com.mryunqi.acmeaistudio",
-      "versionCode": 16,
+      "versionCode": 17,
       "icon": "./assets/icon.png",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",

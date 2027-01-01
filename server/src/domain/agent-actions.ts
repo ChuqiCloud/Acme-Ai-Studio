@@ -42,6 +42,7 @@ import {
 } from './agent-harness.js';
 import { describeImageCapability } from './image-generation.js';
 import { cancelGenerationTargets } from './generation-ops.js';
+import { resolveVideoRatio } from './video-ratio.js';
 
 // ---------------- Tool & Skill documentation catalog ----------------
 
@@ -79,7 +80,7 @@ export const STUDIO_TOOL_CATALOG: StudioToolDoc[] = [
   { name: 'create_asset', title: '创建角色/场景/道具设定', group: 'content_write', billing: 'none', description: '在资产库创建角色（character）、服装（costume）、场景（scene）或道具（prop）资产并写好设定描述与外观属性。', usage: '做角色设定、场景设定时先建资产卡片，再用 generate_image 生成参考图并回填。', example: '{"kind":"character","name":"阿遥","description":"22岁少女，橘色短外套，黑色长发"}' },
   { name: 'bind_asset_media', title: '绑定资产参考图', group: 'content_write', billing: 'none', description: '把已生成的图片 mediaObjectId 绑定为某个资产（角色/场景/道具）的新参考图版本，后续分镜与图生视频可引用。', usage: '给角色或场景生成好参考图后调用它，把图片正式挂到资产上。', example: '{"assetId":"<资产ID>","mediaObjectIds":["<mediaObjectId>"],"label":"角色定妆v1"}' },
   { name: 'generate_image', title: '生成图片（文生图/图生图）', group: 'media_generate', billing: 'vendor_paid', description: '调用已配置的图像模型生成图片（支持纯文生图，或传 referenceMediaIds 走参考图生成）。默认在聊天里生成一张确认卡，用户点「确认生成」后后台立即执行并落盘到项目媒体库。', usage: '提示词要具体（主体+外观+构图+景别+光线+画风+材质）。若项目开启了「自动执行付费生成」则立即执行。', example: '{"prompt":"橘色短外套少女站在雨夜霓虹街口，电影感，浅景深","modelId":"doubao-seedream-4-5-251128","candidates":1}' },
-  { name: 'generate_video', title: '生成视频（文生视频/首帧生视频）', group: 'media_generate', billing: 'vendor_paid', description: '调用已配置的视频模型（火山方舟 Seedance / Grok 视频兼容渠道）生成视频，可传 firstFrameMediaId 用首帧图生成。默认先出确认卡。', usage: '建议先用 generate_image 出首帧并确认画面满意后再生视频；提示词写清主体运动、镜头运动和时长。', example: '{"prompt":"镜头缓慢推近，少女抬头看向霓虹灯牌，雨水滴落","modelId":"doubao-seedance-1-5-pro-251215","durationSeconds":5}' },
+  { name: 'generate_video', title: '生成视频（文生视频/首帧生视频）', group: 'media_generate', billing: 'vendor_paid', description: '调用已配置的视频模型（火山方舟 Seedance / Grok 视频兼容渠道）生成视频，可传 firstFrameMediaId 用首帧图生成。画幅必须通过 ratio 参数传入（16:9/9:16/1:1/4:3/3:4/21:9/adaptive），写在提示词文字里上游不生效；不传 ratio 时自动使用项目画幅（无则 16:9）。默认先出确认卡。', usage: '建议先用 generate_image 出首帧并确认画面满意后再生视频；提示词写清主体运动、镜头运动和时长，画幅务必传 ratio 参数（例如 {"ratio":"16:9"}），不要只写在 prompt 文字里。', example: '{"prompt":"镜头缓慢推近，少女抬头看向霓虹灯牌，雨水滴落","modelId":"doubao-seedance-1-5-pro-251215","durationSeconds":5,"ratio":"16:9"}' },
   { name: 'get_agent_self_config', title: '读取 Agent 当前模型与配置（自我认知）', group: 'project_read', billing: 'none', description: '返回当前 Agent 使用的大脑模型 ID、版本、所属渠道与协议、routeId、运行限额、付费确认策略与已启用能力摘要。只读且不含密钥。', usage: '用户问「你是什么模型 / 用的哪个渠道 / 你能配置自己吗」或准备调整模型前调用。', example: '{}' },
   { name: 'list_provider_channels', title: '列出模型渠道与能力', group: 'project_read', billing: 'none', description: '列出实例中已配置的模型渠道（协议、Base URL、区域、内网/外网 zone、状态、是否已加密保存 Key、脱敏尾号提示）及其已启用的模型能力。绝不返回明文 Key。', usage: '配置渠道或启用模型前先用它查看已有 channelId 与能力，避免重复创建。', example: '{"includeCapabilities":true}' },
   { name: 'discover_provider_models', title: '从上游渠道拉取模型列表', group: 'project_read', billing: 'none', description: '管理员工具。使用服务端已加密保存的渠道 API Key 调用上游 /models 接口，返回发现的模型并分类为文本/图像/视频。若渠道尚未保存 Key 返回 needsKey=true。', usage: '传入已有 channelId；若返回 needsKey=true，先调用 configure_provider_channel(needApiKey=true) 让用户在确认卡密码框录入 Key。', example: '{"channelId":"<渠道ID>"}' },
@@ -567,12 +568,15 @@ export async function runPaidGeneration(
       channelId: picked.channelId, modelId: picked.modelId, modelVersion: picked.modelVersion,
       operation, region: picked.region, projectId,
     });
+    const projRow = await db.query<{ aspect: string | null }>('SELECT aspect FROM project WHERE id = ?', [projectId]).catch(() => ({ rows: [] as Array<{ aspect: string | null }> }));
+    const ratio = resolveVideoRatio(rawArgs.ratio ?? rawArgs.aspectRatio ?? rawArgs.aspect_ratio, projRow.rows[0]?.aspect);
     const payload: Record<string, unknown> = {
       model: picked.modelId,
       modelVersion: picked.modelVersion,
       operation,
       prompt,
       durationSeconds,
+      ratio,
       routeId,
       ...(firstFrameMediaId ? { firstFrameRef: firstFrameMediaId } : {}),
       ...(strOf(rawArgs.shotId, 100) ? { shotId: strOf(rawArgs.shotId, 100) } : {}),
@@ -588,8 +592,8 @@ export async function runPaidGeneration(
     });
     return {
       submitted: true, kind: 'video', jobId: enq.job.id, state: enq.job.state,
-      modelId: picked.modelId, channelId: picked.channelId, operation, durationSeconds,
-      message: '已提交视频生成任务（' + durationSeconds + ' 秒）到电脑后台执行，完成后自动保存到项目媒体库并支持放进粗剪时间线。可用 check_generation_status(jobId) 查询进度。',
+      modelId: picked.modelId, channelId: picked.channelId, operation, durationSeconds, ratio,
+      message: '已提交视频生成任务（画幅 ' + ratio + '，' + durationSeconds + ' 秒）到电脑后台执行，完成后自动保存到项目媒体库并支持放进粗剪时间线。可用 check_generation_status(jobId) 查询进度。',
     };
   }
   throw new DomainError('VALIDATION_FAILED', '不是付费生成工具: ' + toolName);
@@ -644,7 +648,9 @@ export function describePaidAction(toolName: string, args: Record<string, unknow
   const modelText = strOf(args.modelId, 120) ? '模型：' + strOf(args.modelId, 120) : '自动选用当前已启用的模型';
   if (toolName === 'generate_video') {
     const secs = posInt(args.durationSeconds, 5);
-    return { title: '生成视频 · ' + secs + ' 秒', summary: modelText + (args.firstFrameMediaId ? '（首帧生视频）' : '（文生视频）') + '\n提示词：' + String(args.prompt ?? '').slice(0, 220) };
+    const explicitRatio = strOf(args.ratio, 16) || strOf(args.aspectRatio, 16);
+    const ratioText = explicitRatio ? explicitRatio : '项目默认画幅';
+    return { title: '生成视频 · ' + ratioText + ' · ' + secs + ' 秒', summary: modelText + (args.firstFrameMediaId ? '（首帧生视频）' : '（文生视频）') + '\n画幅：' + ratioText + '\n提示词：' + String(args.prompt ?? '').slice(0, 220) };
   }
   const n = Math.min(4, Math.max(1, posInt(args.candidates, 1)));
   return { title: '生成图片 · ' + n + ' 张', summary: modelText + (Array.isArray(args.referenceMediaIds) && args.referenceMediaIds.length ? '（参考图生成）' : '（文生图）') + '\n提示词：' + String(args.prompt ?? '').slice(0, 220) };
@@ -654,8 +660,19 @@ export async function createActionRequest(
   db: Database,
   input: { conversationId: string; projectId: string; turnId?: string | null; actorUserId: string; toolName: string; args: Record<string, unknown> },
 ): Promise<ActionRequestRecord> {
-  const { title, summary } = describePaidAction(input.toolName, input.args);
   const safeArgs = stripSensitiveArgs(input.args);
+  if (input.toolName === 'generate_video') {
+    const explicit = safeArgs.ratio ?? safeArgs.aspectRatio;
+    if (explicit === undefined || explicit === null || String(explicit).trim() === '') {
+      const p = await db.query<{ aspect: string | null }>('SELECT aspect FROM project WHERE id = ?', [input.projectId])
+        .catch(() => ({ rows: [] as Array<{ aspect: string | null }> }));
+      const fallback = typeof p.rows[0]?.aspect === 'string' && p.rows[0]!.aspect.trim() ? p.rows[0]!.aspect.trim() : '16:9';
+      safeArgs.ratio = fallback;
+    } else if (safeArgs.ratio === undefined || String(safeArgs.ratio).trim() === '') {
+      safeArgs.ratio = String(explicit);
+    }
+  }
+  const { title, summary } = describePaidAction(input.toolName, safeArgs);
   const id = randomUUID();
   const nowIso = new Date().toISOString();
   await db.query(

@@ -4,6 +4,7 @@ import type { MediaStore } from '../media/store.js';
 import { DomainError } from './errors.js';
 import { resolveCharacterVoiceMediaIds } from './audio-track.js';
 import { resolveModelProfile } from './model-profiles.js';
+import { resolveVideoRatio } from './video-ratio.js';
 
 /**
  * Vendor media transfer (P0-05 preview hardening).
@@ -158,7 +159,22 @@ export async function preparePayloadForChannelAdapter(
   const isRealVideoProtocol = channelProtocol === 'xai_video' || channelProtocol === 'ark_video';
   const isVideoOp = typeof payload.operation === 'string' ? payload.operation.startsWith('video.') : (job.payload.kind === 'video');
   if (!isRealVideoProtocol) return payload;
-  if (!needsFirstFrame && !needsLastFrame && !(isVideoOp && (payload.shotId || payload.characterAssetIds || payload.voiceMediaObjectIds || payload.modelProfile || payload.modelKind))) return payload;
+
+  // Guarantee structured ratio on every job reaching a real video adapter (including legacy jobs
+  // enqueued before ratio was persisted and plain text-to-video jobs that skip media resolution).
+  let projectAspect: string | null = null;
+  if (payload.ratio === undefined && payload.aspectRatio === undefined && payload.aspect_ratio === undefined) {
+    const ar = await db.query<{ aspect: string | null }>(
+      'SELECT p.aspect AS aspect FROM job j JOIN project p ON p.id = j.project_id WHERE j.id = ?',
+      [job.id],
+    ).catch(() => ({ rows: [] as Array<{ aspect: string | null }> }));
+    projectAspect = ar.rows[0]?.aspect ?? null;
+  }
+  const effectiveRatio = resolveVideoRatio(payload.ratio ?? payload.aspectRatio ?? payload.aspect_ratio, projectAspect);
+
+  if (!needsFirstFrame && !needsLastFrame && !(isVideoOp && (payload.shotId || payload.characterAssetIds || payload.voiceMediaObjectIds || payload.modelProfile || payload.modelKind))) {
+    return { ...payload, ratio: effectiveRatio };
+  }
 
   const projRow = (await db.query<{ project_id: string }>('SELECT project_id FROM job WHERE id = ?', [job.id])).rows[0];
   const projectId = projRow?.project_id ?? '';
@@ -192,7 +208,7 @@ export async function preparePayloadForChannelAdapter(
   const voiceRefs = isVideoOp && voiceEnabled
     ? await resolveCharacterVoiceMediaIds(db, projectId, payload, channelZone)
     : [];
-  const out: Record<string, unknown> = { ...payload };
+  const out: Record<string, unknown> = { ...payload, ratio: effectiveRatio };
 
   if (needsFirstFrame) {
     const resolved = await resolveVendorMediaUrl(db, mediaStore, String(payload.firstFrameRef), {

@@ -8,6 +8,7 @@ import { buildBatchNodes } from './batch-confirm.js';
 import { verifyFrozenQuoteDispatch } from './dispatch.js';
 import { enqueueJobWithin } from './jobs.js';
 import { unitPrompt } from './prompt-builder.js';
+import { normalizeVideoRatio } from './video-ratio.js';
 
 /**
  * P2-07 batch dispatch, progress, partial success and cancellation.
@@ -463,6 +464,8 @@ async function syncBatch(
         model_id: row.model_id,
       });
     }
+    const projectAspectRow = await tx.query<{ aspect: string | null }>('SELECT aspect FROM project WHERE id = ?', [projectId]).catch(() => ({ rows: [] as Array<{ aspect: string | null }> }));
+    const batchVideoRatio = normalizeVideoRatio(projectAspectRow.rows[0]?.aspect) ?? '16:9';
     // Frozen pricing per node from quote time (never re-reads the live rate card).
     const nodePricing = new Map<string, { unit: string; unit_amount: number | string; minimum_charge: number | string; rate_version: string; currency: string; units_per_job: number | string; model_id: string }>();
     const npRows = await tx.query<{ node_key: string; unit: string; unit_amount: number | string; minimum_charge: number | string; rate_version: string; currency: string; units_per_job: number | string; model_id: string }>(
@@ -512,7 +515,7 @@ async function syncBatch(
             kind: isImage ? 'image' : isVideo ? 'video' : 'local',
             shotId: node.shot_id,
             maxStepAmount: Number(node.max_step_amount),
-            ...(isVideo ? { durationSeconds: Math.max(1, Math.trunc(Number(nodePricing.get(node.node_key)?.units_per_job ?? quantity))) } : {}),
+            ...(isVideo ? { durationSeconds: Math.max(1, Math.trunc(Number(nodePricing.get(node.node_key)?.units_per_job ?? quantity))), ratio: batchVideoRatio } : {}),
             // The first frame is the only image a video route receives, and it is fixed to the
             // artifact the frozen board node produced.
             ...(firstFrame === null ? {} : { firstFrameRef: firstFrame.ref, firstFrameChecksum: firstFrame.checksum, firstFrameArtifactId: firstFrame.artifactId }),

@@ -49,6 +49,7 @@ export function registerVideoWorkspaceRoutes(app: FastifyInstance, database: Dat
       ...(typeof body.modelVersion === 'string' ? { modelVersion: body.modelVersion } : {}),
       ...(typeof body.region === 'string' ? { region: body.region } : {}),
       ...(body.durationSeconds !== undefined ? { durationSeconds: Number(body.durationSeconds) } : {}),
+      ...(typeof (body.ratio ?? body.aspectRatio) === 'string' ? { ratio: String(body.ratio ?? body.aspectRatio) } : {}),
       ...(typeof body.shotId === 'string' ? { shotId: body.shotId } : {}),
       ...(typeof body.firstFrameMediaId === 'string' ? { firstFrameMediaId: body.firstFrameMediaId } : {}),
       ...(typeof body.clientRequestId === 'string' ? { clientRequestId: body.clientRequestId } : {}),
