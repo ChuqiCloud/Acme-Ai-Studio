@@ -709,6 +709,7 @@ export async function createTurn(
     text: string;
     contextVersion?: number;
     previousPlanId?: string | null;
+    attachments?: Array<{ fileId: string; name: string; contentType: string; byteSize: number; kind: string }>;
     now?: Date;
   },
 ): Promise<{ turn: TurnRecord; replayed: boolean; conversation: ConversationRecord }> {
@@ -716,6 +717,7 @@ export async function createTurn(
   if (input.clientMessageId.length > 200) throw new DomainError('VALIDATION_FAILED', 'clientMessageId is too long');
   if (!nonEmpty(input.text)) throw new DomainError('VALIDATION_FAILED', 'text is required');
   if (input.text.length > 32000) throw new DomainError('VALIDATION_FAILED', 'text is too long');
+  const attachmentsJson = JSON.stringify(Array.isArray(input.attachments) ? input.attachments.slice(0, 10) : []);
   const { conversation } = await requireConversationAccess(db, actor, input.conversationId, 'content_write');
   if (conversation.status !== 'active') {
     throw new DomainError('CONFLICT', 'conversation is archived', { code: 'CONVERSATION_ARCHIVED', conversationId: conversation.id });
@@ -731,11 +733,11 @@ export async function createTurn(
     const nowIso = (input.now ?? new Date()).toISOString();
     const turnId = randomUUID();
     await tx.query(
-      'INSERT INTO conversation_turn (id, conversation_id, project_id, actor_user_id, client_message_id, text, context_version, previous_plan_id, status, skill_id, operation, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO conversation_turn (id, conversation_id, project_id, actor_user_id, client_message_id, text, context_version, previous_plan_id, status, skill_id, operation, attachments_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       [
         turnId, input.conversationId, conversation.projectId, actor.userId, input.clientMessageId, input.text,
         input.contextVersion ?? conversation.contextVersion, input.previousPlanId ?? conversation.lastPlanId, 'queued',
-        AGENT_SKILL_ID, AGENT_OPERATION, nowIso,
+        AGENT_SKILL_ID, AGENT_OPERATION, attachmentsJson, nowIso,
       ],
     );
     const row = await tx.query<TurnRow>('SELECT * FROM conversation_turn WHERE id = ?', [turnId]);
@@ -781,6 +783,7 @@ export async function supersedeAndCreateTurn(
     turnId: string;
     text?: string;
     clientMessageId: string;
+    attachments?: Array<{ fileId: string; name: string; contentType: string; byteSize: number; kind: string }>;
     now?: Date;
   },
 ): Promise<SupersedeTurnResult> {
@@ -829,11 +832,19 @@ export async function supersedeAndCreateTurn(
     );
     const supersededMessageCount = toNumber(msgCountRow.rows[0]?.n ?? 0);
     const turnId = randomUUID();
+    let inheritedAtt = '[]';
+    if (input.attachments && input.attachments.length > 0) inheritedAtt = JSON.stringify(input.attachments.slice(0, 10));
+    else {
+      const origAtt = await tx.query<{ attachments_json?: unknown }>('SELECT attachments_json FROM conversation_turn WHERE id = ?', [input.turnId]);
+      const v = origAtt.rows[0]?.attachments_json;
+      if (typeof v === 'string' && v && v !== '[]') inheritedAtt = v;
+      else if (Array.isArray(v) && v.length > 0) inheritedAtt = JSON.stringify(v);
+    }
     await tx.query(
-      'INSERT INTO conversation_turn (id, conversation_id, project_id, actor_user_id, client_message_id, text, context_version, previous_plan_id, status, skill_id, operation, retry_of_turn_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO conversation_turn (id, conversation_id, project_id, actor_user_id, client_message_id, text, context_version, previous_plan_id, status, skill_id, operation, retry_of_turn_id, attachments_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       [
         turnId, input.conversationId, conversation.projectId, actor.userId, input.clientMessageId, effectiveText,
-        conversation.contextVersion, conversation.lastPlanId, 'queued', AGENT_SKILL_ID, AGENT_OPERATION, input.turnId, nowIso,
+        conversation.contextVersion, conversation.lastPlanId, 'queued', AGENT_SKILL_ID, AGENT_OPERATION, input.turnId, inheritedAtt, nowIso,
       ],
     );
     const created = await tx.query<TurnRow>('SELECT * FROM conversation_turn WHERE id = ?', [turnId]);
@@ -989,12 +1000,20 @@ export async function listMessages(
   db: DbExecutor,
   conversationId: string,
   limit = 100,
-  options: { includeSuperseded?: boolean } = {},
+  options: { includeSuperseded?: boolean; window?: 'first' | 'latest' } = {},
 ): Promise<MessageRecord[]> {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) throw new DomainError('VALIDATION_FAILED', 'limit must be an integer between 1 and 500');
   const activeFilter = options.includeSuperseded
     ? ''
     : ' AND (turn_id IS NULL OR turn_id IN (SELECT id FROM conversation_turn WHERE conversation_id = ? AND superseded_at IS NULL))';
+  // window='latest' (used by the chat UI) returns the newest `limit` messages, still ordered oldest->newest
+  // so rendering the array directly lands the newest message at the bottom instead of dropping recent history.
+  if (options.window === 'latest') {
+    const innerParams = options.includeSuperseded ? [conversationId, limit] : [conversationId, conversationId, limit];
+    const inner = 'SELECT * FROM conversation_message WHERE conversation_id = ?' + activeFilter + ' ORDER BY seq DESC LIMIT ?';
+    const rows = await db.query<MessageRow>('SELECT * FROM (' + inner + ') AS recent_messages ORDER BY seq ASC', innerParams);
+    return rows.rows.map(mapMessage);
+  }
   const params: unknown[] = options.includeSuperseded ? [conversationId, limit] : [conversationId, conversationId, limit];
   const rows = await db.query<MessageRow>('SELECT * FROM conversation_message WHERE conversation_id = ?' + activeFilter + ' ORDER BY seq ASC LIMIT ?', params);
   return rows.rows.map(mapMessage);

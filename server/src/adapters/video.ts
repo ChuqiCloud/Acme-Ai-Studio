@@ -35,15 +35,47 @@ async function readJson(response: Response): Promise<Record<string, unknown>> {
   }
 }
 
-function nestedError(body: Record<string, unknown>): { code: string; message: string } {
+function nestedError(body: Record<string, unknown>, status?: number): { code: string; message: string } {
   const err = body.error;
   if (err && typeof err === 'object') {
-    const e = err as { code?: unknown; message?: unknown; code_name?: unknown };
-    const code = typeof e.code === 'string' ? e.code : typeof e.code_name === 'string' ? e.code_name : 'VENDOR_ERROR';
-    return { code, message: typeof e.message === 'string' ? e.message : 'vendor returned an error' };
+    const e = err as { code?: unknown; message?: unknown; code_name?: unknown; type?: unknown };
+    const code = typeof e.code === 'string' && e.code ? e.code : typeof e.code_name === 'string' && e.code_name ? e.code_name : 'VENDOR_ERROR';
+    const msg = typeof e.message === 'string' && e.message ? e.message : 'vendor returned an error';
+    return { code: String(code).slice(0, 80), message: msg.slice(0, 400) };
   }
-  if (typeof err === 'string' && err.length > 0) return { code: 'VENDOR_ERROR', message: err };
-  return { code: 'VENDOR_ERROR', message: 'vendor returned an error' };
+  if (typeof err === 'string' && err.length > 0) return { code: 'VENDOR_ERROR', message: err.slice(0, 400) };
+  if (typeof body.message === 'string' && body.message.trim()) {
+    return { code: status ? 'HTTP_' + String(status) : 'VENDOR_ERROR', message: body.message.trim().slice(0, 400) };
+  }
+  return { code: status ? 'HTTP_' + String(status) : 'VENDOR_ERROR', message: '上游返回 HTTP ' + String(status ?? '错误') };
+}
+
+export function classifyVideoSubmitError(
+  status: number,
+  parsed: Record<string, unknown>,
+  protocol: 'xai_video' | 'ark_video',
+  retryAfterHintMs?: number,
+): SubmitOutcome {
+  const err = nestedError(parsed, status);
+  const hint = protocol === 'ark_video'
+    ? '（提示：火山方舟原生协议请求的是 /api/v3/contents/generations/tasks；如果这是 TokenFree / OpenAI 兼容中转站，请在「模型配置」把该渠道类型改为「视频生成 · Grok/xAI 兼容（/v1/videos）」后重试）'
+    : '';
+  if (status === 401 || status === 403) {
+    return { kind: 'rejected', code: 'UPSTREAM_AUTH_' + String(status), message: ('上游拒绝访问（HTTP ' + String(status) + '）：' + err.message + '。请检查 API Key 是否有该模型权限，或渠道类型是否选错' + hint).slice(0, 450) };
+  }
+  if (status === 400 || status === 404 || status === 422) {
+    return { kind: 'rejected', code: err.code, message: (err.message + (status === 404 || err.code === 'VENDOR_ERROR' ? hint : '')).slice(0, 450) };
+  }
+  if (status === 429) {
+    return { kind: 'retryable', code: err.code === 'VENDOR_ERROR' ? 'RATE_LIMITED' : err.code, message: err.message, retryAfterMs: retryAfterHintMs ?? 8000 };
+  }
+  if (status === 408 || status === 504) {
+    return { kind: 'unknown', code: err.code, message: err.message };
+  }
+  if (status >= 500) {
+    return { kind: 'retryable', code: err.code, message: err.message };
+  }
+  return { kind: 'rejected', code: err.code, message: (err.message + hint).slice(0, 450) };
 }
 
 function retryAfterMs(response: Response, body: Record<string, unknown>): number | undefined {
@@ -229,27 +261,18 @@ export function createGrokVideoAdapter(options: VideoAdapterOptions): VendorAdap
         return { kind: 'unknown', code: 'SUBMIT_UNKNOWN', message: error instanceof Error ? error.message : String(error) };
       }
       const parsed = await readJson(response);
-      if ((response.status === 200 || response.status === 202) && typeof parsed.request_id === 'string' && parsed.request_id.length > 0) {
-        return { kind: 'accepted', remoteId: parsed.request_id };
+      const acceptedId = typeof parsed.request_id === 'string' && parsed.request_id.length > 0 ? parsed.request_id : (typeof parsed.id === 'string' ? parsed.id : '');
+      if ((response.status === 200 || response.status === 202) && acceptedId.length > 0) {
+        return { kind: 'accepted', remoteId: acceptedId };
       }
-      if (response.status === 429) {
-        const err = nestedError(parsed);
-        const retry = retryAfterMs(response, parsed);
-        return { kind: 'retryable', code: 'RATE_LIMITED', message: err.message, ...(retry === undefined ? {} : { retryAfterMs: retry }) };
+      if (response.status === 400) {
+        const st = typeof parsed.status === 'string' ? parsed.status : '';
+        if (st !== 'pending' && st !== 'queued' && st !== 'running') {
+          return classifyVideoSubmitError(response.status, parsed, 'xai_video', retryAfterMs(response, parsed));
+        }
+        return { kind: 'unknown', code: 'SUBMIT_AMBIGUOUS', message: nestedError(parsed, response.status).message };
       }
-      if (response.status === 400 || response.status === 422) {
-        const err = nestedError(parsed);
-        return { kind: 'rejected', code: err.code, message: err.message };
-      }
-      if (response.status === 504 || response.status === 408) {
-        const err = nestedError(parsed);
-        return { kind: 'unknown', code: err.code, message: err.message };
-      }
-      if (response.status >= 500) {
-        const err = nestedError(parsed);
-        return { kind: 'retryable', code: err.code, message: err.message };
-      }
-      return { kind: 'unknown', code: 'UNEXPECTED_STATUS_' + String(response.status), message: 'unexpected vendor status' };
+      return classifyVideoSubmitError(response.status, parsed, 'xai_video', retryAfterMs(response, parsed));
     },
 
     async poll(remoteId, context): Promise<PollOutcome> {
@@ -301,8 +324,17 @@ export function createArkVideoAdapter(options: VideoAdapterOptions): VendorAdapt
       return { kind: 'running' };
     }
     if (response.status === 410) return { kind: 'expired' };
-    if (response.status === 404) return { kind: 'failed', code: 'REMOTE_NOT_FOUND', message: 'vendor no longer knows this task id' };
-    if (!response.ok) return { kind: 'running' };
+    if (response.status === 404) return { kind: 'failed', code: 'REMOTE_NOT_FOUND', message: '上游找不到该视频任务 ID（REMOTE_NOT_FOUND）' };
+    if (!response.ok) {
+      if (response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429) {
+        const body401 = await readJson(response);
+        const err = nestedError(body401, response.status);
+        return { kind: 'failed', code: err.code, message: ('查询视频进度被拒（HTTP ' + String(response.status) + '）：' + err.message).slice(0, 400) };
+      }
+      const body5 = await readJson(response);
+      const hinted = retryAfterMs(response, body5) ?? (response.status === 429 ? 5000 : 3000);
+      return { kind: 'running', retryAfterMs: hinted };
+    }
     const body = await readJson(response);
     const status = typeof body.status === 'string' ? body.status : '';
     const usage = usageFrom(body);
@@ -373,27 +405,10 @@ export function createArkVideoAdapter(options: VideoAdapterOptions): VendorAdapt
         return { kind: 'unknown', code: 'SUBMIT_UNKNOWN', message: error instanceof Error ? error.message : String(error) };
       }
       const parsed = await readJson(response);
-      if ((response.status === 200 || response.status === 201) && typeof parsed.id === 'string' && parsed.id.length > 0) {
+      if ((response.status === 200 || response.status === 201 || response.status === 202) && typeof parsed.id === 'string' && parsed.id.length > 0) {
         return { kind: 'accepted', remoteId: parsed.id };
       }
-      if (response.status === 429) {
-        const err = nestedError(parsed);
-        const retry = retryAfterMs(response, parsed);
-        return { kind: 'retryable', code: 'RATE_LIMITED', message: err.message, ...(retry === undefined ? {} : { retryAfterMs: retry }) };
-      }
-      if (response.status === 400 || response.status === 422) {
-        const err = nestedError(parsed);
-        return { kind: 'rejected', code: err.code, message: err.message };
-      }
-      if (response.status === 504 || response.status === 408) {
-        const err = nestedError(parsed);
-        return { kind: 'unknown', code: err.code, message: err.message };
-      }
-      if (response.status >= 500) {
-        const err = nestedError(parsed);
-        return { kind: 'retryable', code: err.code, message: err.message };
-      }
-      return { kind: 'unknown', code: 'UNEXPECTED_STATUS_' + String(response.status), message: 'unexpected vendor status' };
+      return classifyVideoSubmitError(response.status, parsed, 'ark_video', retryAfterMs(response, parsed));
     },
 
     async poll(remoteId, context): Promise<PollOutcome> {

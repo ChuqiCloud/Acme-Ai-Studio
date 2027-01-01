@@ -24,8 +24,8 @@ export const CAPABILITY_STATUS_TONE: Record<CapabilityStatus, 'ok' | 'warn' | 'n
 export const CHANNEL_PROTOCOL_LABEL: Record<string, string> = {
   openai_compatible: 'OpenAI 兼容',
   anthropic_compatible: 'Anthropic 兼容',
-  xai_video: 'Grok 视频 (xai_video)',
-  ark_video: 'Seedance / Ark (ark_video)',
+  xai_video: 'Grok/xAI 视频 · /v1/videos',
+  ark_video: '火山方舟原生视频 · /api/v3',
   mock_vendor: 'Mock 供应商',
   runway: 'Runway',
   luma: 'Luma',

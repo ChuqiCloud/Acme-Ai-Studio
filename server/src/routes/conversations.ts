@@ -35,6 +35,11 @@ import { runPlanningTurn } from '../domain/agent.js';
 import { listAgentModelCandidates, selectAgentModel } from '../domain/agent-model-setup.js';
 import { STUDIO_TOOL_CATALOG, TOOL_NAME_LABELS, decideActionRequest, listActionRequests, readSkillDocuments } from '../domain/agent-actions.js';
 import { readGenerationStatus } from '../domain/agent-harness.js';
+import { forceCancelJobLocal, getJobRecord, nudgeJobsDueNow, notifyWorkerWake } from '../domain/jobs.js';
+import { getImageGeneration, listImageGenerations, repairImageCandidates } from '../domain/image-generation.js';
+import { createVideoAdapter } from '../adapters/video.js';
+import { requireProjectPermission } from '../domain/projects.js';
+import { assertAttachmentsInProject, normalizeAttachmentsInput, type ChatAttachmentInput } from '../domain/chat-attachments.js';
 import {
   auditDetailFor,
   getAgentSafety,
@@ -332,14 +337,19 @@ export function registerConversationRoutes(app: FastifyInstance, database: Datab
     const { conversationId } = request.params as { conversationId: string };
     const body = bodyObject(request.body);
     const clientMessageId = requireString(body.clientMessageId, 'clientMessageId');
-    const text = typeof body.text === 'string' ? body.text : (typeof body.content === 'string' ? body.content : null);
-    if (text === null) throw new DomainError('VALIDATION_FAILED', 'text is required');
+    const rawText = typeof body.text === 'string' ? body.text : (typeof body.content === 'string' ? body.content : null);
+    const attachments: ChatAttachmentInput[] = normalizeAttachmentsInput(body.attachments);
+    if (rawText === null && attachments.length === 0) throw new DomainError('VALIDATION_FAILED', 'text is required');
+    const text = (rawText ?? '').trim() || (attachments.length > 0 ? '请查看我附带的 ' + String(attachments.length) + ' 个附件' : '');
+    if (!text) throw new DomainError('VALIDATION_FAILED', 'text is required');
 
     const { conversation } = await requireConversationAccess(database, actor, conversationId, 'content_write');
+    await assertAttachmentsInProject(database, actor, conversation.projectId, attachments);
     const created = await createTurn(database, actor, {
       conversationId,
       clientMessageId,
       text,
+      ...(attachments.length > 0 ? { attachments } : {}),
       ...(typeof body.contextVersion === 'number' ? { contextVersion: body.contextVersion } : {}),
     });
     if (created.replayed) {
@@ -379,7 +389,9 @@ export function registerConversationRoutes(app: FastifyInstance, database: Datab
     const clientMessageId = typeof body.clientMessageId === 'string' && body.clientMessageId.trim().length > 0
       ? body.clientMessageId.trim()
       : 'retry-' + turnId + '-' + Date.now().toString(36);
-    const replaced = await supersedeAndCreateTurn(database, actor, { conversationId, turnId, text, clientMessageId });
+    const bodyAtt = body.attachments !== undefined ? normalizeAttachmentsInput(body.attachments) : undefined;
+    if (bodyAtt && bodyAtt.length > 0) await assertAttachmentsInProject(database, actor, conversation.projectId, bodyAtt);
+    const replaced = await supersedeAndCreateTurn(database, actor, { conversationId, turnId, text, clientMessageId, ...(bodyAtt !== undefined ? { attachments: bodyAtt } : {}) });
     if (replaced.replayed) {
       return { replayed: true, turn: replaced.turn, conversation: replaced.conversation, supersededTurnIds: replaced.supersededTurnIds, supersededMessageCount: replaced.supersededMessageCount };
     }
@@ -404,7 +416,9 @@ export function registerConversationRoutes(app: FastifyInstance, database: Datab
     const { conversation } = await requireConversationAccess(database, actor, conversationId, 'content_write');
     const original = await getTurn(database, turnId);
     if (original.conversationId !== conversationId) throw new DomainError('NOT_FOUND', 'turn not found', { turnId });
-    const replaced = await supersedeAndCreateTurn(database, actor, { conversationId, turnId, text, clientMessageId });
+    const bodyAtt = body.attachments !== undefined ? normalizeAttachmentsInput(body.attachments) : undefined;
+    if (bodyAtt && bodyAtt.length > 0) await assertAttachmentsInProject(database, actor, conversation.projectId, bodyAtt);
+    const replaced = await supersedeAndCreateTurn(database, actor, { conversationId, turnId, text, clientMessageId, ...(bodyAtt !== undefined ? { attachments: bodyAtt } : {}) });
     if (replaced.replayed) {
       return { replayed: true, turn: replaced.turn, conversation: replaced.conversation, supersededTurnIds: replaced.supersededTurnIds, supersededMessageCount: replaced.supersededMessageCount };
     }
@@ -456,8 +470,9 @@ export function registerConversationRoutes(app: FastifyInstance, database: Datab
     const { conversationId } = request.params as { conversationId: string };
     await requireConversationAccess(database, actor, conversationId, 'read');
     const query = request.query as Record<string, unknown>;
-    const limit = optionalInt(query.limit, 'limit') ?? 100;
-    return { messages: await listMessages(database, conversationId, limit) };
+    const limit = optionalInt(query.limit, 'limit') ?? 200;
+    const windowParam = query.window === 'first' ? 'first' : 'latest';
+    return { messages: await listMessages(database, conversationId, limit, { window: windowParam }) };
   });
 
   app.get('/v1/conversations/:conversationId/plans', async (request) => {
@@ -533,7 +548,12 @@ export function registerConversationRoutes(app: FastifyInstance, database: Datab
   app.get('/v1/conversations/:conversationId/actions', async (request) => {
     const actor = requireActor(request);
     const { conversationId } = request.params as { conversationId: string };
-    return { actions: await listActionRequests(database, actor, conversationId) };
+    const q = (request.query ?? {}) as Record<string, unknown>;
+    const limit = typeof q.limit === 'string' ? Number.parseInt(q.limit, 10) : undefined;
+    const actionIds = typeof q.actionIds === 'string' && q.actionIds.trim()
+      ? q.actionIds.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 200)
+      : undefined;
+    return { actions: await listActionRequests(database, actor, conversationId, Number.isFinite(limit) ? limit : 100, actionIds) };
   });
 
   app.post('/v1/conversations/:conversationId/actions/:actionId/decision', async (request) => {
@@ -555,10 +575,135 @@ export function registerConversationRoutes(app: FastifyInstance, database: Datab
     const actor = requireActor(request);
     const { projectId } = request.params as { projectId: string };
     const q = request.query as Record<string, unknown>;
+    const generationId = typeof q.generationId === 'string' && q.generationId ? q.generationId : undefined;
+    const jobId = typeof q.jobId === 'string' && q.jobId ? q.jobId : undefined;
+    // Active wake-up: bring forward jobs that are waiting on backoff and tell the in-process worker loop now.
+    await nudgeJobsDueNow(database, { ...(generationId ? { generationId } : {}), ...(jobId ? { jobIds: [jobId] } : {}), minAgeMs: 2500 }).catch(() => []);
+    notifyWorkerWake();
+    await repairImageCandidates(database, { ...(options.mediaStore ? { mediaStore: options.mediaStore } : {}) }).catch(() => undefined);
     return readGenerationStatus(database, actor, projectId, {
-      ...(typeof q.generationId === 'string' && q.generationId ? { generationId: q.generationId } : {}),
-      ...(typeof q.jobId === 'string' && q.jobId ? { jobId: q.jobId } : {}),
+      ...(generationId ? { generationId } : {}),
+      ...(jobId ? { jobId } : {}),
     });
+  });
+
+  // Unified generation feed (image generations + direct video jobs) for cards & AI tools, with status/error detail.
+  app.get('/v1/projects/:projectId/generations', async (request) => {
+    const actor = requireActor(request);
+    const { projectId } = request.params as { projectId: string };
+    await requireProjectPermission(database, actor, projectId, 'read');
+    const q = request.query as Record<string, unknown>;
+    const limit = Math.min(50, Math.max(1, Number(q.limit) || 20));
+    const gens = await listImageGenerations(database, actor, projectId);
+    const jobs = await database.query<{ id: string; kind: string; state: string; channel_id: string | null; error_code: string | null; error_message: string | null; payload: unknown; created_at: string | Date; updated_at: string | Date }>(
+      "SELECT id, kind, state, channel_id, error_code, error_message, payload, created_at, updated_at FROM job WHERE project_id = ? AND (kind LIKE 'video%' OR (kind LIKE '%video%' AND kind <> 'image.candidate')) ORDER BY created_at DESC LIMIT ?",
+      [projectId, limit],
+    );
+    const imageItems = await Promise.all(gens.slice(0, limit).map(async (g) => {
+      const st = await readGenerationStatus(database, actor, projectId, { generationId: g.id });
+      return { ...st, kind: 'image', createdAt: g.createdAt };
+    }));
+    const videoItems = await Promise.all(jobs.rows.map(async (j) => {
+      const st = await readGenerationStatus(database, actor, projectId, { jobId: j.id });
+      return { ...st, createdAt: j.created_at instanceof Date ? j.created_at.toISOString() : String(j.created_at) };
+    }));
+    const items = [...imageItems, ...videoItems]
+      .sort((a, b) => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')))
+      .slice(0, limit);
+    // Nudge pending items so calling this endpoint also drives the queue forward
+    await nudgeJobsDueNow(database, { minAgeMs: 3000 }).catch(() => []);
+    notifyWorkerWake();
+    return { items, count: items.length };
+  });
+
+  // Retry a failed/cancelled image generation or video job with its original prompt/parameters.
+  app.post('/v1/projects/:projectId/generations/retry', async (request) => {
+    const actor = requireActor(request);
+    const { projectId } = request.params as { projectId: string };
+    await requireProjectPermission(database, actor, projectId, 'content_write');
+    const body = bodyObject(request.body);
+    const generationId = typeof body.generationId === 'string' && body.generationId ? body.generationId : undefined;
+    const jobId = typeof body.jobId === 'string' && body.jobId ? body.jobId : undefined;
+    const { runPaidGeneration } = await import('../domain/agent-actions.js');
+    const { enqueueJob } = await import('../domain/jobs.js');
+    if (generationId) {
+      await getImageGeneration(database, actor, projectId, generationId);
+      const rows = await database.query<{ operation: string; prompt: string; negative_prompt: string; params: unknown; reference_ids: unknown; candidate_count: number | string; model_id: string }>(
+        'SELECT operation, prompt, negative_prompt, params, reference_ids, candidate_count, model_id FROM image_generation WHERE id = ? AND project_id = ? LIMIT 1',
+        [generationId, projectId],
+      );
+      const g = rows.rows[0];
+      if (!g) throw new DomainError('NOT_FOUND', 'image generation not found');
+      let paramsObj: Record<string, unknown> = {};
+      try { paramsObj = typeof g.params === 'string' ? JSON.parse(g.params) : (g.params as Record<string, unknown>) ?? {}; } catch { paramsObj = {}; }
+      let refIds: string[] = [];
+      try { const r = typeof g.reference_ids === 'string' ? JSON.parse(g.reference_ids) : g.reference_ids; if (Array.isArray(r)) refIds = r.filter((x): x is string => typeof x === 'string'); } catch { refIds = []; }
+      const rawArgs: Record<string, unknown> = {
+        prompt: g.prompt,
+        modelId: g.model_id,
+        candidates: Number(g.candidate_count) || 1,
+      };
+      if (refIds.length > 0) rawArgs.referenceMediaIds = refIds;
+      if (typeof paramsObj.size === 'string') rawArgs.size = paramsObj.size;
+      if (g.negative_prompt) rawArgs.negativePrompt = g.negative_prompt;
+      const result = await runPaidGeneration(database, actor, projectId, 'generate_image', rawArgs, options.mediaStore);
+      notifyWorkerWake();
+      return { retried: true, kind: 'image', generationId: result.generationId };
+    }
+    if (jobId) {
+      const job = await getJobRecord(database, jobId);
+      if (job.projectId !== projectId) throw new DomainError('NOT_FOUND', 'job not found');
+      const enq = await enqueueJob(database, {
+        projectId,
+        kind: job.kind,
+        idempotencyKey: 'retry-' + jobId + '-' + Date.now().toString(36),
+        channelId: job.channelId,
+        payload: job.payload,
+      });
+      notifyWorkerWake();
+      return { retried: true, kind: 'video', jobId: enq.job.id };
+    }
+    throw new DomainError('VALIDATION_FAILED', 'generationId 或 jobId 必填其一');
+  });
+
+  // Cancel any image generation or background video job (cancels non-terminal jobs locally AND best-effort upstream).
+  app.post('/v1/projects/:projectId/generations/cancel', async (request) => {
+    const actor = requireActor(request);
+    const { projectId } = request.params as { projectId: string };
+    await requireProjectPermission(database, actor, projectId, 'content_write');
+    const body = bodyObject(request.body);
+    const generationId = typeof body.generationId === 'string' && body.generationId ? body.generationId : undefined;
+    const jobId = typeof body.jobId === 'string' && body.jobId ? body.jobId : undefined;
+    if (!generationId && !jobId) throw new DomainError('VALIDATION_FAILED', 'generationId 或 jobId 必填其一');
+    const cancelledJobIds: string[] = [];
+    if (generationId) {
+      await getImageGeneration(database, actor, projectId, generationId); // permission + existence check
+      const rows = await database.query<{ job_id: string }>("SELECT job_id FROM image_candidate WHERE generation_id = ? AND job_id IS NOT NULL AND status <> 'ready'", [generationId]);
+      for (const r of rows.rows) {
+        const j = await forceCancelJobLocal(database, { projectId, jobId: r.job_id, reason: '用户在对话卡片取消了本次生成' }).catch(() => null);
+        if (j) cancelledJobIds.push(j.id);
+      }
+      await database.query(
+        "UPDATE image_generation SET status = CASE WHEN EXISTS (SELECT 1 FROM image_candidate WHERE generation_id = ? AND status = 'ready') THEN 'partial' ELSE 'failed' END, error_code = COALESCE(error_code, 'CANCELLED'), completed_at = COALESCE(completed_at, ?) WHERE id = ?",
+        [generationId, new Date().toISOString(), generationId],
+      ).catch(() => undefined);
+    }
+    if (jobId) {
+      const j = await forceCancelJobLocal(database, { projectId, jobId, reason: '用户在对话卡片取消了本次生成' }).catch(() => null);
+      if (j) cancelledJobIds.push(j.id);
+    }
+    // Best-effort upstream cancel for accepted video tasks (never blocks local cancellation)
+    for (const cid of [...new Set(cancelledJobIds)]) {
+      try {
+        const rec = await getJobRecord(database, cid);
+        if (rec.remoteId && rec.channelId && rec.kind.startsWith('video')) {
+          const adapter = createVideoAdapter({ database, secretBox: box });
+          if (adapter.cancel) await adapter.cancel(rec.remoteId, { jobId: rec.id, channelId: rec.channelId, payload: rec.payload }).catch(() => undefined);
+        }
+      } catch { /* local cancel already persisted */ }
+    }
+    if (generationId) return { cancelled: true, ...(await readGenerationStatus(database, actor, projectId, { generationId })) };
+    return { cancelled: true, ...(await readGenerationStatus(database, actor, projectId, { jobId: jobId! })) };
   });
 
   // ---- Built-in tool & skill documentation (readable by project members) ----

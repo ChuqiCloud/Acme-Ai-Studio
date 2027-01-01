@@ -4,6 +4,7 @@ import type { MediaStore } from '../media/store.js';
 import { requireActor } from '../auth.js';
 import { DomainError } from '../domain/errors.js';
 import {
+  updateProjectWorkspaceRoot,
   createProject,
   createProjectFile,
   getProjectFileContent,
@@ -51,9 +52,18 @@ export function registerProjectRoutes(app: FastifyInstance, database: Database, 
       ...(body.aspect === undefined ? {} : { aspect: body.aspect as string }),
       ...(body.budgetLimit === undefined ? {} : { budgetLimit: body.budgetLimit as number }),
       ...(body.egressPolicy === undefined ? {} : { egressPolicy: body.egressPolicy as string }),
+      ...(body.workspaceRoot === undefined ? {} : { workspaceRoot: body.workspaceRoot === null ? null : String(body.workspaceRoot) }),
     });
     reply.code(201);
     return project;
+  });
+
+  app.put('/v1/projects/:projectId/workspace', async (request) => {
+    const actor = requireActor(request);
+    const { projectId } = request.params as { projectId: string };
+    const body = bodyObject(request.body);
+    const ws = body.workspaceRoot === null || body.workspaceRoot === undefined ? null : String(body.workspaceRoot);
+    return updateProjectWorkspaceRoot(database, actor, projectId, ws);
   });
 
   app.get('/v1/projects/:projectId/members', async (request) => {

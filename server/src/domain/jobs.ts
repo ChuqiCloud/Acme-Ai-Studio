@@ -454,7 +454,7 @@ export async function recoverExpiredLeases(
  */
 export async function claimNextJob(
   db: Database,
-  input: { workerId: string; leaseMs?: number; now?: Date; kinds?: string[]; excludedChannelIds?: string[] },
+  input: { workerId: string; leaseMs?: number; now?: Date; kinds?: string[]; excludedChannelIds?: string[]; states?: JobState[] },
 ): Promise<ClaimedJob | null> {
   if (!nonEmpty(input.workerId)) throw new DomainError('VALIDATION_FAILED', 'workerId is required');
   const leaseMs = input.leaseMs ?? 30_000;
@@ -469,21 +469,20 @@ export async function claimNextJob(
   }
   return db.transaction(async (tx) => {
     await recoverExpiredLeasesTx(tx, db.kind, now);
-    const params: unknown[] = [nowIso];
+    const states = input.states && input.states.length > 0 ? input.states : (['queued', 'accepted', 'collecting'] as JobState[]);
+    const params: unknown[] = [...states, nowIso];
     let kindFilter = '';
     if (input.kinds) {
       kindFilter = ' AND kind IN (' + input.kinds.map(() => '?').join(', ') + ')';
       params.push(...input.kinds);
     }
     if (input.excludedChannelIds && input.excludedChannelIds.length > 0) {
-      // Only new submissions (queued) are held back; accepted/collecting work on the same
-      // channel must keep polling and collecting or it would deadlock the concurrency limit.
       kindFilter += ' AND (state <> \'queued\' OR channel_id IS NULL OR channel_id NOT IN (' + input.excludedChannelIds.map(() => '?').join(', ') + '))';
       params.push(...input.excludedChannelIds);
     }
     const lock = db.kind === 'postgres' ? ' FOR UPDATE SKIP LOCKED' : '';
     const due = await tx.query<JobRow>(
-      "SELECT * FROM job WHERE state IN ('queued', 'accepted', 'collecting') AND lease_token IS NULL AND next_run_at <= ?" +
+      'SELECT * FROM job WHERE state IN (' + states.map(() => '?').join(', ') + ") AND lease_token IS NULL AND next_run_at <= ?" +
         kindFilter +
         ' ORDER BY next_run_at ASC, created_at ASC, id ASC LIMIT 1' + lock,
       params,
@@ -1018,4 +1017,88 @@ export async function cleanupJobs(
     const outboxDeleted = await pruneOutbox(tx, { now, retentionMs: outboxRetentionMs, limit });
     return { jobsDeleted: deletedJobs.rows.length, outboxDeleted };
   });
+}
+
+/**
+ * Local cancellation that ALWAYS stops a non-terminal job immediately.
+ * Unlike cancelJob (which only cancels pre-dispatch queued jobs), this cancels queued,
+ * submitting, accepted, collecting and acceptance_unknown jobs atomically by revoking
+ * the lease token, so an in-flight worker step can never write over the cancellation.
+ */
+export async function forceCancelJobLocal(
+  db: Database,
+  input: { projectId: string; jobId: string; reason?: string; now?: Date },
+): Promise<JobRecord> {
+  const now = input.now ?? new Date();
+  const nowIso = now.toISOString();
+  const rowLock = db.kind === 'postgres' ? ' FOR UPDATE' : '';
+  const result = await db.transaction(async (tx) => {
+    const found = await tx.query<JobRow>('SELECT * FROM job WHERE id = ?' + rowLock, [input.jobId]);
+    const row = found.rows[0];
+    if (!row || row.project_id !== input.projectId) {
+      throw new DomainError('NOT_FOUND', 'job not found', { jobId: input.jobId });
+    }
+    if (TERMINAL_JOB_STATES.includes(row.state as JobState)) return { job: mapJob(row), changed: false };
+    await tx.query(
+      "UPDATE job SET state = 'cancelled', lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL, error_code = 'CANCELLED', error_message = ?, completed_at = ?, updated_at = ? WHERE id = ?",
+      [input.reason ?? '已被用户取消', nowIso, nowIso, row.id],
+    );
+    await tx.query(
+      "UPDATE job_attempt SET state = 'rejected', error_code = 'CANCELLED', error_message = ?, updated_at = ? WHERE job_id = ? AND state = 'started'",
+      [input.reason ?? '已被用户取消', nowIso, row.id],
+    );
+    const updated = await tx.query<JobRow>('SELECT * FROM job WHERE id = ?', [row.id]);
+    return { job: mapJob(updated.rows[0] as JobRow), changed: true };
+  });
+  if (result.changed) {
+    await db.query(
+      "UPDATE image_candidate SET status = 'failed', error_code = 'CANCELLED', error_message = ?, completed_at = ? WHERE job_id = ? AND status = 'pending'",
+      [input.reason ?? '已被用户取消', nowIso, input.jobId],
+    ).catch(() => undefined);
+    await db.query(
+      "UPDATE image_generation SET status = CASE WHEN EXISTS (SELECT 1 FROM image_candidate WHERE generation_id = image_generation.id AND status = 'ready') THEN 'partial' ELSE 'failed' END, error_code = COALESCE(error_code, 'CANCELLED'), completed_at = COALESCE(completed_at, ?) WHERE id IN (SELECT generation_id FROM image_candidate WHERE job_id = ?)",
+      [nowIso, input.jobId],
+    ).catch(() => undefined);
+  }
+  return result.job;
+}
+
+export async function nudgeJobsDueNow(
+  db: DbExecutor,
+  input: { jobIds?: string[]; generationId?: string; minAgeMs?: number; now?: Date },
+): Promise<string[]> {
+  const now = input.now ?? new Date();
+  const nowIso = now.toISOString();
+  const staleCutoff = new Date(now.getTime() - (input.minAgeMs ?? 2000)).toISOString();
+  const nudged: string[] = [];
+  const rows = await db.query<{ id: string; next_run_at: string | Date; updated_at: string | Date }>(
+    "SELECT id, next_run_at, updated_at FROM job WHERE state IN ('queued', 'accepted', 'collecting') AND lease_token IS NULL" +
+      (input.generationId ? " AND payload LIKE '%' || ? || '%'" : '') +
+      (input.jobIds && input.jobIds.length > 0 ? ' AND id IN (' + input.jobIds.map(() => '?').join(', ') + ')' : ''),
+    [
+      ...(input.generationId ? [input.generationId] : []),
+      ...(input.jobIds ?? []),
+    ],
+  );
+  for (const r of rows.rows) {
+    const nextMs = Date.parse(String(r.next_run_at));
+    const updMs = Date.parse(String(r.updated_at));
+    if (Number.isFinite(nextMs) && nextMs > now.getTime() + 1000 && (!Number.isFinite(updMs) || updMs <= Date.parse(staleCutoff))) {
+      await db.query("UPDATE job SET next_run_at = ?, updated_at = ? WHERE id = ? AND lease_token IS NULL AND state IN ('queued', 'accepted', 'collecting')", [nowIso, nowIso, r.id]);
+      nudged.push(r.id);
+    }
+  }
+  return nudged;
+}
+
+type WorkerWakeHandler = () => void;
+const wakeHandlers = new Set<WorkerWakeHandler>();
+export function registerWorkerWakeHandler(handler: WorkerWakeHandler): () => void {
+  wakeHandlers.add(handler);
+  return () => { wakeHandlers.delete(handler); };
+}
+export function notifyWorkerWake(): void {
+  for (const fn of wakeHandlers) {
+    try { fn(); } catch { /* wakeups are best-effort */ }
+  }
 }

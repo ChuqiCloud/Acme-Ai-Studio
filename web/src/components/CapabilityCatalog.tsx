@@ -10,7 +10,7 @@ import {
 } from '../lib/catalog';
 import {
   MODEL_PROVIDER_PRESETS, buildAuxiliaryBlueprints, buildCapabilityBlueprint, channelNameForPreset,
-  classifyPulledModels, getModelPreset, isTextModelName, isVideoModelName, resolveBackendChannelProtocol,
+  CHANNEL_TYPE_OPTIONS, classifyPulledModels, getModelPreset, isTextModelName, isVideoModelName, resolveBackendChannelProtocol,
   type ModelProviderPreset, type StudioFamily,
 } from '../lib/modelSetup';
 import type {
@@ -64,6 +64,7 @@ export function CapabilityCatalog(): JSX.Element {
   const [wizKey, setWizKey] = useState('');
   const [wizShowKey, setWizShowKey] = useState(false);
   const [wizVideoProto, setWizVideoProto] = useState<'auto' | 'ark_video' | 'xai_video'>('auto');
+  const [wizChannelType, setWizChannelType] = useState<string>('auto'); // manual channel protocol override: 'auto' or protocol string
   const [selectedModels, setSelectedModels] = useState<string[]>(['doubao-seedream-4-5-251128']);
   const [manualModel, setManualModel] = useState('');
   const [pulled, setPulled] = useState<Array<{ id: string; family: string }> | null>(null);
@@ -108,6 +109,7 @@ export function CapabilityCatalog(): JSX.Element {
 
   const nextFamilyLabel = (f: StudioFamily): string => f === 'image' ? '图' : f === 'video' ? '视' : '文';
   const cycleFamily = (cur: StudioFamily): StudioFamily => cur === 'image' ? 'video' : cur === 'video' ? 'text' : 'image';
+  void nextFamilyLabel; void cycleFamily;
 
   const activeWizChannel: Channel | undefined = useMemo(() => {
     if (wizardSource === 'existing') {
@@ -160,6 +162,21 @@ export function CapabilityCatalog(): JSX.Element {
     setWizardSource('preset');
     const first = p.imageModels[0] ?? p.textModels[0] ?? p.videoModels[0] ?? '';
     setSelectedModels(first ? [first] : []);
+  }
+
+  async function changeExistingChannelProtocol(channelId: string, protocol: string): Promise<void> {
+    if (!channelId || !protocol) return;
+    setBusy('proto:' + channelId);
+    setError(null);
+    try {
+      await api.patchChannel(channelId, { protocol });
+      await refreshAll();
+      setNotice('已将渠道接口类型修改为「' + protocolLabel(protocol) + '」，后续生成与轮询会立即使用新类型（已有模型能力若因协议不匹配无法调用，请按新类型重新添加模型用途）。');
+    } catch (caught) {
+      setError(errorText(caught));
+    } finally {
+      setBusy(null);
+    }
   }
 
   function toggleModelPick(id: string): void {
@@ -236,9 +253,12 @@ export function CapabilityCatalog(): JSX.Element {
     const textPicks = picks.filter((m) => familyOf(m) === 'text');
 
     const vProtoOverride = wizVideoProto === 'auto' ? undefined : wizVideoProto;
-    const imageProto = presetId === 'mock' ? 'mock_vendor' : 'openai_compatible';
-    const videoProto = presetId === 'mock' ? 'mock_vendor' : resolveBackendChannelProtocol(presetId, 'video', baseUrl, vProtoOverride);
-    const textProto = presetId === 'mock' ? 'mock_vendor' : 'openai_compatible';
+    const manualProto = wizChannelType !== 'auto' ? wizChannelType : undefined;
+    const imageProto = manualProto === 'mock_vendor' ? 'mock_vendor' : (manualProto === 'openai_compatible' || manualProto === 'deepseek' ? manualProto : (presetId === 'mock' ? 'mock_vendor' : 'openai_compatible'));
+    const videoProto = manualProto === 'xai_video' || manualProto === 'ark_video' || manualProto === 'mock_vendor'
+      ? manualProto
+      : (presetId === 'mock' ? 'mock_vendor' : resolveBackendChannelProtocol(presetId, 'video', baseUrl, vProtoOverride));
+    const textProto = manualProto === 'mock_vendor' ? 'mock_vendor' : (manualProto && manualProto !== 'xai_video' && manualProto !== 'ark_video' ? manualProto : (presetId === 'mock' ? 'mock_vendor' : 'openai_compatible'));
 
     setBusy('add');
     setError(null);
@@ -249,10 +269,11 @@ export function CapabilityCatalog(): JSX.Element {
     let firstTextModel = '';
 
     try {
+      const existProto = targetChannel?.protocol;
       const batches: Array<{ family: StudioFamily; proto: string; models: string[] }> = [];
-      if (imagePicks.length) batches.push({ family: 'image', proto: imageProto, models: imagePicks });
-      if (videoPicks.length) batches.push({ family: 'video', proto: videoProto, models: videoPicks });
-      if (textPicks.length) batches.push({ family: 'text', proto: textProto, models: textPicks });
+      if (imagePicks.length) batches.push({ family: 'image', proto: existProto === 'openai_compatible' || existProto === 'deepseek' || existProto === 'mock_vendor' ? existProto : imageProto, models: imagePicks });
+      if (videoPicks.length) batches.push({ family: 'video', proto: existProto === 'xai_video' || existProto === 'ark_video' || existProto === 'mock_vendor' ? existProto : videoProto, models: videoPicks });
+      if (textPicks.length) batches.push({ family: 'text', proto: existProto && existProto !== 'xai_video' && existProto !== 'ark_video' ? existProto : textProto, models: textPicks });
 
       const existingClassified = new Set((classifications.data?.classifications ?? []).map((c) => c.channelId + '::' + c.routeId));
 
@@ -592,8 +613,28 @@ export function CapabilityCatalog(): JSX.Element {
                 </div>
                 <div className="mh-formrow">
                   <label className="mh-field grow">
-                    <span>接口地址（Base URL）{preset.consoleUrl ? <a href={preset.consoleUrl} target="_blank" rel="noreferrer" className="mh-inline-link">去官方拿 API Key ↗</a> : null}</span>
+                    <span>接口地址（Base URL）{preset.consoleUrl ? <a href={preset.consoleUrl} target="_blank" rel="noreferrer" className="mh-inline-link">去官方拿 API Key →</a> : null}</span>
                     <input value={wizBaseUrl} onChange={(e) => setWizBaseUrl(e.target.value)} placeholder="https://..." spellCheck={false} />
+                  </label>
+                </div>
+                <div className="mh-formrow">
+                  <label className="mh-field grow" data-testid="manual-channel-type-field">
+                    <span>渠道接口类型（可手动指定，防止自动识别错误）</span>
+                    <select value={wizChannelType} onChange={(e) => setWizChannelType(e.target.value)} aria-label="渠道接口类型">
+                      <option value="auto">自动匹配（推荐先选准类型；中转站建议手动选）</option>
+                      {CHANNEL_TYPE_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      ))}
+                    </select>
+                    {wizChannelType !== 'auto' ? (
+                      <small className="hint" style={{ marginTop: 4, display: 'block' }}>
+                        {CHANNEL_TYPE_OPTIONS.find((o) => o.value === wizChannelType)?.hint}
+                      </small>
+                    ) : (
+                      <small className="hint" style={{ marginTop: 4, display: 'block' }}>
+                        提示：TokenFree 等平台的视频模型（h3-* 等）请手动选「视频生成 · Grok / TokenFree（/v1/videos）」，不要选火山方舟原生。
+                      </small>
+                    )}
                   </label>
                 </div>
                 {preset.note ? <p className="hint mh-tipbox">{preset.note}</p> : null}
@@ -605,7 +646,25 @@ export function CapabilityCatalog(): JSX.Element {
                   <select value={activeWizChannel?.id ?? ''} onChange={(e) => { setWizExistingChannelId(e.target.value); setPulled(null); }}>
                     {channelList.map((c) => <option key={c.id} value={c.id}>{c.name}（{protocolLabel(c.protocol)}）{c.keyRef ? '' : ' · 未配 Key'}</option>)}
                   </select>
+                  <small className="hint" style={{ marginTop: 4, display: 'block' }}>Base URL：{activeWizChannel?.baseUrl ?? '-'}</small>
                 </label>
+                {activeWizChannel ? (
+                  <label className="mh-field grow">
+                    <span>渠道接口类型（选错会导致 403 / 任务失败，可直接在这里纠正）</span>
+                    <select
+                      value={activeWizChannel.protocol}
+                      disabled={busy === 'proto:' + activeWizChannel.id}
+                      onChange={(e) => void changeExistingChannelProtocol(activeWizChannel.id, e.target.value)}
+                      aria-label="修改现有渠道接口类型"
+                      data-testid="existing-channel-protocol-select"
+                    >
+                      {Array.from(new Set([activeWizChannel.protocol, ...CHANNEL_TYPE_OPTIONS.map((o) => o.value)])).map((val) => (
+                        <option key={val} value={val}>{protocolLabel(val)}</option>
+                      ))}
+                    </select>
+                    <small className="hint" style={{ marginTop: 4, display: 'block' }}>修改后立即保存到此渠道；下方添加模型时「使用已添加的平台」会沿用此类型。</small>
+                  </label>
+                ) : null}
               </div>
             )}
           </div>
@@ -721,16 +780,23 @@ export function CapabilityCatalog(): JSX.Element {
 
             {selectedModels.length > 0 ? (
               <>
-                <p className="hint" style={{ marginTop: 10 }}>已选清单（点「图 / 视 / 文」循环切换按图像、视频还是文本模型接入，火山方舟 ep- 接入点也适用）：</p>
+                <p className="hint" style={{ marginTop: 10 }}>已选清单（可直接用左侧下拉框为每个模型手动选择「图片生成 / 视频生成 / 文本对话」，火山方舟 ep- 接入点也适用）：</p>
                 <div className="mh-selected-tags" aria-label="待添加模型清单">
                   {selectedModels.map((m) => (
                     <span key={m} className="mh-sel-tag">
-                      <button
-                        type="button"
+                      <select
                         className={'mh-kindbtn ' + familyOf(m)}
-                        title="点击在 图像 / 视频 / 文本 之间切换"
-                        onClick={() => setModelKindOverrides((prev) => ({ ...prev, [m]: cycleFamily(familyOf(m)) }))}
-                      >{nextFamilyLabel(familyOf(m))}</button>
+                        value={familyOf(m)}
+                        aria-label={'模型用途类型：' + m}
+                        title="手动选择这个模型按图片、视频还是文本对话接入"
+                        onChange={(e) => setModelKindOverrides((prev) => ({ ...prev, [m]: e.target.value as StudioFamily }))}
+                        onClick={(e) => e.stopPropagation()}
+                        style={{ fontSize: 11, border: 'none', borderRadius: 5, padding: '1px 2px', cursor: 'pointer' }}
+                      >
+                        <option value="image">图片生成</option>
+                        <option value="video">视频生成</option>
+                        <option value="text">文本对话</option>
+                      </select>
                       <BrandLogo brand={brandFromModelId(m)} size={18} rounded={5} />
                       {m}
                       <button type="button" className="mh-tagx" aria-label={'移除 ' + m} onClick={() => setSelectedModels((p) => p.filter((x) => x !== m))}>×</button>

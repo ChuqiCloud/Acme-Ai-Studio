@@ -151,6 +151,10 @@ export function resolveBackendChannelProtocol(
   const b = baseUrl.toLowerCase();
   const preset = getModelPreset(presetId);
   if (presetId === 'ark' || b.includes('volces.com') || /\/api\/v3\/?$/.test(b)) return 'ark_video';
+  // TokenFree and generic OpenAI-style video gateways expose /v1/videos/generations (xai_video), never Ark /api/v3.
+  if (b.includes('tokenfree')) return 'xai_video';
+  // TokenFree and generic OpenAI-style video gateways expose /v1/videos/generations (xai_video), never Ark /api/v3.
+  if (b.includes('tokenfree')) return 'xai_video';
   return preset.videoProtocol === 'ark_video' ? 'ark_video' : 'xai_video';
 }
 
@@ -274,4 +278,32 @@ export function classifyPulledModels(models: Array<{ id: string; family: string 
     else other.push(m.id);
   }
   return { image, video, text, other };
+}
+
+
+export interface ChannelTypeOption {
+  value: string;
+  label: string;
+  hint: string;
+  group: 'text' | 'image' | 'video' | 'mock';
+}
+
+/** Manual channel protocol choices shown in the add-model/channel wizard. */
+export const CHANNEL_TYPE_OPTIONS: ChannelTypeOption[] = [
+  { value: 'openai_compatible', label: '文本对话 / 图像生成 · OpenAI 兼容', hint: '走 /chat/completions 和 /images（大多数中转站、GPT、DeepSeek 兼容、图像模型选这个）', group: 'text' },
+  { value: 'deepseek', label: '文本对话 · DeepSeek 官方协议', hint: 'DeepSeek 官方接口专用', group: 'text' },
+  { value: 'anthropic_compatible', label: '文本对话 · Anthropic 兼容（Claude）', hint: '走 /v1/messages 协议', group: 'text' },
+  { value: 'gemini', label: '文本对话 · Google Gemini 协议', hint: 'Gemini 原生协议', group: 'text' },
+  { value: 'xai_video', label: '视频生成 · Grok / TokenFree（/v1/videos）', hint: '走 /v1/videos/generations；TokenFree、Grok 中转站及 h3-* / grok-imagine-video 视频模型选这个', group: 'video' },
+  { value: 'ark_video', label: '视频生成 · 火山方舟原生（/api/v3）', hint: '仅火山引擎官方 ark.cn-beijing.volces.com（/api/v3）选这个；填到 TokenFree 会报 403', group: 'video' },
+  { value: 'mock_vendor', label: '本地演示渠道（Mock，不扣费）', hint: '仅用于界面流程演练', group: 'mock' },
+];
+
+export function suggestProtocolForChannelType(typeValue: string, family: StudioFamily, baseUrl: string): string {
+  if (typeValue === 'xai_video' || typeValue === 'ark_video') return typeValue;
+  if (typeValue === 'mock_vendor') return 'mock_vendor';
+  if (family === 'video') return resolveBackendChannelProtocol('custom', 'video', baseUrl);
+  if (typeValue === 'deepseek') return 'deepseek';
+  if (typeValue === 'anthropic_compatible' || typeValue === 'gemini') return typeValue;
+  return 'openai_compatible';
 }

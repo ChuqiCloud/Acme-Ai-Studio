@@ -45,13 +45,15 @@ export function supportsTextChatProtocol(protocol: string): boolean {
 export function looksLikeVideoModelId(modelId: string): boolean {
   const m = modelId.toLowerCase();
   if (/seedream|dall-e|gpt-image|cogview|cogvideox|flux|kolors|qwen-image|glm-image|imagen|h3-image|minimax-h3-image/.test(m)) return false;
-  return /seedance|(^|[-_])h3[-_][a-z]|minimax-h3|(^|[-_])video($|[-_])|sora|kling|hailuo|vidu|wan[0-9.]*-.*t2v|wanx.*t2v|(^|[-_])(t2v|i2v)([-_]|$)/.test(m);
+  return /seedance|(^|[-_])h3[-_][a-z]|^h3[-_]|minimax-h3|(^|[-_])video($|[-_])|sora|kling|hailuo|vidu|wan[0-9.]*-.*t2v|wanx.*t2v|(^|[-_])(t2v|i2v)([-_]|$)/.test(m);
 }
 
 function looksLikeTextModel(modelId: string): boolean {
   const m = modelId.toLowerCase();
   if (looksLikeVideoModelId(m)) return false;
   if (/embedding|rerank|bge-|tts|whisper|speech/.test(m)) return false;
+  if (/^h3[-_]|seedance|gpt-image|cogview|seedream|dall-e|hailuo/.test(m)) return false;
+  if (/^h3[-_]|seedance|gpt-image|cogview|seedream|dall-e|hailuo/.test(m)) return false;
   if (/seedream|seedance|dall-e|gpt-image|cogview|cogvideox|flux|kolors|wanx.*t2[iv]|qwen-image|glm-image|imagen/.test(m)) return false;
   return true;
 }
@@ -153,7 +155,7 @@ export async function selectAgentModel(
   if (!supportsTextChatProtocol(channel.protocol)) {
     throw new DomainError('VALIDATION_FAILED', '渠道「' + channel.name + '」协议为 ' + channel.protocol + '，不支持文本对话（大脑模型）；请选 OpenAI 兼容 / DeepSeek / Anthropic / Gemini 渠道', { code: 'PROTOCOL_CAPABILITY_MISMATCH' });
   }
-  if (looksLikeVideoModelId(modelId)) {
+  if (looksLikeVideoModelId(modelId) || /^(h3[-_]|gpt-image|cogview|seedream|dall-e)/i.test(modelId)) {
     throw new DomainError('VALIDATION_FAILED', '模型「' + modelId + '」看起来是视频生成模型，不能作为对话大脑模型', { code: 'VIDEO_MODEL_NOT_TEXT_CHAT' });
   }
   if (!channel.keyRef && channel.protocol !== 'mock_vendor') throw new DomainError('VALIDATION_FAILED', '渠道「' + channel.name + '」还没有保存 API Key，请先在「平台与密钥」里配置 Key');

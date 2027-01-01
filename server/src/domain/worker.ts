@@ -268,7 +268,7 @@ export class JobWorker {
     }
   }
 
-  async tick(): Promise<TickResult> {
+  async tick(options?: { states?: import('./jobs.js').JobState[] }): Promise<TickResult> {
     const outcomes: string[] = [];
     let processed = 0;
     const drained = await this.drainOutbox().catch((error: unknown) => {
@@ -287,6 +287,7 @@ export class JobWorker {
       leaseMs: this.leaseMs,
       now: this.now(),
       ...(excludedChannelIds.length === 0 ? {} : { excludedChannelIds }),
+      ...(options?.states ? { states: options.states } : {}),
     });
     if (!claimed) return { processed, outcomes };
     processed += 1;

@@ -42,7 +42,7 @@ test('status and protocol labels cover every advertised capability status', () =
     assert.ok(catalog.CAPABILITY_STATUS_TONE[status]);
   }
   assert.equal(catalog.CAPABILITY_STATUS_LABEL.enabled, '已启用');
-  assert.equal(catalog.protocolLabel('ark_video'), 'Seedance / Ark (ark_video)');
+  assert.equal(catalog.protocolLabel('ark_video'), '火山方舟原生视频 · /api/v3');
   assert.equal(catalog.protocolLabel('unknown_proto'), 'unknown_proto');
   assert.equal(catalog.comboStatusLabel('passed'), '通过');
   assert.equal(catalog.comboStatusLabel('failed'), '失败');

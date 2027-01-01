@@ -732,6 +732,12 @@ export async function executeHarnessConfigAction(
     for (const m of models) {
       try {
         validateCapabilityAgainstProtocol(channel.protocol, m.operation);
+        if (m.operation === 'text.chat' && args.allowKindOverride !== true) {
+          const low = m.modelId.toLowerCase();
+          if (/(^|[-_])h3[-_][a-z]|seedance|gpt-image|cogview|seedream|dall-e/.test(low)) {
+            throw new Error('模型「' + m.modelId + '」是图像/视频生成模型，不能作为 text.chat 对话大脑。请改传 operation: "image.generate" 或 "video.generate"（如确需强制开启请传 allowKindOverride:true）。');
+          }
+        }
       } catch (err) {
         throw new DomainError('VALIDATION_FAILED', err instanceof Error ? err.message : String(err), { code: 'PROTOCOL_CAPABILITY_MISMATCH' });
       }
@@ -1040,47 +1046,113 @@ export async function readGenerationStatus(
   await requireProjectPermission(db, actor, projectId, 'read');
   if (input.generationId) {
     const gen = await getImageGeneration(db, actor, projectId, input.generationId);
+    const candidateIds = gen.candidates.map((c) => c.jobId).filter((x): x is string => typeof x === 'string' && x.length > 0);
+    const jobDetails = new Map<string, { state: string; errorCode: string | null; errorMessage: string | null; updatedAt: string; attemptNo: number }>();
+    if (candidateIds.length > 0) {
+      const jr = await db.query<{ id: string; state: string; error_code: string | null; error_message: string | null; updated_at: string | Date; attempt_no: number | string }>(
+        'SELECT id, state, error_code, error_message, updated_at, attempt_no FROM job WHERE id IN (' + candidateIds.map(() => '?').join(', ') + ')',
+        candidateIds,
+      );
+      for (const r of jr.rows) {
+        jobDetails.set(r.id, { state: r.state, errorCode: r.error_code, errorMessage: r.error_message, updatedAt: r.updated_at instanceof Date ? r.updated_at.toISOString() : String(r.updated_at), attemptNo: Number(r.attempt_no) });
+      }
+    }
+    const candidates = gen.candidates.map((c) => {
+      const jd = c.jobId ? jobDetails.get(c.jobId) : undefined;
+      const isFailed = c.status === 'failed' || jd?.state === 'failed' || jd?.state === 'rejected' || jd?.state === 'cancelled' || jd?.state === 'expired' || jd?.state === 'acceptance_unknown';
+      const errMsg = c.status === 'failed' ? null : (jd && (jd.errorCode || jd.errorMessage) ? (jd.errorMessage ?? jd.errorCode) : null);
+      const candidateState = isFailed ? 'failed' : (jd?.state ?? 'queued');
+      return {
+        candidateId: c.id, status: isFailed ? 'failed' : c.status, jobState: candidateState,
+        fileId: c.fileId, mediaObjectId: c.mediaObjectId,
+        contentType: c.contentType, width: c.width, height: c.height, jobId: c.jobId,
+        errorCode: c.status === 'failed' ? (c.errorCode ?? jd?.errorCode ?? null) : (errMsg || isFailed ? (jd?.errorCode ?? 'JOB_FAILED') : null),
+        errorMessage: c.status === 'failed' ? (c.errorMessage ?? jd?.errorMessage ?? null) : errMsg,
+        attemptNo: jd?.attemptNo ?? null, updatedAt: jd?.updatedAt ?? null,
+      };
+    });
+    const failedCount = candidates.filter((c) => c.status === 'failed').length;
+    const readyCount = candidates.filter((c) => c.status === 'ready').length;
+    const wasCancelled = gen.errorCode === 'CANCELLED' || candidates.length > 0 && candidates.every((c) => c.status === 'failed' && (c.errorCode === 'CANCELLED' || c.jobState === 'cancelled'));
+    const hasAttentionError = !wasCancelled && candidates.some((c) => c.status !== 'ready' && (c.errorCode !== 'CANCELLED') && Boolean(c.errorMessage || c.errorCode));
+    const effectiveStatus = wasCancelled && readyCount === 0 ? 'cancelled'
+      : gen.status === 'succeeded' || gen.status === 'partial' ? gen.status
+      : failedCount === candidates.length && candidates.length > 0 ? 'failed'
+      : readyCount > 0 && failedCount > 0 && readyCount + failedCount === candidates.length ? 'partial'
+      : gen.status;
     return {
       kind: 'image',
       generationId: gen.id,
-      status: gen.status,
+      status: effectiveStatus,
       modelId: gen.route.modelId,
+      channelId: gen.route.channelId,
       candidateCount: gen.candidateCount,
-      errorCode: gen.errorCode,
-      errorMessage: gen.errorMessage,
-      candidates: gen.candidates.map((c) => ({
-        candidateId: c.id, status: c.status, fileId: c.fileId, mediaObjectId: c.mediaObjectId,
-        contentType: c.contentType, width: c.width, height: c.height, jobId: c.jobId, errorCode: c.errorCode,
-      })),
-      readyFiles: gen.candidates.filter((c) => c.status === 'ready' && c.fileId).map((c) => ({ fileId: c.fileId, mediaObjectId: c.mediaObjectId })),
+      readyCount, failedCount,
+      errorCode: wasCancelled ? 'CANCELLED' : (gen.errorCode ?? (hasAttentionError ? (candidates.find((c) => c.errorCode)?.errorCode ?? null) : null)),
+      errorMessage: wasCancelled ? '已取消本次生成' : (gen.errorMessage ?? (hasAttentionError ? (candidates.find((c) => c.errorMessage)?.errorMessage ?? null) : null)),
+      isTerminal: effectiveStatus !== 'pending' && effectiveStatus !== 'running',
+      candidates,
+      readyFiles: candidates.filter((c) => c.status === 'ready' && c.fileId).map((c) => ({ fileId: c.fileId, mediaObjectId: c.mediaObjectId })),
+      hint: effectiveStatus === 'succeeded'
+        ? '图片已全部生成完成并保存到项目媒体库。'
+        : wasCancelled
+          ? '本次生成已被用户取消，可在卡片上点击重新生成。'
+          : (effectiveStatus === 'failed' || effectiveStatus === 'partial' || failedCount > 0)
+            ? '存在失败候选：请阅读 errorCode / errorMessage 判断是 Key 权限(403/401)、渠道协议不匹配、参数被拒还是拥挤限流；用户可在卡片上重试或取消。'
+            : '任务仍在后台执行，完成后卡片会自动显示图片；可用 list_generations 一次查看项目全部近期生图/生视频任务状态。',
     };
   }
   if (input.jobId) {
     const job = await getJobRecord(db, input.jobId);
     if (job.projectId !== projectId) throw new DomainError('NOT_FOUND', 'job not found in this project', { jobId: input.jobId });
-    const isTerminal = TERMINAL_JOB_STATES.includes(job.state as never);
+    const protoRow = job.channelId ? await db.query<{ protocol: string; name: string }>('SELECT protocol, name FROM provider_channel WHERE id = ?', [job.channelId]) : { rows: [] };
+    const protocol = protoRow.rows[0]?.protocol ?? null;
+    const channelName = protoRow.rows[0]?.name ?? null;
     let media: { mediaObjectId: string; fileId: string } | null = null;
+    let candidateFailed = false;
+    let candidateErr: string | null = null;
+    let candidateCode: string | null = null;
     if (job.kind === 'video.generate' || job.kind.startsWith('video.')) {
       if (job.state === 'succeeded') media = await resolveVideoJobMedia(db, projectId, job);
     } else if (job.kind === 'image.candidate') {
-      const rows = await db.query<{ status: string; file_id: string | null; media_object_id: string | null; generation_id: string }>(
-        'SELECT status, file_id, media_object_id, generation_id FROM image_candidate WHERE job_id = ? AND project_id = ? LIMIT 1',
+      const rows = await db.query<{ status: string; file_id: string | null; media_object_id: string | null; generation_id: string; error_code: string | null; error_message: string | null }>(
+        'SELECT status, file_id, media_object_id, generation_id, error_code, error_message FROM image_candidate WHERE job_id = ? AND project_id = ? LIMIT 1',
         [job.id, projectId],
       );
       const c = rows.rows[0];
       if (c) {
-        return {
-          kind: 'image', generationId: c.generation_id, candidateStatus: c.status,
-          status: c.status === 'ready' ? 'succeeded' : c.status === 'failed' ? 'failed' : 'running',
-          jobId: job.id, jobState: job.state, fileId: c.file_id, mediaObjectId: c.media_object_id,
-          readyFiles: c.file_id ? [{ fileId: c.file_id, mediaObjectId: c.media_object_id }] : [],
-        };
+        if (c.file_id) media = { fileId: c.file_id, mediaObjectId: c.media_object_id ?? '' };
+        candidateFailed = c.status === 'failed';
+        candidateErr = c.error_message;
+        candidateCode = c.error_code;
       }
     }
+    // Map DB job state truthfully: acceptance_unknown is NEVER reported as plain 'running'!
+    let status: string;
+    if (job.state === 'succeeded') status = 'succeeded';
+    else if (job.state === 'cancelled') status = 'cancelled';
+    else if (candidateFailed || job.state === 'failed' || job.state === 'rejected' || job.state === 'expired') status = 'failed';
+    else if (job.state === 'acceptance_unknown') status = 'error';
+    else status = 'running';
+    const elapsedSeconds = Math.max(0, Math.round((Date.now() - Date.parse(job.createdAt)) / 1000));
+    const hasTransientIssue = !status.startsWith('succeeded') && status !== 'failed' && status !== 'cancelled' && Boolean(job.errorCode || job.errorMessage);
     return {
       kind: job.kind.startsWith('video') ? 'video' : job.kind.startsWith('image') ? 'image' : 'other',
-      jobId: job.id, jobState: job.state, status: job.state === 'succeeded' ? 'succeeded' : job.state === 'failed' || job.state === 'rejected' ? 'failed' : isTerminal ? job.state : 'running',
-      errorCode: job.errorCode, errorMessage: job.errorMessage, modelId: typeof job.payload.model === 'string' ? job.payload.model : undefined,
+      jobId: job.id, jobState: job.state, status,
+      isTerminal: status !== 'running' && status !== 'error',
+      canCancel: status === 'running' || status === 'error',
+      attemptNo: job.attemptNo, nextRunAt: job.nextRunAt, elapsedSeconds,
+      channelId: job.channelId, channelName, protocol,
+      modelId: typeof job.payload.model === 'string' ? job.payload.model : undefined,
+      errorCode: candidateCode ?? job.errorCode ?? null,
+      errorMessage: candidateErr ?? job.errorMessage ?? null,
+      detail: status === 'error'
+        ? '任务提交结果异常（acceptance_unknown），已停止自动重试。原因：' + String(job.errorMessage ?? job.errorCode ?? '上游未确认接单') + '。可点击取消后换渠道类型或模型重试。'
+        : status === 'failed' || status === 'cancelled'
+          ? String(candidateErr ?? job.errorMessage ?? '任务已结束（' + status + '）')
+          : hasTransientIssue
+            ? '最近一次尝试遇到可恢复错误（' + String(job.errorCode ?? '') + '），Worker 会自动重试：' + String(job.errorMessage ?? '')
+            : '任务正在后台排队/生成中（已运行 ' + String(elapsedSeconds) + ' 秒），完成后会自动显示。',
       fileId: media?.fileId ?? null, mediaObjectId: media?.mediaObjectId ?? null,
       readyFiles: media ? [media] : [],
     };

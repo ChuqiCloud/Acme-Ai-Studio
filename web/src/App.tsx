@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, currentToken, setToken, setUnauthorizedHandler } from './lib/api';
 import { useStudio } from './state/store';
 import { Login } from './components/Login';
-import { ChatPanel } from './components/ChatPanel';
+import { ChatPanel, WorkspaceDirBar } from './components/ChatPanel';
 import { PlanCard } from './components/PlanCard';
 import { QuoteCard } from './components/QuoteCard';
 import { BatchPanel } from './components/BatchPanel';
@@ -592,9 +592,24 @@ export function App(): JSX.Element {
           ) : panel === 'continuity' && project !== undefined ? (
             <ContinuityPanel projectId={project.id} />
           ) : conversation === undefined ? (
-            <p className="empty big">
-              选择一个项目与对话开始。Agent 会先给出计划，再由你确认一张整批报价。
-            </p>
+            <div className="empty-project-start" style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 14, alignItems: 'flex-start' }}>
+              <p className="empty big" style={{ margin: 0 }}>
+                {project ? '项目「' + project.name + '」还没有对话，点击下方按钮开始创作。' : '选择一个项目与对话开始。Agent 会先给出计划，再由你确认一张整批报价。'}
+              </p>
+              {project ? <WorkspaceDirBar projectId={project.id} /> : null}
+              {project ? (
+                <button
+                  type="button"
+                  className="solid"
+                  onClick={() => {
+                    void api.createConversation(project.id, { title: '新对话' }).then((created) => {
+                      setConversation(created.id);
+                      void queryClient.invalidateQueries({ queryKey: ['conversations', project.id] });
+                    });
+                  }}
+                >新建对话开始创作</button>
+              ) : null}
+            </div>
           ) : (
             <>
               <ChatPanel

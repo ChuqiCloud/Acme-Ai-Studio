@@ -7,7 +7,16 @@ import type { AgentActionRequest, PlanningEnvelope, Turn } from '../lib/types';
 import { createChatClientIdStore } from '../lib/chatClientId';
 import { resolveActiveTurn, markTurnTerminalInCache } from '../lib/chatTurnState';
 import { buildTurnTraceFromEvents, buildTurnTraceFromMessage, summarizeTurnTrace, type TurnTrace } from '../lib/chatTimeline';
+import { createInitialScrollState, applyUserScroll, shouldStickToBottom, bottomScrollTop, type ScrollFollowState } from '../lib/chatScroll';
 import { isChatBrainCandidate } from '../lib/modelSetup';
+import { isGenerationTerminal, generationStatusLabel, collectGenerationErrors, protocolShortLabel } from '../lib/generationView';
+import {
+  classifyAttachmentKind, normalizeContentType, formatByteSize, extractClipboardFiles,
+  validateNewAttachments, toAttachmentPayload, fileToBase64, MAX_CHAT_ATTACHMENTS,
+  type DraftAttachment,
+} from '../lib/composerAttachments';
+import { useBlobUrl } from './MediaView';
+import { pickGrantDirectory, desktopAvailable } from '../lib/desktop';
 import { useStudio } from '../state/store';
 import { BrandLogo, brandFromModelId } from './BrandLogo';
 import { Markdown } from './Markdown';
@@ -61,11 +70,11 @@ interface GenerationReady {
   mediaObjectId?: string | null;
 }
 
-/** Polls a running image/video generation until it produces ready project files, then renders them. */
+/** Polls a running image/video generation (2s cadence, woken on server side) until every candidate is terminal. */
 function GenerationResultView({ projectId, action }: { projectId: string; action: AgentActionRequest }): JSX.Element {
   const result = action.result as {
     kind?: string; generationId?: string; jobId?: string; fileId?: string | null;
-    candidates?: Array<{ fileId?: string | null; status?: string }>; message?: string;
+    candidates?: Array<{ fileId?: string | null; status?: string }>; message?: string; status?: string; candidateCount?: number;
   };
   const kind: 'image' | 'video' = action.toolName === 'generate_video' || result.kind === 'video' ? 'video' : 'image';
   const directFileIds: string[] = [];
@@ -73,9 +82,14 @@ function GenerationResultView({ projectId, action }: { projectId: string; action
   if (Array.isArray(result.candidates)) {
     for (const c of result.candidates) if (c && typeof c.fileId === 'string' && c.fileId) directFileIds.push(c.fileId);
   }
-  const generationId = typeof result.generationId === 'string' ? result.generationId : null;
-  const jobId = typeof result.jobId === 'string' ? result.jobId : null;
-  const shouldPoll = directFileIds.length === 0 && (generationId !== null || jobId !== null);
+  const [activeIds, setActiveIds] = useState<{ generationId: string | null; jobId: string | null }>(() => ({
+    generationId: typeof result.generationId === 'string' ? result.generationId : null,
+    jobId: typeof result.jobId === 'string' ? result.jobId : null,
+  }));
+
+  const generationId = activeIds.generationId;
+  const jobId = activeIds.jobId;
+  const shouldPoll = generationId !== null || (jobId !== null && directFileIds.length === 0);
 
   const statusQuery = useQuery({
     queryKey: ['generation-status', projectId, generationId ?? '', jobId ?? ''],
@@ -86,46 +100,140 @@ function GenerationResultView({ projectId, action }: { projectId: string; action
     enabled: shouldPoll,
     refetchInterval: (q) => {
       const st = q.state.data?.status;
-      return st === 'succeeded' || st === 'failed' || st === 'partial' ? false : 2500;
+      return isGenerationTerminal(st) ? false : 2000;
     },
+    refetchOnWindowFocus: true,
   });
 
   const readyFiles: GenerationReady[] = useMemo(() => {
-    if (directFileIds.length > 0) return directFileIds.map((fileId) => ({ fileId }));
-    const q = statusQuery.data;
-    if (!q) return [];
+    const seen = new Set<string>();
     const list: GenerationReady[] = [];
-    if (Array.isArray(q.readyFiles)) {
-      for (const f of q.readyFiles) if (f && typeof f.fileId === 'string' && f.fileId) list.push({ fileId: f.fileId, mediaObjectId: f.mediaObjectId ?? null });
+    for (const fid of directFileIds) {
+      if (!seen.has(fid)) { seen.add(fid); list.push({ fileId: fid }); }
+    }
+    const q = statusQuery.data;
+    if (q && Array.isArray(q.readyFiles)) {
+      for (const f of q.readyFiles) {
+        if (f && typeof f.fileId === 'string' && f.fileId && !seen.has(f.fileId)) {
+          seen.add(f.fileId);
+          list.push({ fileId: f.fileId, mediaObjectId: f.mediaObjectId ?? null });
+        }
+      }
     }
     return list;
-  }, [directFileIds.length, result.generationId, result.jobId, statusQuery.data]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [directFileIds.join(','), generationId, jobId, statusQuery.data]);
 
-  const failed = statusQuery.data?.status === 'failed';
-  if (readyFiles.length > 0) {
-    return (
-      <div className={'cp-generations' + (kind === 'video' ? ' is-video' : '')}>
-        {readyFiles.map((f) => (
-          <MediaView
-            key={f.fileId}
-            projectId={projectId}
-            fileId={f.fileId}
-            kind={kind}
-            className={kind === 'video' ? 'cp-media-video' : 'cp-media-image'}
-            alt={action.title}
-          />
-        ))}
-      </div>
-    );
-  }
-  if (failed) {
-    return <small className="muted cp-gen-status cp-gen-failed">生成失败：{String(statusQuery.data?.errorMessage ?? statusQuery.data?.errorCode ?? '未知错误')}</small>;
-  }
+  const q = statusQuery.data;
+  const st = q?.status ?? result.status;
+  const totalCount = q?.candidateCount ?? result.candidateCount ?? 1;
+  const readyCount = Math.max(readyFiles.length, q?.readyCount ?? 0);
+  const failedCount = q?.failedCount ?? (q?.candidates ? q.candidates.filter((c) => c.status === 'failed').length : 0);
+  const errors = collectGenerationErrors(q);
+  const isTerminal = isGenerationTerminal(st) || (generationId === null && jobId === null && readyFiles.length > 0);
+  const hasErrorAttention = st === 'error' || errors.length > 0 || failedCount > 0 || st === 'failed' || st === 'partial';
+
+  const [actionBusy, setActionBusy] = useState<'cancel' | 'retry' | null>(null);
+  const [actionMsg, setActionMsg] = useState<string | null>(null);
+
+  const doCancel = async (): Promise<void> => {
+    if (actionBusy) return;
+    setActionBusy('cancel');
+    setActionMsg(null);
+    try {
+      await api.cancelGeneration(projectId, {
+        ...(generationId ? { generationId } : {}),
+        ...(jobId ? { jobId } : {}),
+      });
+      setActionMsg('已取消本次生成');
+      await statusQuery.refetch();
+    } catch (err) {
+      setActionMsg('取消失败：' + (err instanceof Error ? err.message : String(err)));
+    } finally {
+      setActionBusy(null);
+    }
+  };
+
+  const doRetry = async (): Promise<void> => {
+    if (actionBusy) return;
+    setActionBusy('retry');
+    setActionMsg(null);
+    try {
+      const res = await api.retryGeneration(projectId, {
+        ...(generationId ? { generationId } : {}),
+        ...(jobId ? { jobId } : {}),
+      });
+      setActiveIds({
+        generationId: typeof res.generationId === 'string' ? res.generationId : (res.kind === 'image' ? null : generationId),
+        jobId: typeof res.jobId === 'string' ? res.jobId : (res.kind === 'video' ? null : jobId),
+      });
+      setActionMsg('已按原提示词重新提交生成');
+      window.setTimeout(() => void statusQuery.refetch(), 400);
+    } catch (err) {
+      setActionMsg('重新提交失败：' + (err instanceof Error ? err.message : String(err)));
+    } finally {
+      setActionBusy(null);
+    }
+  };
+
+  const statusChipTone = st === 'succeeded' ? 'ok' : (st === 'failed' || st === 'partial' || st === 'error' || errors.length > 0) ? 'warn' : 'neutral';
+  const statusChipText = st === 'error'
+    ? '提交异常（未确认接单）'
+    : !isTerminal
+      ? generationStatusLabel('running', readyCount, Number(totalCount) || 1) + '…'
+      : generationStatusLabel(st, readyCount, Number(totalCount) || 1);
+
   return (
-    <small className="muted cp-gen-status">
-      <span className="cp-gen-spin" aria-hidden="true" />
-      {shouldPoll ? '后台生成中，完成后会自动在这里显示' : (result.message ?? '任务已在后台处理中')}
-    </small>
+    <div className={'cp-gen-result-block' + (isTerminal && st === 'succeeded' ? ' is-done' : '')} data-testid="generation-result-block" data-action-id={action.id} data-status={st ?? ''}>
+      <div className="cp-gen-statusbar">
+        {!isTerminal ? <span className="cp-gen-spin" aria-hidden="true" /> : null}
+        <span className={'chip ' + statusChipTone}>{statusChipText}</span>
+        {q?.modelId ? <small className="muted">{q.modelId}</small> : null}
+        {q?.protocol ? <small className="muted">{protocolShortLabel(q.protocol)}</small> : null}
+        <span className="spacer" />
+        {!isTerminal ? (
+          <button type="button" className="flat cp-mini-btn" disabled={actionBusy !== null} onClick={() => void doCancel()} data-testid="cancel-generation-btn">
+            {actionBusy === 'cancel' ? '取消中…' : '取消生成'}
+          </button>
+        ) : null}
+        {(isTerminal || st === 'error') && st !== 'succeeded' ? (
+          <button type="button" className="flat cp-mini-btn" disabled={actionBusy !== null} onClick={() => void doRetry()} data-testid="retry-generation-btn">
+            {actionBusy === 'retry' ? '提交中…' : '↻ 重新生成'}
+          </button>
+        ) : null}
+      </div>
+
+      {readyFiles.length > 0 ? (
+        <div className={'cp-generations' + (kind === 'video' ? ' is-video' : '')}>
+          {readyFiles.map((f) => (
+            <MediaView
+              key={f.fileId}
+              projectId={projectId}
+              fileId={f.fileId}
+              kind={kind}
+              className={kind === 'video' ? 'cp-media-video' : 'cp-media-image'}
+              alt={action.title}
+            />
+          ))}
+        </div>
+      ) : null}
+
+      {hasErrorAttention && errors.length > 0 ? (
+        <div className="cp-gen-errors" role="alert" data-testid="generation-error-box">
+          <b>{st === 'failed' || readyCount === 0 ? '生成未成功，报错原因：' : '部分生成遇到问题：'}</b>
+          <ul>
+            {errors.map((line, i) => <li key={i}>{line}</li>)}
+          </ul>
+          {q?.protocol === 'ark_video' ? <small className="muted">若渠道是中转站而非火山官方，请到「模型配置」把该渠道类型手动改为「视频生成 · Grok/xAI 兼容（/v1/videos）」。</small> : null}
+        </div>
+      ) : st === 'cancelled' || actionMsg === '已取消本次生成' ? (
+        <small className="muted cp-gen-status">本次生成已取消。</small>
+      ) : !isTerminal && q?.detail ? (
+        <small className="muted cp-gen-detail-line">{q.detail}</small>
+      ) : null}
+
+      {actionMsg && actionMsg !== '已取消本次生成' ? <small className="muted cp-gen-action-msg">{actionMsg}</small> : null}
+    </div>
   );
 }
 
@@ -143,7 +251,7 @@ function ActionCard({ action, projectId, decide, busy, onCancelOnly }: {
   const pending = action.status === 'pending' || action.status === 'executing';
   const approveDisabled = busy || action.status === 'executing' || (wantsKey && credential.trim().length < 8);
 
-  if (onCancelOnly) {
+  if (onCancelOnly || action.status === 'cancelled') {
     return (
       <div className="cp-done-note">
         <div className="cp-done-head">
@@ -213,6 +321,12 @@ function ActionCard({ action, projectId, decide, busy, onCancelOnly }: {
       {action.status === 'executed' && !isConfig && projectId ? (
         <GenerationResultView projectId={projectId} action={action} />
       ) : null}
+      {action.status === 'failed' && !isConfig && projectId ? (
+        <div className="cp-failed-gen-bar">
+          <small className="warn">任务提交失败，可点击重试。</small>
+          <button type="button" className="flat cp-mini-btn" disabled={busy} onClick={() => decide({ actionId: action.id, decision: 'approve' })}>重试</button>
+        </div>
+      ) : null}
       {action.status === 'executed' && isConfig ? (
         <small className="muted">已完成配置。可以继续对话检查渠道或切换模型。</small>
       ) : null}
@@ -223,6 +337,106 @@ function ActionCard({ action, projectId, decide, busy, onCancelOnly }: {
 const CHEVRON_RIGHT = (
   <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 3.5l4.5 4.5L6 12.5" /></svg>
 );
+
+function SentImageThumb({ projectId, fileId, name }: { projectId: string | undefined; fileId: string; name: string }): JSX.Element {
+  const { url } = useBlobUrl(projectId, fileId);
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className="cp-sent-img-btn" onClick={() => setOpen((v) => !v)} title={name}>
+        {url ? <img src={url} alt={name} className="cp-sent-img" /> : <span className="cp-sent-img-loading">图片加载中…</span>}
+      </button>
+      {open && url ? (
+        <div className="cp-lightbox" role="dialog" aria-modal="true" onClick={() => setOpen(false)}>
+          <img src={url} alt={name} className="cp-lightbox-img" />
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+export function WorkspaceDirBar({ projectId }: { projectId: string | undefined }): JSX.Element | null {
+  const queryClient = useQueryClient();
+  const [pathDraft, setPathDraft] = useState('');
+  const [editingPath, setEditingPath] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  const wsQuery = useQuery({
+    queryKey: ['project-workspace', projectId ?? ''],
+    queryFn: async () => {
+      if (!projectId) return { workspaceRoot: null as string | null };
+      const res = await api.projects();
+      const list = Array.isArray(res) ? res : (res.projects ?? []);
+      const found = list.find((p) => p.id === projectId) as { workspaceRoot?: string | null } | undefined;
+      return { workspaceRoot: found?.workspaceRoot ?? null };
+    },
+    enabled: Boolean(projectId),
+  });
+  const root = wsQuery.data?.workspaceRoot ?? null;
+
+  const bind = async (path: string): Promise<void> => {
+    if (!projectId || !path.trim()) return;
+    setBusy(true); setErr(null);
+    try {
+      await api.updateProjectWorkspace(projectId, path.trim());
+      setEditingPath(false); setPathDraft('');
+      await queryClient.invalidateQueries({ queryKey: ['project-workspace', projectId] });
+      await queryClient.invalidateQueries({ queryKey: ['projects'] });
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const chooseNative = async (): Promise<void> => {
+    if (!desktopAvailable()) { setEditingPath(true); return; }
+    try {
+      const picked = await pickGrantDirectory();
+      if (picked) await bind(picked);
+    } catch {
+      setEditingPath(true);
+    }
+  };
+
+  if (!projectId) return null;
+  if (!root && !editingPath) {
+    return (
+      <div className="cp-workspace-bar is-unbound" data-testid="workspace-dir-bar">
+        <span className="muted">📁 目录权限：选择文件夹后 Agent 可读写该目录</span>
+        <button type="button" className="flat cp-mini-btn" disabled={busy} onClick={() => void chooseNative()}>{desktopAvailable() ? '选择目录' : '设置目录'}</button>
+      </div>
+    );
+  }
+
+  if (!root && editingPath) {
+    return (
+      <div className="cp-workspace-bar" data-testid="workspace-dir-bar">
+        <input value={pathDraft} onChange={(e) => setPathDraft(e.target.value)} placeholder="输入目录绝对路径，如 D:/projects/my-drama" aria-label="项目目录路径" />
+        <button type="button" className="solid cp-mini-btn" disabled={busy || !pathDraft.trim()} onClick={() => void bind(pathDraft)}>绑定</button>
+        <button type="button" className="flat cp-mini-btn" onClick={() => setEditingPath(false)}>取消</button>
+        {err ? <small className="warn">{err}</small> : null}
+      </div>
+    );
+  }
+
+  return (
+    <div className="cp-workspace-bar" data-testid="workspace-dir-bar">
+      <span className="chip ok">目录已授权</span>
+      <small className="cp-ws-path" title={root ?? ''}>{root}</small>
+      {editingPath ? (
+        <span className="cp-ws-inline-form">
+          <input value={pathDraft} onChange={(e) => setPathDraft(e.target.value)} placeholder="新的目录绝对路径" aria-label="新的项目目录路径" />
+          <button type="button" className="solid cp-mini-btn" disabled={busy || !pathDraft.trim()} onClick={() => void bind(pathDraft)}>保存</button>
+        </span>
+      ) : (
+        <button type="button" className="flat cp-mini-btn" onClick={() => { setPathDraft(root ?? ''); setEditingPath(true); }}>更改</button>
+      )}
+      {err ? <small className="warn">{err}</small> : null}
+    </div>
+  );
+}
 
 /**
  * Codex-style collapsible thinking & tool summary.
@@ -329,6 +543,9 @@ function formatToolSummary(raw: string): string {
 export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpenPanel, compact }: ChatPanelProps): JSX.Element {
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState('');
+  const [attachments, setAttachments] = useState<DraftAttachment[]>([]);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [editing, setEditing] = useState<{ turnId: string; text: string } | null>(null);
   const [turnError, setTurnError] = useState<string | null>(null);
   const [openDocTab, setOpenDocTab] = useState<'guide' | 'tools' | 'skills' | null>(null);
@@ -340,6 +557,10 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
   const modelMenuRef = useRef<HTMLDivElement>(null);
   const modelSearchRef = useRef<HTMLInputElement>(null);
   const logRef = useRef<HTMLDivElement>(null);
+  const scrollStateRef = useRef<ScrollFollowState>(createInitialScrollState(Date.now(), 2000));
+  const programmaticScrollUntilRef = useRef<number>(0);
+  const userScrollIntentUntilRef = useRef<number>(0);
+  const lastMsgIdRef = useRef<string>('');
   const clientIdsRef = useRef(createChatClientIdStore());
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -351,7 +572,7 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
   const [clockMs, setClockMs] = useState(() => Date.now());
   const [recentCompletedId, setRecentCompletedId] = useState<string | null>(null);
 
-  const { messages } = useMessages(conversationId);
+  const { messages, isLoading: messagesLoading } = useMessages(conversationId);
   const turnsQuery = useQuery({
     queryKey: ['turns', conversationId],
     queryFn: async () => api.turns(conversationId),
@@ -447,6 +668,11 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
     setPendingTurn(null);
     setEditing(null);
     setTurnError(null);
+    setAttachError(null);
+    setAttachments((prev) => {
+      for (const it of prev) if (it.previewUrl) URL.revokeObjectURL(it.previewUrl);
+      return [];
+    });
   }, [conversationId]);
 
   // Tick clock only while a local pending turn exists (to expire the not-yet-in-list grace window).
@@ -464,11 +690,21 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
     queryFn: async () => api.agentModelOptions(),
     enabled: canConfigure,
   });
+  const messageActionIds = useMemo(() => {
+    const ids: string[] = [];
+    for (const m of messages) {
+      const cards = m.contentJson && Array.isArray((m.contentJson as { cards?: unknown }).cards)
+        ? ((m.contentJson as { cards?: Array<Record<string, unknown>> }).cards ?? [])
+        : [];
+      for (const c of cards) if (c && c.type === 'action_card' && typeof c.actionId === 'string') ids.push(c.actionId);
+    }
+    return [...new Set(ids)].sort();
+  }, [messages]);
   const actionsQuery = useQuery({
-    queryKey: ['conversation-actions', conversationId],
-    queryFn: async () => api.conversationActions(conversationId),
+    queryKey: ['conversation-actions', conversationId, messageActionIds.join(',')],
+    queryFn: async () => api.conversationActions(conversationId, messageActionIds),
     enabled: conversationId !== '',
-    refetchInterval: activeTurn ? 1200 : 4000,
+    refetchInterval: activeTurn ? 1200 : 6000,
   });
   const toolDocs = useQuery({ queryKey: ['studio-tool-docs'], queryFn: async () => api.studioToolDocs(), enabled: openDocTab !== null });
   const skillDocs = useQuery({ queryKey: ['studio-skill-docs'], queryFn: async () => api.studioSkillDocs(), enabled: openDocTab === 'skills' });
@@ -562,11 +798,67 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
     void queryClient.invalidateQueries({ queryKey: ['turns', conversationId] });
   }, [conversationId, queryClient]);
 
+  const uploadAttachmentFiles = useCallback(async (filesIn: File[]): Promise<void> => {
+    if (filesIn.length === 0) return;
+    if (!projectId) { setAttachError('请先进入一个项目后再添加附件'); return; }
+    setAttachError(null);
+    const prepared = filesIn.map((f) => ({
+      name: f.name || ('附件-' + Date.now()),
+      contentType: normalizeContentType(f),
+      byteSize: f.size,
+    }));
+    const check = validateNewAttachments(prepared, attachments.filter((a) => !a.error).length);
+    if (!check.ok) { setAttachError(check.error ?? '附件不符合要求'); return; }
+
+    for (let i = 0; i < filesIn.length; i += 1) {
+      const file = filesIn[i]!;
+      const info = prepared[i]!;
+      const kind = classifyAttachmentKind(info.name, info.contentType);
+      const localId = 'att-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+      const previewUrl = kind === 'image' ? URL.createObjectURL(file) : undefined;
+      const draftItem: DraftAttachment = {
+        localId, name: info.name, contentType: info.contentType, byteSize: info.byteSize, kind,
+        ...(previewUrl ? { previewUrl } : {}), uploading: true,
+      };
+      setAttachments((prev) => [...prev, draftItem]);
+      try {
+        const contentBase64 = await fileToBase64(file);
+        const uploaded = await api.uploadFile(projectId, { name: info.name, contentType: info.contentType, contentBase64 });
+        setAttachments((prev) => prev.map((it) => it.localId === localId ? { ...it, uploading: false, fileId: uploaded.id, byteSize: uploaded.byteSize } : it));
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setAttachments((prev) => prev.map((it) => it.localId === localId ? { ...it, uploading: false, error: msg } : it));
+        setAttachError('「' + info.name + '」上传失败：' + msg);
+      }
+    }
+  }, [projectId, attachments]);
+
+  const removeAttachment = useCallback((localId: string) => {
+    setAttachments((prev) => {
+      const target = prev.find((x) => x.localId === localId);
+      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((x) => x.localId !== localId);
+    });
+  }, []);
+
+  const handleComposerPaste = useCallback((event: import('react').ClipboardEvent<HTMLTextAreaElement>): void => {
+    const files = extractClipboardFiles(event.clipboardData);
+    if (files.length > 0) {
+      event.preventDefault();
+      void uploadAttachmentFiles(files);
+    }
+  }, [uploadAttachmentFiles]);
+
   const send = useMutation({
-    mutationFn: async (text: string) => api.sendMessage(conversationId, clientIdsRef.current.idFor(conversationId, text), text),
-    onSuccess: (res) => {
-      clientIdsRef.current.ack(conversationId, draft);
-      setDraft(''); setEditing(null); setTurnError(null);
+    mutationFn: async (input: { text: string; attachments: DraftAttachment[] }) => {
+      const attPayload = toAttachmentPayload(input.attachments);
+      return api.sendMessage(conversationId, clientIdsRef.current.idFor(conversationId, input.text + '|' + attPayload.map((a) => a.fileId).join(',')), input.text, attPayload);
+    },
+    onSuccess: (res, vars) => {
+      clientIdsRef.current.ack(conversationId, vars.text);
+      for (const it of vars.attachments) if (it.previewUrl) URL.revokeObjectURL(it.previewUrl);
+      setAttachments([]);
+      setDraft(''); setEditing(null); setTurnError(null); setAttachError(null);
       beginLocalTurn(res.turn.id);
       void queryClient.invalidateQueries({ queryKey: ['messages', conversationId] });
       void queryClient.invalidateQueries({ queryKey: ['planning', conversationId] });
@@ -629,7 +921,7 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
     handledPromptNonce.current = pendingChatPrompt.nonce;
     clearPendingChatPrompt();
     if (pendingChatPrompt.autoSend) {
-      if (!closed && !activeTurn && !send.isPending) send.mutate(pendingChatPrompt.text);
+      if (!closed && !activeTurn && !send.isPending) send.mutate({ text: pendingChatPrompt.text, attachments: [] });
       else setDraft(pendingChatPrompt.text);
     } else setDraft(pendingChatPrompt.text);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -680,14 +972,135 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
     bridgeTrace && (bridgeTrace.isActive || bridgeTrace.streamedText.length > 0 || bridgeTrace.reasoning.length > 0 || bridgeTrace.tools.length > 0),
   );
 
-  // Auto-scroll only when user is near bottom and stream text actually grows (not on every tick).
-  const streamedLen = bridgeTrace?.streamedText.length ?? 0;
+  // ---- Auto-scroll to bottom: default on open, panel switch back, conversation change and new/streaming content ----
+  const scrollToBottomNow = useCallback((smooth = false) => {
+    const el = logRef.current;
+    if (!el) return;
+    const target = bottomScrollTop(el.scrollHeight, el.clientHeight);
+    programmaticScrollUntilRef.current = Date.now() + 120;
+    if (smooth && typeof el.scrollTo === 'function') el.scrollTo({ top: target, behavior: 'smooth' });
+    else el.scrollTop = target;
+  }, []);
+
+  // User-initiated scroll (wheel / touchmove / scrollbar drag / keyboard) updates whether we should keep following.
+  const handleTranscriptScroll = useCallback(() => {
+    const el = logRef.current;
+    if (!el) return;
+    // Ignore programmatic scroll events fired right after our own scrollTop assignment.
+    if (Date.now() < programmaticScrollUntilRef.current && Date.now() > userScrollIntentUntilRef.current) return;
+    const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+    scrollStateRef.current = applyUserScroll(scrollStateRef.current, dist);
+  }, []);
+
+  // Whenever conversation changes OR this ChatPanel mounts (e.g. switching back from 编剧/资产/视频制作 tabs),
+  // enter forced-bottom mode immediately and keep re-snapping while content/images load for up to 2.5s.
   useEffect(() => {
-    const logEl = logRef.current;
-    if (!logEl) return;
-    const nearBottom = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 260;
-    if (nearBottom) logEl.scrollTop = logEl.scrollHeight;
-  }, [messages.length, streamedLen, pendingActions.length]);
+    scrollStateRef.current = createInitialScrollState(Date.now(), 2500);
+    scrollToBottomNow(false);
+    const raf1 = window.requestAnimationFrame(() => scrollToBottomNow(false));
+    const t1 = window.setTimeout(() => scrollToBottomNow(false), 80);
+    const t2 = window.setTimeout(() => scrollToBottomNow(false), 300);
+    const t3 = window.setTimeout(() => {
+      const el = logRef.current;
+      const dist = el ? el.scrollHeight - el.scrollTop - el.clientHeight : 0;
+      if (scrollStateRef.current.pinnedToBottom && shouldStickToBottom(scrollStateRef.current, dist, Date.now())) scrollToBottomNow(false);
+    }, 900);
+    const t4 = window.setTimeout(() => {
+      const el = logRef.current;
+      const dist = el ? el.scrollHeight - el.scrollTop - el.clientHeight : 0;
+      if (scrollStateRef.current.pinnedToBottom && shouldStickToBottom(scrollStateRef.current, dist, Date.now())) scrollToBottomNow(false);
+    }, 1800);
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      window.clearTimeout(t1); window.clearTimeout(t2); window.clearTimeout(t3); window.clearTimeout(t4);
+    };
+  }, [conversationId, scrollToBottomNow]);
+
+  // Once initial messages query finishes loading, force bottom again (content just appeared).
+  useEffect(() => {
+    if (messagesLoading) return;
+    scrollStateRef.current = { pinnedToBottom: true, settlingInitial: true, settleUntilMs: Date.now() + 1800 };
+    scrollToBottomNow(false);
+    const raf = window.requestAnimationFrame(() => scrollToBottomNow(false));
+    const t = window.setTimeout(() => { if (scrollStateRef.current.pinnedToBottom) scrollToBottomNow(false); }, 120);
+    return () => { window.cancelAnimationFrame(raf); window.clearTimeout(t); };
+  }, [messagesLoading, conversationId, scrollToBottomNow]);
+
+  // Keep following bottom when messages arrive, streamed text grows, tools/cards update —
+  // as long as the user hasn't scrolled away from the bottom.
+  const streamedLen = bridgeTrace?.streamedText.length ?? 0;
+  const reasoningLen = bridgeTrace?.reasoning.length ?? 0;
+  const toolCount = bridgeTrace?.tools.length ?? 0;
+  const lastMsgId = messages[messages.length - 1]?.id ?? '';
+  useEffect(() => {
+    const el = logRef.current;
+    if (!el) return;
+    const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const now = Date.now();
+    // A brand-new user message appended (lastMsgId changed to a newer one) always scrolls to bottom.
+    const prevLastMsgId = lastMsgIdRef.current;
+    lastMsgIdRef.current = lastMsgId;
+    const lastMessageAppended = prevLastMsgId !== '' && lastMsgId !== '' && prevLastMsgId !== lastMsgId;
+    if (shouldStickToBottom(scrollStateRef.current, dist, now) || (lastMessageAppended && dist < 900)) {
+      scrollToBottomNow(false);
+    }
+    }, [messages.length, lastMsgId, streamedLen, reasoningLen, toolCount, pendingActions.length, scrollToBottomNow]);
+
+  // ResizeObserver keeps transcript pinned to bottom when late images/video/cards expand its height,
+  // or when the container itself resizes (window resize, sidebar collapse/expand, docs drawer open/close).
+  useEffect(() => {
+    const el = logRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    let prevH = el.scrollHeight;
+    const ro = new ResizeObserver(() => {
+      const curH = el.scrollHeight;
+      const grew = curH > prevH;
+      prevH = curH;
+      if (grew && shouldStickToBottom(scrollStateRef.current, el.scrollHeight - el.scrollTop - el.clientHeight, Date.now())) {
+        scrollToBottomNow(false);
+      }
+    });
+    ro.observe(el);
+    const observeChildren = (): void => {
+      for (const child of Array.from(el.querySelectorAll('.cp-turn, .cp-turn-group, .cp-confirm-list, .cp-live-turn'))) ro.observe(child);
+    };
+    observeChildren();
+    const iv = window.setInterval(observeChildren, 1500);
+    return () => { window.clearInterval(iv); ro.disconnect(); };
+  }, [scrollToBottomNow]);
+
+  useEffect(() => {
+    const el = logRef.current;
+    if (!el) return undefined;
+    const onWheelOrTouch = (ev?: Event): void => {
+      userScrollIntentUntilRef.current = Date.now() + 250;
+      const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+      if (ev && ev.type === 'wheel') {
+        const dy = (ev as WheelEvent).deltaY;
+        if (dy < 0) {
+          scrollStateRef.current = applyUserScroll({ ...scrollStateRef.current, settlingInitial: false, settleUntilMs: 0 }, Math.max(dist + 20, 120));
+          return;
+        }
+      }
+      if (dist > 80) scrollStateRef.current = applyUserScroll({ ...scrollStateRef.current, settlingInitial: false, settleUntilMs: 0 }, dist);
+    };
+    const onLoadCapture = (ev: Event): void => {
+      const t = ev.target as HTMLElement | null;
+      if (t && (t.tagName === 'IMG' || t.tagName === 'VIDEO')) {
+        if (shouldStickToBottom(scrollStateRef.current, el.scrollHeight - el.scrollTop - el.clientHeight, Date.now())) scrollToBottomNow(false);
+      }
+    };
+    el.addEventListener('scroll', handleTranscriptScroll, { passive: true });
+    el.addEventListener('wheel', onWheelOrTouch, { passive: true });
+    el.addEventListener('touchstart', onWheelOrTouch, { passive: true });
+    el.addEventListener('load', onLoadCapture, true);
+    return () => {
+      el.removeEventListener('scroll', handleTranscriptScroll);
+      el.removeEventListener('wheel', onWheelOrTouch);
+      el.removeEventListener('touchstart', onWheelOrTouch);
+      el.removeEventListener('load', onLoadCapture, true);
+    };
+  }, [handleTranscriptScroll, scrollToBottomNow]);
 
   const blockedEvent = useMemo(() => {
     const scope = activeTurnId ? stream.events.filter((e) => e.turnId === activeTurnId) : [];
@@ -696,12 +1109,21 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
 
   const submitDraft = (text: string): void => {
     const t = text.trim();
-    if (!t || send.isPending || closed || activeTurn) return;
+    const uploadingCount = attachments.filter((a) => a.uploading).length;
+    if (uploadingCount > 0) { setAttachError('附件正在上传中，请稍候一秒再发送'); return; }
+    const readyAtts = attachments.filter((a) => a.fileId && !a.error);
+    if ((!t && readyAtts.length === 0) || send.isPending || closed || activeTurn) return;
+    scrollStateRef.current = createInitialScrollState(Date.now(), 2500);
+    scrollToBottomNow(false);
     if (editing) {
-      if (!retryTurnMutation.isPending) retryTurnMutation.mutate({ turnId: editing.turnId, text: t, mode: 'edit' });
+      if (!retryTurnMutation.isPending) {
+        retryTurnMutation.mutate({ turnId: editing.turnId, text: t || '请查看附件', mode: 'edit' });
+        for (const it of readyAtts) if (it.previewUrl) URL.revokeObjectURL(it.previewUrl);
+        setAttachments([]);
+      }
       return;
     }
-    send.mutate(t);
+    send.mutate({ text: t || '请查看我附带的附件', attachments: readyAtts });
   };
 
   const defaultChannel = availableModels.find((c) => c.hasKey)?.channelId ?? '';
@@ -846,7 +1268,25 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
               nodes.push(
                 <div key={message.id} className="cp-turn-group">
                   <div className="cp-msg-wrap user" data-message-id={message.id}>
-                    <div className="cp-user-bubble"><p className="cp-user-text">{message.content}</p></div>
+                    {(() => {
+                      const msgAtts = message.contentJson && Array.isArray((message.contentJson as { attachments?: unknown }).attachments)
+                        ? ((message.contentJson as { attachments: Array<{ fileId?: string; name?: string; contentType?: string; kind?: string }> }).attachments ?? [])
+                        : [];
+                      return (
+                        <div className="cp-user-bubble">
+                          {msgAtts.length > 0 ? (
+                            <div className="cp-msg-attachments" data-testid="sent-attachments">
+                              {msgAtts.map((a, i) => (
+                                a.kind === 'image' && a.fileId
+                                  ? <SentImageThumb key={a.fileId + ':' + String(i)} projectId={projectId} fileId={a.fileId} name={a.name ?? '图片'} />
+                                  : <span key={(a.fileId ?? '') + ':' + String(i)} className="cp-sent-file-chip">📄 {a.name ?? '附件'}</span>
+                              ))}
+                            </div>
+                          ) : null}
+                          {message.content ? <p className="cp-user-text">{message.content}</p> : null}
+                        </div>
+                      );
+                    })()}
                     {turn && turn.status !== 'queued' && turn.status !== 'running' ? (
                       <div className="cp-msg-actions user">
                         <CopyIconButton text={message.content} />
@@ -879,7 +1319,9 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
                         }
                         if (c.type === 'action_card' && typeof c.actionId === 'string') {
                           const action = actionsById.get(c.actionId);
-                          if (!action || action.status === 'cancelled') return null;
+                          if (!action) {
+                            return <div key={message.id + '-act-pending-' + c.actionId} className="cp-gen-placeholder muted"><span className="cp-gen-spin" aria-hidden="true" />正在读取生成任务卡片…</div>;
+                          }
                           return <ActionCard key={message.id + '-act-' + action.id} action={action} projectId={projectId} decide={decideMutation.mutate} busy={decideMutation.isPending} />;
                         }
                         return null;
@@ -949,10 +1391,31 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
             <button type="button" className="flat cp-mini-btn" onClick={() => { setEditing(null); setDraft(''); }}>取消</button>
           </div>
         ) : null}
+        <WorkspaceDirBar projectId={projectId} />
         <div className={'cp-composer-box' + (activeTurn ? ' is-busy' : '')} data-testid="chat-composer">
+          {attachments.length > 0 || attachError ? (
+            <div className="cp-attach-strip" data-testid="composer-attachment-preview">
+              {attachments.map((it) => (
+                <div key={it.localId} className={'cp-attach-card' + (it.kind === 'image' ? ' is-image' : ' is-file') + (it.error ? ' is-error' : '')} data-attach-name={it.name}>
+                  {it.kind === 'image' && it.previewUrl ? (
+                    <img src={it.previewUrl} alt={it.name} className="cp-attach-thumb" />
+                  ) : (
+                    <span className="cp-attach-icon" aria-hidden="true">{it.kind === 'image' ? '🖼' : '📄'}</span>
+                  )}
+                  <div className="cp-attach-meta">
+                    <span className="cp-attach-name" title={it.name}>{it.name}</span>
+                    <small className={it.error ? 'warn' : 'muted'}>{it.error ? '上传失败' : it.uploading ? '上传中…' : formatByteSize(it.byteSize)}</small>
+                  </div>
+                  <button type="button" className="cp-attach-remove" aria-label={'移除 ' + it.name} title="移除附件" onClick={() => removeAttachment(it.localId)}>×</button>
+                </div>
+              ))}
+              {attachError ? <div className="cp-attach-error warn" role="alert">{attachError}</div> : null}
+            </div>
+          ) : null}
           <textarea
             ref={inputRef}
             value={draft}
+            onPaste={handleComposerPaste}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -960,13 +1423,36 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
                 submitDraft(draft);
               }
             }}
-            placeholder={closed ? '点击左下角选择对话模型后开始…' : activeTurn ? '正在生成回复，可点击右下角停止…' : '和 Acme 一起创作剧本、分镜或画面…'}
+            placeholder={closed ? '点击左下角选择对话模型后开始…' : activeTurn ? '正在生成回复，可点击右下角停止…' : '和 Acme 一起创作，可直接 Ctrl+V 粘贴图片或文件…'}
             disabled={closed}
             rows={1}
             aria-label="对话输入"
           />
           <div className="cp-composer-bar">
             <div className="cp-composer-left">
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                style={{ display: 'none' }}
+                data-testid="composer-file-input"
+                onChange={(e) => {
+                  const list = e.target.files ? Array.from(e.target.files) : [];
+                  e.target.value = '';
+                  void uploadAttachmentFiles(list);
+                }}
+              />
+              <button
+                type="button"
+                className="cp-icon-btn cp-attach-btn"
+                data-testid="composer-attach-btn"
+                title={'添加图片或文件附件（最多 ' + String(MAX_CHAT_ATTACHMENTS) + ' 个，单文件 ≤ 4MB），也可直接在输入框 Ctrl+V 粘贴'}
+                aria-label="添加附件"
+                disabled={closed || !projectId}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15.5 10.5l-4.8 4.8a4 4 0 01-5.7-5.7l5.3-5.3a2.6 2.6 0 013.7 3.7l-4.9 4.9a1.3 1.3 0 01-1.9-1.9l4.4-4.4" /></svg>
+              </button>
               <div className="cp-model-wrap" ref={modelMenuRef}>
                 <button
                   type="button"
@@ -1051,7 +1537,7 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
                   className="cp-send-btn"
                   data-testid="send-turn-btn"
                   type="submit"
-                  disabled={closed || send.isPending || retryTurnMutation.isPending || draft.trim().length === 0}
+                  disabled={closed || send.isPending || retryTurnMutation.isPending || (draft.trim().length === 0 && attachments.length === 0) || attachments.some((a) => a.uploading)}
                   aria-label="发送"
                   title="发送 (Enter)"
                 >

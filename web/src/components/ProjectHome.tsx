@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type JSX } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../lib/api';
+import { pickGrantDirectory, desktopAvailable } from '../lib/desktop';
 import { useStudio } from '../state/store';
 import { money, shortTime } from '../lib/format';
 import { PROJECT_TEMPLATES, templateLabel, templateMeta } from '../lib/templates';
@@ -24,6 +25,8 @@ export function ProjectHome(): JSX.Element {
   const setNotice = useStudio((state) => state.setNotice);
   const openWizard = useStudio((state) => state.openWizard);
   const [name, setName] = useState('');
+  const [workspaceDir, setWorkspaceDir] = useState('');
+  const [pickingDir, setPickingDir] = useState(false);
   const [template, setTemplate] = useState<string>(PROJECT_TEMPLATES[0].id);
   const [focusId, setFocusId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -46,6 +49,10 @@ export function ProjectHome(): JSX.Element {
       setError('请填写项目名称');
       return;
     }
+    if (!workspaceDir.trim()) {
+      setError('创建项目需要先选择项目目录路径（Agent 将在该授权目录内读写文件）');
+      return;
+    }
     setCreating(true);
     setError(null);
     try {
@@ -54,10 +61,13 @@ export function ProjectHome(): JSX.Element {
         name: name.trim(),
         template,
         aspect: meta?.defaultAspect ?? '16:9',
+        workspaceRoot: workspaceDir.trim(),
       });
+      const initialConv = await api.createConversation(created.id, { title: '新对话' }).catch(() => null);
       await queryClient.invalidateQueries({ queryKey: ['projects'] });
+      useStudio.getState().setPanel('chat');
       setProject(created.id);
-      setConversation(null);
+      setConversation(initialConv ? initialConv.id : null);
       setNotice('项目「' + created.name + '」已创建，开始编辑吧');
       setView('studio');
     } catch (cause) {
@@ -120,6 +130,39 @@ export function ProjectHome(): JSX.Element {
                 <option key={item.id} value={item.id}>{item.label}</option>
               ))}
             </select>
+          </label>
+          <label className="quickdir" style={{ flex: 1, minWidth: 260 }}>
+            项目目录路径（必选，授权 Agent 读写此目录）
+            <span style={{ display: 'flex', gap: 6, marginTop: 4 }}>
+              <input
+                value={workspaceDir}
+                onChange={(e) => setWorkspaceDir(e.target.value)}
+                placeholder="选择本地文件夹或输入绝对路径，如 D:/projects/my-drama"
+                style={{ flex: 1 }}
+                aria-label="新建项目目录路径"
+                data-testid="create-project-workspace-input"
+              />
+              <button
+                type="button"
+                className="flat"
+                disabled={pickingDir}
+                onClick={() => {
+                  void (async () => {
+                    if (!desktopAvailable()) {
+                      setError('当前不在桌面客户端内，请直接输入本机目录的绝对路径');
+                      return;
+                    }
+                    setPickingDir(true);
+                    try {
+                      const picked = await pickGrantDirectory();
+                      if (picked) setWorkspaceDir(picked);
+                    } finally {
+                      setPickingDir(false);
+                    }
+                  })();
+                }}
+              >{desktopAvailable() ? '选择目录…' : '目录路径'}</button>
+            </span>
           </label>
           <button className="solid" type="button" disabled={creating} onClick={() => void createEmpty()}>
             {creating ? '创建中…' : '新建并进入'}

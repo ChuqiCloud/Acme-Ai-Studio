@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ChangeEvent, type JSX, type 
 import { trapTabIndex } from '../lib/a11y';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../lib/api';
+import { pickGrantDirectory, desktopAvailable } from '../lib/desktop';
 import { useStudio } from '../state/store';
 import { ASPECT_OPTIONS, PROJECT_TEMPLATES, templateDefaultAspect, templateMeta } from '../lib/templates';
 import { bytesToBase64, parseBudgetInput, scriptProblem, splitScript } from '../lib/wizard';
@@ -20,6 +21,7 @@ import { money } from '../lib/format';
 const MAX_FILE_BYTES = 4 * 1024 * 1024;
 
 export function ImportWizard({ templateId }: { templateId: string }): JSX.Element {
+  const [workspaceDir, setWorkspaceDir] = useState('');
   const queryClient = useQueryClient();
   const setProject = useStudio((state) => state.setProject);
   const setConversation = useStudio((state) => state.setConversation);
@@ -110,6 +112,7 @@ export function ImportWizard({ templateId }: { templateId: string }): JSX.Elemen
 
   function stepOneProblem(): string | null {
     if (name.trim().length === 0) return '请填写项目名称';
+    if (!workspaceDir.trim()) return '创建项目需要先选择项目目录路径（授权 Agent 在该目录内读写文件）';
     if (budget === null) return '预算请填写数字，最多两位小数（元）';
     return null;
   }
@@ -131,11 +134,17 @@ export function ImportWizard({ templateId }: { templateId: string }): JSX.Elemen
     let projectId = createdProjectId;
     try {
       if (projectId === null) {
+      if (!workspaceDir.trim()) {
+        setError('创建项目需要先选择项目目录路径（Agent 将在该授权目录内读写文件）');
+        setBusy(false);
+        return;
+      }
         const project = await api.createProject({
           name: name.trim(),
           template,
           aspect,
           budgetLimit: budget ?? 0,
+          workspaceRoot: workspaceDir.trim(),
         });
         projectId = project.id;
         setCreatedProjectId(projectId);
@@ -232,7 +241,16 @@ export function ImportWizard({ templateId }: { templateId: string }): JSX.Elemen
               <input value={budgetRaw} onChange={(e) => setBudgetRaw(e.target.value)} inputMode="decimal" placeholder="0.00" />
             </label>
           </div>
-          <p className="hint">模板决定默认画幅和后续推荐步骤；预算可以在项目里再调整。</p>
+          <label>
+            项目目录路径（必选，授权 Agent 读写此目录）
+            <span style={{ display: 'flex', gap: 6, marginTop: 4 }}>
+              <input value={workspaceDir} onChange={(e) => setWorkspaceDir(e.target.value)} placeholder="选择本地文件夹或输入绝对路径，如 D:/projects/my-drama" aria-label="导入向导项目目录" style={{ flex: 1 }} />
+              {desktopAvailable() ? (
+                <button type="button" className="flat" onClick={() => { void pickGrantDirectory().then((d) => { if (d) setWorkspaceDir(d); }).catch(() => undefined); }}>选择目录…</button>
+              ) : null}
+            </span>
+          </label>
+          <p className="hint">模板决定默认画幅和后续推荐步骤；项目将绑定上面选择的本地目录。</p>
           {error === null ? null : <p className="error" role="alert">{error}</p>}
           <div className="wizardfoot">
             <button className="solid" type="button" onClick={() => {
@@ -304,6 +322,14 @@ export function ImportWizard({ templateId }: { templateId: string }): JSX.Elemen
             <div><dt>剧集</dt><dd>{paragraphs.length > 0 ? episodeTitle.trim() || '第 1 集' : '—'}</dd></div>
             <div><dt>剧本</dt><dd>{paragraphs.length} 段</dd></div>
             <div><dt>源文件</dt><dd>{sourceFile === null ? '—' : sourceFile.name + '（' + fileSize(sourceFile.byteSize) + '）'}</dd></div>
+                      <div><dt>项目目录</dt><dd>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                <input value={workspaceDir} onChange={(e) => setWorkspaceDir(e.target.value)} placeholder="必填：本地目录绝对路径（授权 Agent 读写此目录）" style={{ minWidth: 260 }} aria-label="导入项目目录路径" />
+                {desktopAvailable() ? (
+                  <button type="button" className="flat" onClick={() => { void pickGrantDirectory().then((d) => { if (d) setWorkspaceDir(d); }).catch(() => undefined); }}>选择目录…</button>
+                ) : null}
+              </div>
+            </dd></div>
           </dl>
           <p className="hint">创建后直接进入工作台；项目活动记录会写下创建、剧本修订与文件上传。</p>
           {error === null ? null : <p className="error" role="alert">{error}</p>}

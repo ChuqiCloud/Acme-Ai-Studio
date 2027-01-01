@@ -164,6 +164,51 @@ function query(params: Record<string, string | number | undefined>): string {
 }
 
 /** The studio's only login screen action: password login. Bootstrap is a separate first-run step. */
+export interface ChatAttachmentPayload {
+  fileId: string;
+  name: string;
+  contentType: string;
+  byteSize: number;
+  kind: 'image' | 'file';
+}
+
+export interface GenerationCandidateStatus {
+  candidateId?: string;
+  status: string;
+  jobState?: string;
+  fileId?: string | null;
+  mediaObjectId?: string | null;
+  jobId?: string | null;
+  errorCode?: string | null;
+  errorMessage?: string | null;
+  attemptNo?: number | null;
+}
+
+export interface GenerationStatusView {
+  kind: string;
+  status: string;
+  isTerminal?: boolean;
+  canCancel?: boolean;
+  generationId?: string;
+  jobId?: string;
+  jobState?: string;
+  modelId?: string;
+  channelId?: string | null;
+  channelName?: string | null;
+  protocol?: string | null;
+  candidateCount?: number;
+  readyCount?: number;
+  failedCount?: number;
+  attemptNo?: number | null;
+  elapsedSeconds?: number;
+  errorCode?: string | null;
+  errorMessage?: string | null;
+  detail?: string;
+  hint?: string;
+  candidates?: GenerationCandidateStatus[];
+  readyFiles?: Array<{ fileId: string | null; mediaObjectId: string | null }>;
+}
+
 export const api = {
   async login(username: string, password: string): Promise<AuthSession> {
     const session = await request<AuthSession>('/v1/auth/login', { method: 'POST', body: { username, password } });
@@ -290,8 +335,12 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
     return request('/v1/projects/' + projectId + '/uploads/' + uploadId + '/abort', { method: 'POST' });
   },
 
-  async createProject(input: { name: string; template?: string; aspect?: string; budgetLimit?: number }): Promise<Project> {
+  async createProject(input: { name: string; template?: string; aspect?: string; budgetLimit?: number; workspaceRoot?: string }): Promise<Project> {
     return request<Project>('/v1/projects', { method: 'POST', body: input });
+  },
+
+  async updateProjectWorkspace(projectId: string, workspaceRoot: string | null): Promise<{ id: string; workspaceRoot: string | null }> {
+    return request('/v1/projects/' + projectId + '/workspace', { method: 'PUT', body: { workspaceRoot } });
   },
 
   async conversations(projectId: string): Promise<{ conversations: Conversation[] }> {
@@ -318,8 +367,8 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
     return request('/v1/admin/agent/planning-config', { method: 'PUT', body: { autoApprovePaid } });
   },
 
-  async conversationActions(conversationId: string): Promise<{ actions: AgentActionRequest[] }> {
-    return request('/v1/conversations/' + conversationId + '/actions');
+  async conversationActions(conversationId: string, actionIds?: string[]): Promise<{ actions: AgentActionRequest[] }> {
+    return request('/v1/conversations/' + conversationId + '/actions' + query({ limit: 120, ...(actionIds && actionIds.length > 0 ? { actionIds: actionIds.join(',') } : {}) }));
   },
 
   async decideConversationAction(conversationId: string, actionId: string, decision: 'approve' | 'cancel', credential?: string): Promise<{ action: AgentActionRequest }> {
@@ -340,12 +389,16 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
   },
 
   /** Resolves an image generation or background job to ready fileId/mediaObjectId entries. */
-  async generationStatus(projectId: string, input: { generationId?: string; jobId?: string }): Promise<{
-    kind: string; status: string; generationId?: string; jobId?: string; jobState?: string;
-    errorCode?: string | null; errorMessage?: string | null;
-    readyFiles?: Array<{ fileId: string | null; mediaObjectId: string | null }>;
-  }> {
+  async generationStatus(projectId: string, input: { generationId?: string; jobId?: string }): Promise<GenerationStatusView> {
     return request('/v1/projects/' + projectId + '/generation-status' + query(input));
+  },
+
+  async cancelGeneration(projectId: string, input: { generationId?: string; jobId?: string }): Promise<GenerationStatusView & { cancelled: boolean }> {
+    return request('/v1/projects/' + projectId + '/generations/cancel', { method: 'POST', body: input });
+  },
+
+  async retryGeneration(projectId: string, input: { generationId?: string; jobId?: string }): Promise<{ retried: boolean; kind: string; generationId?: string; jobId?: string }> {
+    return request('/v1/projects/' + projectId + '/generations/retry', { method: 'POST', body: input });
   },
 
   async studioToolDocs(): Promise<{ tools: StudioToolDoc[]; labels: Record<string, string> }> {
@@ -375,16 +428,16 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
     });
   },
 
-  async messages(conversationId: string, limit = 100): Promise<{ messages: Message[] }> {
-    return request<{ messages: Message[] }>('/v1/conversations/' + conversationId + '/messages' + query({ limit }));
+    async messages(conversationId: string, limit = 200): Promise<{ messages: Message[] }> {
+    return request<{ messages: Message[] }>('/v1/conversations/' + conversationId + '/messages' + query({ limit, window: 'latest' }));
   },
 
   async turns(conversationId: string): Promise<{ turns: Turn[] }> {
     return request<{ turns: Turn[] }>('/v1/conversations/' + conversationId + '/turns');
   },
 
-  async sendMessage(conversationId: string, clientMessageId: string, text: string): Promise<{ replayed: boolean; turn: Turn; conversation: Conversation }> {
-    return request('/v1/conversations/' + conversationId + '/messages', { method: 'POST', body: { clientMessageId, text } });
+  async sendMessage(conversationId: string, clientMessageId: string, text: string, attachments?: ChatAttachmentPayload[]): Promise<{ replayed: boolean; turn: Turn; conversation: Conversation }> {
+    return request('/v1/conversations/' + conversationId + '/messages', { method: 'POST', body: { clientMessageId, text, ...(attachments && attachments.length > 0 ? { attachments } : {}) } });
   },
 
   async cancelTurn(conversationId: string, turnId: string): Promise<Turn> {

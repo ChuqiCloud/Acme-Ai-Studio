@@ -3,6 +3,7 @@ import type { MediaStore } from './media/store.js';
 import type { WorkerConfig } from './config.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { JobWorker, type AdapterJobContext, type CollectOutcome, type PollOutcome, type SubmitOutcome, type VendorAdapter } from './domain/worker.js';
+import { registerWorkerWakeHandler } from './domain/jobs.js';
 import { createHttpVendorAdapter } from './mock-vendor/adapter.js';
 import { createVideoAdapter } from './adapters/video.js';
 import { createOpenAIImageAdapter } from './adapters/image.js';
@@ -35,6 +36,8 @@ export interface WorkerLoop {
   start(): Promise<{ recovered: number; unknownAcceptances: number; repairedBatchNodes: number }>;
   /** Runs one cycle by hand (used by tests and by a manual drain endpoint). */
   runOnce(): Promise<{ processed: number; outcomes: string[] }>;
+  /** Wakes the loop immediately (used after enqueue / generation-status polling). */
+  wake(): void;
   stop(): Promise<void>;
   readonly running: boolean;
 }
@@ -188,13 +191,77 @@ export function createWorkerLoop(options: WorkerLoopOptions): WorkerLoop {
     },
   });
   let timer: NodeJS.Timeout | null = null;
-  let inFlight: Promise<unknown> | null = null;
+  let followupInFlight: Promise<unknown> | null = null;
+  const submissionInFlights = new Set<Promise<unknown>>();
+
+  // Follow-up lane (poll/collect due accepted & collecting jobs) is NEVER blocked by a slow
+  // synchronous image submission: a finished image is polled, collected and settled to ready
+  // within a couple of seconds even while other images are still generating.
+  const runFollowups = async (maxSteps = Math.max(options.config.maxTicksPerCycle, 20)): Promise<{ processed: number; outcomes: string[] }> => {
+    let processed = 0;
+    const outcomes: string[] = [];
+    for (let i = 0; i < maxSteps; i += 1) {
+      const t = await worker.tick({ states: ['accepted', 'collecting'] });
+      processed += t.processed;
+      outcomes.push(...t.outcomes);
+      if (t.processed === 0) break;
+    }
+    return { processed, outcomes };
+  };
+
+  let unregisterWakeRef: (() => void) | null = null;
+
+  const runFollowupCycle = (maxSteps?: number): Promise<{ processed: number; outcomes: string[] }> => {
+    if (followupInFlight) return followupInFlight as Promise<{ processed: number; outcomes: string[] }>;
+    const p = runFollowups(maxSteps)
+      .then((r) => {
+        if (r.processed > 0) log('info', 'worker followup cycle', { processed: r.processed, outcomes: r.outcomes.slice(0, 8) });
+        return r;
+      })
+      .catch((error: unknown) => {
+        log('error', 'worker followup cycle failed', { error: error instanceof Error ? error.message : String(error) });
+        return { processed: 0, outcomes: [] as string[] };
+      })
+      .finally(() => { if (followupInFlight === p) followupInFlight = null; });
+    followupInFlight = p;
+    return p;
+  };
+
+  const runSubmissionsAsync = (budget: number): Promise<void> => {
+    const p = (async () => {
+      try {
+        for (let i = 0; i < budget; i += 1) {
+          const t = await worker.tick({ states: ['queued'] });
+          if (t.processed === 0) break;
+        }
+      } catch (error) {
+        log('error', 'worker submission failed', { error: error instanceof Error ? error.message : String(error) });
+      }
+    })();
+    submissionInFlights.add(p);
+    void p.finally(() => { submissionInFlights.delete(p); });
+    return p;
+  };
 
   const runOnce = async () => {
-    const result = await worker.runUntilIdle(options.config.maxTicksPerCycle);
-    if (result.processed > 0) log('info', 'worker cycle', { processed: result.processed, outcomes: result.outcomes.slice(0, 8) });
-    return { processed: result.processed, outcomes: result.outcomes };
+    const drained = await worker.drainOutbox().catch(() => ({ delivered: 0, failed: 0 }));
+    // Parallelize submissions (up to 3) + keep polling/collecting follow-ups running concurrently.
+    const followPromise = runFollowupCycle(Math.max(options.config.maxTicksPerCycle, 20));
+    const subBudget = Math.max(1, Math.min(options.config.maxTicksPerCycle || 20, 12));
+    const lanes: Array<Promise<{ processed: number; outcomes: string[] }>> = [];
+    const laneCount = Math.min(4, subBudget);
+    const perLane = Math.ceil(subBudget / laneCount);
+    for (let l = 0; l < laneCount; l += 1) {
+      lanes.push(runSubmissionsAsync(perLane).then(() => runFollowupCycle(Math.max(options.config.maxTicksPerCycle, 20))));
+    }
+    const settled: Array<{ processed?: number; outcomes?: string[] }> = await Promise.all([followPromise, ...lanes]);
+    const tail = await runFollowupCycle(Math.max(options.config.maxTicksPerCycle, 20));
+    const totalProcessed = settled.reduce((acc: number, r) => acc + (r?.processed ?? 0), 0) + tail.processed;
+    const allOutcomes = settled.flatMap((r) => ((r as { outcomes?: string[] })?.outcomes ?? []));
+    const merged = [...allOutcomes, ...tail.outcomes];
+    return { processed: totalProcessed, outcomes: drained.delivered > 0 ? ['outbox:' + String(drained.delivered), ...merged] : merged };
   };
+
 
   const start = async () => {
     if (timer !== null) return { recovered: 0, unknownAcceptances: 0, repairedBatchNodes: 0 };
@@ -203,30 +270,41 @@ export function createWorkerLoop(options: WorkerLoopOptions): WorkerLoop {
     await runOnce().catch((error: unknown) => {
       log('error', 'worker cycle failed', { error: error instanceof Error ? error.message : String(error) });
     });
+    const tickMs = Math.max(250, options.config.tickMs || 1000);
     timer = setInterval(() => {
-      // Never overlap two cycles: the next one starts only after the previous finished.
-      if (inFlight !== null) return;
-      inFlight = runOnce()
-        .catch((error: unknown) => {
-          log('error', 'worker cycle failed', { error: error instanceof Error ? error.message : String(error) });
-        })
-        .finally(() => { inFlight = null; });
-    }, options.config.tickMs);
+      // Follow-up lane runs on every tick regardless of whether a slow submit is still running.
+      void runFollowupCycle(Math.max(options.config.maxTicksPerCycle, 20));
+      // Never start a new submission lane when all lanes are already busy.
+      if (submissionInFlights.size < 4) {
+        void runSubmissionsAsync(4 - submissionInFlights.size);
+      }
+    }, tickMs);
     timer.unref?.();
+    const unregisterWake = registerWorkerWakeHandler(() => {
+      void runFollowupCycle(Math.max(options.config.maxTicksPerCycle, 20));
+      if (submissionInFlights.size < 4) void runSubmissionsAsync(4 - submissionInFlights.size);
+    });
+    unregisterWakeRef = unregisterWake;
     return recovery;
   };
 
   const stop = async () => {
-    if (timer === null) return;
-    clearInterval(timer);
-    timer = null;
-    if (inFlight !== null) await inFlight.catch(() => undefined);
+    if (unregisterWakeRef) { unregisterWakeRef(); unregisterWakeRef = null; }
+    if (timer !== null) { clearInterval(timer); timer = null; }
+    if (followupInFlight !== null) await followupInFlight.catch(() => undefined);
+    if (submissionInFlights.size > 0) await Promise.all([...submissionInFlights].map((p) => p.catch(() => undefined)));
+  };
+
+  const wake = (): void => {
+    void runFollowupCycle(Math.max(options.config.maxTicksPerCycle, 20));
+    if (submissionInFlights.size < 4) void runSubmissionsAsync(4 - submissionInFlights.size);
   };
 
   return {
     worker,
     start,
     runOnce,
+    wake,
     stop,
     get running() { return timer !== null; },
   };

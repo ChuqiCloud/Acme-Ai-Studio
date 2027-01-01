@@ -99,7 +99,7 @@ export function useConversationEvents(conversationId: string | null, active: boo
 export function useMessages(conversationId: string | null): { messages: Message[]; isLoading: boolean } {
   const query = useQuery({
     queryKey: ['messages', conversationId],
-    queryFn: async () => (conversationId === null || conversationId === '' ? { messages: [] } : api.messages(conversationId)),
+    queryFn: async () => (conversationId === null || conversationId === '' ? { messages: [] } : api.messages(conversationId, 200)),
     enabled: conversationId !== null && conversationId !== '',
   });
   return { messages: query.data?.messages ?? [], isLoading: query.isLoading };

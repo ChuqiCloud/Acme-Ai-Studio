@@ -152,6 +152,8 @@ export async function startEmbeddedServer(input: EmbeddedStartupInput) {
     log: (level, message, details) => app.log[level](details ?? {}, message),
   });
   await workerLoop.start();
+  const { registerWorkerWakeHandler } = await import('./domain/jobs.js');
+  registerWorkerWakeHandler(() => { workerLoop.wake(); });
 
   // Embedded server binds loopback-only by default; phone access goes through the encrypted
   // P2P tunnel (WebRTC or AES-GCM relay) or requires explicit ACME_LOCAL_ALLOW_LAN=1 opt-in.

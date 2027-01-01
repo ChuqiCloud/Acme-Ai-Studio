@@ -217,13 +217,13 @@ export async function requireProjectPermission(
 export async function listAccessibleProjects(
   db: DbExecutor,
   actor: Actor,
-): Promise<Array<{ id: string; name: string; template: string; aspect: string; status: string; budgetLimit: number; egressPolicy: string; policyVersion: number; role: ProjectRole; createdAt: string; updatedAt: string }>> {
+): Promise<Array<{ id: string; name: string; template: string; aspect: string; status: string; budgetLimit: number; egressPolicy: string; policyVersion: number; role: ProjectRole; workspaceRoot: string | null; createdAt: string; updatedAt: string }>> {
   const rows = await db.query<{
     id: string; name: string; template: string; aspect: string; status: string; budget_limit: number | string;
-    egress_policy: string; policy_version: number | string;
+    egress_policy: string; policy_version: number | string; workspace_root?: string | null;
     role: string; created_at: string | Date; updated_at: string | Date;
   }>(
-    'SELECT p.id, p.name, p.template, p.aspect, p.status, p.budget_limit, p.egress_policy, p.policy_version, m.role, p.created_at, p.updated_at ' +
+    'SELECT p.id, p.name, p.template, p.aspect, p.status, p.budget_limit, p.egress_policy, p.policy_version, p.workspace_root, m.role, p.created_at, p.updated_at ' +
       'FROM project p JOIN project_member m ON m.project_id = p.id WHERE m.user_id = ? ORDER BY p.created_at DESC, p.id DESC',
     [actor.userId],
   );
@@ -237,17 +237,39 @@ export async function listAccessibleProjects(
     egressPolicy: row.egress_policy,
     policyVersion: toNumber(row.policy_version),
     role: row.role as ProjectRole,
+    workspaceRoot: row.workspace_root ?? null,
     createdAt: iso(row.created_at),
     updatedAt: iso(row.updated_at),
   }));
+}
+
+export async function updateProjectWorkspaceRoot(
+  db: Database,
+  actor: Actor,
+  projectId: string,
+  workspaceRoot: string | null,
+): Promise<{ id: string; workspaceRoot: string | null }> {
+  await requireProjectPermission(db, actor, projectId, 'member_manage', { allowInstanceAdmin: true });
+  let stored: string | null = null;
+  if (workspaceRoot !== null && String(workspaceRoot).trim() !== '') {
+    const { ensureWorkspaceRoot } = await import('./project-fs.js');
+    stored = await ensureWorkspaceRoot(workspaceRoot);
+  }
+  await db.query('UPDATE project SET workspace_root = ?, updated_at = ? WHERE id = ?', [stored, new Date().toISOString(), projectId]);
+  return { id: projectId, workspaceRoot: stored };
+}
+
+export async function readProjectWorkspaceRoot(db: DbExecutor, projectId: string): Promise<string | null> {
+  const r = await db.query<{ workspace_root: string | null }>('SELECT workspace_root FROM project WHERE id = ?', [projectId]);
+  return r.rows[0]?.workspace_root ?? null;
 }
 
 /** Creates a private project and makes the creator its owner in the same transaction. */
 export async function createProject(
   db: Database,
   actor: Actor,
-  input: { id?: string; name: string; template?: string; aspect?: string; budgetLimit?: number; egressPolicy?: string; now?: Date },
-): Promise<{ id: string; name: string; template: string; aspect: string; status: string; budgetLimit: number; egressPolicy: string; policyVersion: number; role: ProjectRole; createdAt: string; updatedAt: string }> {
+  input: { id?: string; name: string; template?: string; aspect?: string; budgetLimit?: number; egressPolicy?: string; workspaceRoot?: string | null; now?: Date },
+): Promise<{ id: string; name: string; template: string; aspect: string; status: string; budgetLimit: number; egressPolicy: string; policyVersion: number; role: ProjectRole; workspaceRoot: string | null; createdAt: string; updatedAt: string }> {
   if (!nonEmpty(input.name)) throw new DomainError('VALIDATION_FAILED', 'name is required');
   const template = input.template ?? 'brand_film';
   if (template !== 'comic_drama' && template !== 'live_drama' && template !== 'brand_film') {
@@ -265,12 +287,17 @@ export async function createProject(
   const policyVersion = 1;
   const nowIso = (input.now ?? new Date()).toISOString();
   const projectId = input.id ?? randomUUID();
+  let workspaceRoot: string | null = null;
+  if (input.workspaceRoot !== undefined && input.workspaceRoot !== null && String(input.workspaceRoot).trim() !== '') {
+    const { ensureWorkspaceRoot } = await import('./project-fs.js');
+    workspaceRoot = await ensureWorkspaceRoot(String(input.workspaceRoot));
+  }
   return db.transaction(async (tx) => {
     const exists = await tx.query<{ id: string }>('SELECT id FROM project WHERE id = ?', [projectId]);
     if (exists.rows[0]) throw new DomainError('CONFLICT', 'project id already exists', { projectId });
     await tx.query(
-      'INSERT INTO project (id, name, template, aspect, budget_limit, egress_policy, policy_version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      [projectId, input.name.trim(), template, aspect, budgetLimit, egressPolicy, policyVersion, nowIso, nowIso],
+      'INSERT INTO project (id, name, template, aspect, budget_limit, egress_policy, policy_version, workspace_root, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [projectId, input.name.trim(), template, aspect, budgetLimit, egressPolicy, policyVersion, workspaceRoot, nowIso, nowIso],
     );
     await tx.query("INSERT INTO project_member (project_id, user_id, role, created_at, updated_at) VALUES (?, ?, 'owner', ?, ?)", [
       projectId,
@@ -283,7 +310,7 @@ export async function createProject(
       [projectId, policyVersion, egressPolicy, actor.userId, 'initial', nowIso],
     );
     await appendProjectEvent(tx, { projectId, type: 'project.created', actorUserId: actor.userId, payload: { name: input.name.trim(), template, egressPolicy }, now: new Date(nowIso) });
-    return { id: projectId, name: input.name.trim(), template, aspect, status: 'active', budgetLimit, egressPolicy, policyVersion, role: 'owner' as const, createdAt: nowIso, updatedAt: nowIso };
+    return { id: projectId, name: input.name.trim(), template, aspect, status: 'active', budgetLimit, egressPolicy, policyVersion, role: 'owner' as const, workspaceRoot, createdAt: nowIso, updatedAt: nowIso };
   });
 }
 

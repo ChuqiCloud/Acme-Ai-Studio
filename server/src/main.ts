@@ -41,6 +41,8 @@ const workerLoop = config.worker.enabled
   : null;
 if (workerLoop !== null) {
   const recovery = await workerLoop.start();
+  const { registerWorkerWakeHandler } = await import('./domain/jobs.js');
+  registerWorkerWakeHandler(() => { workerLoop.wake(); });;
   app.log.info({ recovered: recovery.recovered, repairedBatchNodes: recovery.repairedBatchNodes }, 'worker loop started');
 } else {
   app.log.info({}, 'worker loop disabled (set VENDOR_BASE_URL or WORKER_ENABLED=1 to enable)');
