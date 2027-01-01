@@ -61,7 +61,16 @@ jobs:
         env:
           CI: '1'
           ACME_RELEASE_TAG: ${{ github.ref_name }}
-        run: npx expo prebuild --platform android --no-install
+        run: |
+          npx expo prebuild --platform android --no-install
+          # Expo prebuild regenerates gradle-wrapper.properties with a short 10s networkTimeout.
+          # Bump it to 90s so transient slowness on services.gradle.org does not fail the whole release.
+          PROPS="mobile/android/gradle/wrapper/gradle-wrapper.properties"
+          if [ -f "$PROPS" ]; then
+            sed -i 's/^networkTimeout=.*/networkTimeout=90000/' "$PROPS"
+            if ! grep -q '^networkTimeout=' "$PROPS"; then echo 'networkTimeout=90000' >> "$PROPS"; fi
+            cat "$PROPS"
+          fi
       - name: Decode release keystore to runner temp dir
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
@@ -81,10 +90,23 @@ jobs:
           set -e
           node ../../scripts/configure-android-release-signing.mjs app/build.gradle
           chmod +x gradlew
+          # Warm up the Gradle distribution with curl retries first so services.gradle.org hiccups do not kill wrapper.
+          DIST_URL="$(sed -n 's/^distributionUrl=//p' gradle/wrapper/gradle-wrapper.properties | sed 's/\\://g' | tr -d '\r')"
+          echo "Gradle distribution URL: $DIST_URL"
+          if ! ./gradlew --version --no-daemon >/dev/null 2>&1; then
+            echo "=== Gradle wrapper bootstrap slow/failed once; warming distribution via curl --retry 5 ==="
+            curl -fL --retry 5 --retry-all-errors --retry-delay 4 --connect-timeout 30 --max-time 600 -o /tmp/gradle-dist.zip "$DIST_URL" || true
+            if [ -s /tmp/gradle-dist.zip ]; then
+              HASH_DIR="$(ls -dt "$HOME/.gradle/wrapper/dists/"*/"*" 2>/dev/null | head -n 1 || true)"
+              if [ -n "$HASH_DIR" ]; then
+                cp /tmp/gradle-dist.zip "$HASH_DIR/" 2>/dev/null || true
+              fi
+            fi
+          fi
           if ! ./gradlew assembleRelease --no-daemon --stacktrace; then
-            echo "=== assembleRelease failed once; retrying clean assembleRelease with --stacktrace --info ==="
+            echo "=== assembleRelease failed once; retrying clean assembleRelease with --stacktrace ==="
             df -h / || true
-            ./gradlew clean assembleRelease --no-daemon --stacktrace --info
+            ./gradlew clean assembleRelease --no-daemon --stacktrace
           fi
       - name: Verify APK certificate fingerprint (apksigner) and package/version (aapt)
         run: |
