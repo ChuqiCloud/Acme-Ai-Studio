@@ -40,7 +40,7 @@ export function makeZip(files) {
   return new Uint8Array(Buffer.concat([locals, cd, eocd]));
 }
 
-const TEST_TMP = process.env.TEMP || process.env.TMP || 'D:/tmp/temp';
+const TEST_TMP = tmpdir();
 
 async function makeCtx(t) {
   const ctx = await setupAuthedApp();

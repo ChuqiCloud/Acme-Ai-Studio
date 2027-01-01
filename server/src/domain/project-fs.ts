@@ -1,5 +1,5 @@
 import { mkdir, readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
-import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { DomainError } from './errors.js';
 
 /**
@@ -25,7 +25,7 @@ export interface WorkspaceEntry {
 
 function insideRoot(root: string, candidate: string): boolean {
   const rel = relative(root, candidate);
-  return rel === '' || (!rel.startsWith('..' + sep) && rel !== '..' && !resolve(rel).startsWith(sep) && /^[a-zA-Z]:/.test(rel) === false);
+  return rel === '' || (!rel.startsWith('..' + sep) && rel !== '..' && !isAbsolute(rel));
 }
 
 export function assertValidWorkspaceRoot(root: string): string {

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { writeFile, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { setupAuthedApp, createUserViaApi, loginViaApi, bearer } from './helpers.mjs';
@@ -13,7 +14,7 @@ import { analyzeVoiceIntelligence, analyzeProjectVoiceTrack, extractCharacterVoi
 import { preparePayloadForChannelAdapter } from '../dist/domain/media-transfer.js';
 import { enqueueJob } from '../dist/domain/jobs.js';
 
-const TMP_BASE = process.env.TEMP || process.env.TMP || 'D:/tmp/temp';
+const TMP_BASE = tmpdir();
 const BUNDLED_FFMPEG = 'C:/Users/Administrator/AppData/Local/Acme AI Studio/ffmpeg/ffmpeg.exe';
 const BUNDLED_FFPROBE = 'C:/Users/Administrator/AppData/Local/Acme AI Studio/ffmpeg/ffprobe.exe';
 const ffmpegBin = process.env.ACME_FFMPEG_PATH && existsSync(process.env.ACME_FFMPEG_PATH) ? process.env.ACME_FFMPEG_PATH : (existsSync(BUNDLED_FFMPEG) ? BUNDLED_FFMPEG : 'ffmpeg');

@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { fauxAssistantMessage, fauxProvider, fauxToolCall, fauxText } from '@earendil-works/pi-ai';
 import { buildApp } from '../dist/app.js';
 import { createSqliteDatabase } from '../dist/db/sqlite.js';
@@ -11,7 +12,7 @@ import { createLocalMediaStore } from '../dist/media/store.js';
 import { createSecretBox } from '../dist/secrets.js';
 import { bootstrap, bearer } from './helpers.mjs';
 
-const TMP_BASE = process.env.TEMP || process.env.TMP || 'D:/tmp/temp';
+const TMP_BASE = tmpdir();
 const BUNDLED_FFMPEG = 'C:/Users/Administrator/AppData/Local/Acme AI Studio/ffmpeg/ffmpeg.exe';
 const BUNDLED_FFPROBE = 'C:/Users/Administrator/AppData/Local/Acme AI Studio/ffmpeg/ffprobe.exe';
 const ffmpegBin = process.env.ACME_FFMPEG_PATH && existsSync(process.env.ACME_FFMPEG_PATH) ? process.env.ACME_FFMPEG_PATH : (existsSync(BUNDLED_FFMPEG) ? BUNDLED_FFMPEG : 'ffmpeg');

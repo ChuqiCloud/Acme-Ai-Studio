@@ -45,7 +45,7 @@ test('project-fs enforces workspace root boundary, rejects .. escape and symlink
     await writeFile(join(dir, 'script.md'), '第一集：深夜归家', 'utf8');
     await mkdir(join(dir, '素材'), { recursive: true });
 
-    assert.throws(() => assertValidWorkspaceRoot('D:\\'), /根目录/);
+    assert.throws(() => assertValidWorkspaceRoot(process.platform === 'win32' ? 'D:\\' : '/'), /根目录/);
     await assert.rejects(() => readWorkspaceFile(dir, '../' + outside.split(/[\\/]/).pop() + '/secret.txt'), /超出项目授权目录/);
     await assert.rejects(() => writeWorkspaceFile(dir, '../../evil.txt', 'bad'), /超出项目授权目录/);
 
