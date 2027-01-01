@@ -68,6 +68,9 @@ export interface Turn {
   supersededAt?: string | null;
   retryOfTurnId?: string | null;
   createdAt: string;
+  startedAt?: string | null;
+  finishedAt?: string | null;
+  modelId?: string | null;
 }
 
 export interface RetryTurnResult {
@@ -133,6 +136,7 @@ export interface Message {
 export type ConversationEventType =
   | 'turn_started'
   | 'text_delta'
+  | 'reasoning_delta'
   | 'message_completed'
   | 'tool_call'
   | 'tool_result'

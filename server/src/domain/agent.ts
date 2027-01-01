@@ -158,6 +158,17 @@ function providerForApi(api: PlanningApi): string {
   return 'openai';
 }
 
+/**
+ * Models known to accept OpenAI reasoning_effort (or equivalent thinking parameters).
+ * Kept conservative so plain non-thinking chat models never receive rejected extra parameters.
+ */
+export function modelSupportsReasoningEffort(modelId: string): boolean {
+  const m = (modelId || '').toLowerCase();
+  if (!m) return false;
+  if (/deepseek[-_.]?(chat|coder)$/.test(m)) return false;
+  return /deepseek[-_.]?(flash|reasoner|r1|v3[._-]?[12]|v4)|(^|[/_-])(r1|o1|o3|o4)([-_.]|$)|reasoner|thinking|think\b|qwq|qwen3.*think|kimi.*(thinking|k2-thinking)|glm-4\.[567]|glm-5/.test(m);
+}
+
 /** Builds the Pi model for a resolved planning route. Cost is kept at 0: pricing is server-side. */
 export function buildPlanningModel(
   route: ResolvedPlanningRoute,
@@ -172,7 +183,7 @@ export function buildPlanningModel(
     api,
     provider: providerForApi(api),
     baseUrl: providerBaseUrl(channel.baseUrl, channel.protocol),
-    reasoning: false,
+    reasoning: modelSupportsReasoningEffort(capability.modelId),
     input: ['text'],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: 128000,
@@ -233,6 +244,11 @@ export function describeUpstreamStreamError(rawMessage: string): string {
     return '上游服务暂时不可用（' + (msg.match(/\b(502|503|504)\b/)?.[1] ?? '5xx') + '），已自动重试仍未恢复，请稍后重试。';
   }
   return msg.slice(0, 420) || '上游模型服务返回未知错误';
+}
+
+export function isReasoningUnsupportedError(message: string): boolean {
+  const m = (message || '').toLowerCase();
+  return /reasoning_effort|reasoning|thinking/.test(m) && /unsupported|unknown parameter|unrecognized|not support|invalid.*param|extra_forbidden|unexpected|400|422/.test(m);
 }
 
 export function isRetryableUpstreamError(message: string, signal?: AbortSignal): boolean {
@@ -374,16 +390,20 @@ export function createDefaultPlanningStreamFn(input: PlanningStreamFactoryInput)
       return errorStream('当前渠道协议不支持文本对话（请在「模型配置」选择 OpenAI 兼容、DeepSeek、Anthropic 或 Gemini 协议渠道）', String(requestModel?.api ?? 'unknown'), String(requestModel?.provider ?? 'unknown'), String(requestModel?.id ?? ''));
     }
     const signal = options?.signal;
-    const effective: SimpleStreamOptions = {
-      ...options,
-      apiKey: input.route.credential,
-      maxTokens: input.maxOutputTokens,
-      sessionId: input.sessionId,
-      maxRetries: 1,
-      maxRetryDelayMs: 2500,
-      ...(options?.fetch === undefined ? { fetch: (url: string | URL | Request, init?: RequestInit) => globalThis.fetch(url, init) } : {}),
-    };
+    // Only request low-effort reasoning for OpenAI-compatible reasoning models; Anthropic/Gemini
+    // still forward thinking_delta whenever the upstream emits thinking blocks on its own.
+    let allowReasoning = api === 'openai-completions' && modelSupportsReasoningEffort(model.id);
     const runInner = async (): Promise<AssistantMessageEventStream> => {
+      const effective: SimpleStreamOptions = {
+        ...options,
+        apiKey: input.route.credential,
+        maxTokens: input.maxOutputTokens,
+        sessionId: input.sessionId,
+        maxRetries: 1,
+        maxRetryDelayMs: 2500,
+        ...(allowReasoning ? { reasoning: 'low' as const } : {}),
+        ...(options?.fetch === undefined ? { fetch: (url: string | URL | Request, init?: RequestInit) => globalThis.fetch(url, init) } : {}),
+      };
       if (api === 'anthropic-messages') {
         const mod = await import('@earendil-works/pi-ai/api/anthropic-messages');
         return mod.streamSimple(model as unknown as Model<'anthropic-messages'>, context, effective);
@@ -393,7 +413,8 @@ export function createDefaultPlanningStreamFn(input: PlanningStreamFactoryInput)
         return mod.streamSimple(model as unknown as Model<'google-generative-ai'>, context, effective);
       }
       const mod = await import('@earendil-works/pi-ai/api/openai-completions');
-      return mod.streamSimple(model as unknown as Model<'openai-completions'>, context, effective);
+      const activeModel = allowReasoning ? model : { ...model, reasoning: false };
+      return mod.streamSimple(activeModel as unknown as Model<'openai-completions'>, context, effective);
     };
 
     const outer = createAssistantMessageEventStream();
@@ -432,6 +453,11 @@ export function createDefaultPlanningStreamFn(input: PlanningStreamFactoryInput)
           return;
         }
         const rawErr = String(outcome.message.errorMessage ?? 'upstream stream failed');
+        // Graceful fallback: some gateways/models reject reasoning_effort; retry once without it.
+        if (allowReasoning && !outcome.emittedPayload && isReasoningUnsupportedError(rawErr)) {
+          allowReasoning = false;
+          continue;
+        }
         if (!outcome.emittedPayload && attempt < maxRetries && isRetryableUpstreamError(rawErr, signal)) {
           const ok = await sleepWithAbort(500 * Math.pow(2, attempt) + Math.floor(Math.random() * 150), signal);
           attempt += 1;
@@ -1822,6 +1848,27 @@ export async function runPlanningTurn(input: RunPlanningTurnInput): Promise<RunP
   });
 
   let assistantText = '';
+  let reasoningText = '';
+  let reasoningBuf = '';
+  let reasoningFirstAt: number | null = null;
+  let reasoningLastAt: number | null = null;
+  const toolTrace: Array<{ id: string; toolName: string; label: string; isError: boolean; summary: string }> = [];
+  const toolTraceById = new Map<string, { id: string; toolName: string; label: string; isError: boolean; summary: string }>();
+  const flushReasoning = async (): Promise<void> => {
+    if (!reasoningBuf) return;
+    const delta = reasoningBuf;
+    reasoningBuf = '';
+    await emit('reasoning_delta', { turnId: turn.id, delta });
+  };
+  const richMeta = (): Record<string, unknown> => {
+    const meta: Record<string, unknown> = {};
+    if (reasoningText.trim()) meta.reasoning = reasoningText.trim().slice(0, 60000);
+    if (reasoningFirstAt !== null && reasoningLastAt !== null && reasoningLastAt >= reasoningFirstAt) {
+      meta.reasoningMs = reasoningLastAt - reasoningFirstAt;
+    }
+    if (toolTrace.length > 0) meta.toolTrace = toolTrace;
+    return meta;
+  };
   const totalUsage: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
   let lastStopReason = 'stop';
   let lastErrorMessage: string | null = null;
@@ -1831,19 +1878,39 @@ export async function runPlanningTurn(input: RunPlanningTurnInput): Promise<RunP
   const unsubscribe = agent.subscribe(async (event: AgentEvent) => {
     if (event.type === 'message_update') {
       const inner: AssistantMessageEvent = event.assistantMessageEvent;
-      if (inner.type === 'text_delta' && typeof inner.delta === 'string' && inner.delta.length > 0) {
+      if (inner.type === 'thinking_delta' && typeof inner.delta === 'string' && inner.delta.length > 0) {
+        reasoningText += inner.delta;
+        reasoningBuf += inner.delta;
+
+        const nowMs = Date.now();
+        if (reasoningFirstAt === null) reasoningFirstAt = nowMs;
+        reasoningLastAt = nowMs;
+        if (reasoningBuf.length >= 240) await flushReasoning();
+      } else if (inner.type === 'text_delta' && typeof inner.delta === 'string' && inner.delta.length > 0) {
+        await flushReasoning();
         assistantText += inner.delta;
         await emit('text_delta', { turnId: turn.id, delta: inner.delta });
+      } else if (inner.type === 'thinking_end' || inner.type === 'text_start' || inner.type === 'toolcall_start') {
+        await flushReasoning();
       }
       return;
     }
     if (event.type === 'tool_execution_start') {
-      await emit('tool_call', { turnId: turn.id, toolCallId: event.toolCallId, toolName: event.toolName, label: TOOL_NAME_LABELS[event.toolName] ?? event.toolName });
+      await flushReasoning();
+      const label = TOOL_NAME_LABELS[event.toolName] ?? event.toolName;
+      const rec = { id: event.toolCallId, toolName: event.toolName, label, isError: false, summary: '' };
+      toolTrace.push(rec);
+      toolTraceById.set(event.toolCallId, rec);
+      await emit('tool_call', { turnId: turn.id, toolCallId: event.toolCallId, toolName: event.toolName, label });
       return;
     }
     if (event.type === 'tool_execution_end') {
+      await flushReasoning();
       const rawResult = (event.result as { content?: Array<{ text?: string }> } | undefined)?.content?.[0]?.text ?? '';
-      await emit('tool_result', { turnId: turn.id, toolCallId: event.toolCallId, toolName: event.toolName, label: TOOL_NAME_LABELS[event.toolName] ?? event.toolName, isError: event.isError, summary: rawResult.slice(0, 600) });
+      const label = TOOL_NAME_LABELS[event.toolName] ?? event.toolName;
+      const rec = toolTraceById.get(event.toolCallId);
+      if (rec) { rec.isError = event.isError; rec.summary = rawResult.slice(0, 600); }
+      await emit('tool_result', { turnId: turn.id, toolCallId: event.toolCallId, toolName: event.toolName, label, isError: event.isError, summary: rawResult.slice(0, 600) });
       return;
     }
     if (event.type === 'message_end' && event.message.role === 'assistant') {
@@ -1875,6 +1942,7 @@ export async function runPlanningTurn(input: RunPlanningTurnInput): Promise<RunP
     clearTimeout(timer);
     unsubscribe();
     input.unregisterAbort?.();
+    await flushReasoning().catch(() => undefined);
   }
 
   const latest = await getConversation(db, conversation.id);
@@ -1903,7 +1971,7 @@ export async function runPlanningTurn(input: RunPlanningTurnInput): Promise<RunP
     const msg = '本轮对话超过超时上限（' + Math.round(limits.turnTimeoutMs / 1000) + ' 秒）已自动终止。你可以点「重试」重新生成，或简化问题后编辑重发。';
     const failed = await failTurn(db, turn.id, { errorCode: 'TURN_TIMEOUT', errorMessage: msg });
     if (assistantText.trim().length > 0) {
-      await appendMessage(db, { conversationId: conversation.id, turnId: turn.id, role: 'assistant', content: assistantText, contentJson: { text: assistantText, partial: true, errorCode: 'TURN_TIMEOUT', modelId: capability.modelId }, stopReason: 'aborted' });
+      await appendMessage(db, { conversationId: conversation.id, turnId: turn.id, role: 'assistant', content: assistantText, contentJson: { text: assistantText, partial: true, errorCode: 'TURN_TIMEOUT', modelId: capability.modelId, ...richMeta() }, stopReason: 'aborted' });
     }
     await emit('turn_failed', { turnId: turn.id, errorCode: 'TURN_TIMEOUT', message: msg, hasPartialText: assistantText.trim().length > 0 });
     await turnMetric('turn_failed', withDelegatedCost(failed), 'TURN_TIMEOUT');
@@ -1915,11 +1983,20 @@ export async function runPlanningTurn(input: RunPlanningTurnInput): Promise<RunP
     const current = await getTurn(db, turn.id);
     if (current.status === 'cancelled') {
       await settleDelegatedCosts();
+      if (assistantText.trim().length > 0) {
+        const existing = await listRecentMessages(db, conversation.id, 20).catch(() => []);
+        if (!existing.some((m) => m.turnId === turn.id && m.role === 'assistant')) {
+          await appendMessage(db, { conversationId: conversation.id, turnId: turn.id, role: 'assistant', content: assistantText, contentJson: { text: assistantText, partial: true, errorCode: 'TURN_CANCELLED', modelId: capability.modelId, ...richMeta() }, stopReason: 'aborted' }).catch(() => undefined);
+        }
+      }
       await turnMetric('turn_cancelled', withDelegatedCost(current), 'TURN_CANCELLED');
       return { status: 'cancelled', turn: withDelegatedCost(current), conversation: await getConversation(db, conversation.id), assistantText };
     }
     await settleDelegatedCosts();
     const cancelled = await markTurnCancelled(db, turn.id, { errorCode: 'TURN_CANCELLED', errorMessage: 'cancelled by user' });
+    if (assistantText.trim().length > 0) {
+      await appendMessage(db, { conversationId: conversation.id, turnId: turn.id, role: 'assistant', content: assistantText, contentJson: { text: assistantText, partial: true, errorCode: 'TURN_CANCELLED', modelId: capability.modelId, ...richMeta() }, stopReason: 'aborted' });
+    }
     await emit('turn_cancelled', { turnId: turn.id });
     await turnMetric('turn_cancelled', withDelegatedCost(cancelled), 'TURN_CANCELLED');
     return { status: 'cancelled', turn: withDelegatedCost(cancelled), conversation: await getConversation(db, conversation.id), assistantText };
@@ -1932,7 +2009,7 @@ export async function runPlanningTurn(input: RunPlanningTurnInput): Promise<RunP
     const failed = await failTurn(db, turn.id, { errorCode, errorMessage: friendlyError });
     const hasPartial = assistantText.trim().length > 0;
     if (hasPartial) {
-      await appendMessage(db, { conversationId: conversation.id, turnId: turn.id, role: 'assistant', content: assistantText, contentJson: { text: assistantText, partial: true, errorCode, modelId: capability.modelId }, stopReason: 'stop' });
+      await appendMessage(db, { conversationId: conversation.id, turnId: turn.id, role: 'assistant', content: assistantText, contentJson: { text: assistantText, partial: true, errorCode, modelId: capability.modelId, ...richMeta() }, stopReason: 'stop' });
       await emit('message_completed', { turnId: turn.id, role: 'assistant', partial: true });
     }
     await emit('turn_failed', { turnId: turn.id, errorCode, message: friendlyError, hasPartialText: hasPartial });
@@ -1954,6 +2031,7 @@ export async function runPlanningTurn(input: RunPlanningTurnInput): Promise<RunP
     assistantText,
     assistantContent: {
       text: assistantText, modelId: capability.modelId, routeId: route.routeId, stopReason: lastStopReason,
+      ...richMeta(),
       ...(cards.length > 0 ? { cards } : {}),
       ...((toolCtx.harnessCostMinor ?? 0) > 0 ? { delegatedCostMinor: toolCtx.harnessCostMinor } : {}),
     },

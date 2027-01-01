@@ -23,7 +23,7 @@ import { canRequestPackageInstalls, launchApkInstaller, nativeInstallerAvailable
 /** Pinned minisign public key (matches GitHub variable ACME_UPDATE_PUBLIC_KEY). Never fetched over network. */
 export const MOBILE_UPDATE_PUBLIC_KEY = 'RURSvqblzksAfDdZIfGGVtFPaEitB+4JsTkYgYKcxcjTfbGvPnphfJ5y';
 
-const FALLBACK_VERSION_CODE = 13;
+const FALLBACK_VERSION_CODE = 14;
 const configAndroidVersionCode = Constants.expoConfig?.android?.versionCode;
 export const MOBILE_VERSION_CODE: number =
   typeof configAndroidVersionCode === 'number' && Number.isSafeInteger(configAndroidVersionCode) && configAndroidVersionCode > 0

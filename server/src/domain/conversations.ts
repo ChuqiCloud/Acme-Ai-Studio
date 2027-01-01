@@ -45,6 +45,7 @@ export type MessageRole = (typeof MESSAGE_ROLES)[number];
 export const CONVERSATION_EVENT_TYPES = [
   'turn_started',
   'text_delta',
+  'reasoning_delta',
   'message_completed',
   'tool_call',
   'tool_result',

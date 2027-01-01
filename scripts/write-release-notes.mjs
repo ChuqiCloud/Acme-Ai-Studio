@@ -14,7 +14,7 @@ export function sha256Hex(data) {
   return createHash('sha256').update(data).digest('hex');
 }
 
-export function buildReleaseNotes({ version, tag, repo, versionCode = 13, certSha256 = EXPECTED_ANDROID_CERT_SHA256 }) {
+export function buildReleaseNotes({ version, tag, repo, versionCode = 14, certSha256 = EXPECTED_ANDROID_CERT_SHA256 }) {
   const hex = certSha256.toUpperCase().replace(/[^0-9A-F]/g, '');
   const certUpper = hex.match(/.{2}/g).join(':');
   const apkName = 'AcmeAIStudio_' + version + '_android.apk';
@@ -26,6 +26,7 @@ export function buildReleaseNotes({ version, tag, repo, versionCode = 13, certSh
     '预览版发布。本 Release 由 GitHub Actions 自动构建、签名并通过证书/清单校验。',
     '',
     '### 本版本亮点',
+    '- **preview.9 对话零闪烁修复与 Codex 风格思考/工具折叠界面**：彻底根治 DeepSeek 等模型回复结束后输入框「停止 / 思考中」与对话框频繁闪烁的问题（旧逻辑在回合完成后用未刷新的 running 缓存重新认领该回合导致状态每秒多次死循环复活）；现在回合一旦结束立即锁定终态并同步修正本地缓存，按钮固定为简洁的圆形发送 / 停止一键切换，实时正文与持久化消息无缝衔接不再闪没重影。服务端接入真实思考流（DeepSeek 系列通过 reasoning_effort=low 开启思考并自动降级兼容不支持的上游，Anthropic/Gemini/中转网关返回的 thinking/reasoning_content 均实时转发），思考过程与工具调用统一折叠为默认收起的一行摘要（如「思考了 5 秒 · 调用了 1 个工具 · 用时 8 秒 ›」），点击可展开查看思考原文与格式化工具结果，刷新页面后依然保留；对话界面参考 Codex 重新设计：用户消息改为右侧柔和浅蓝胶囊、AI 回复无边框平铺、隐藏单独 tool 噪音消息、消息下方提供复制与重新生成轻量操作；底部输入框去掉外圈描边与聚焦蓝框，采用柔和无边框圆角容器。',
     '- **preview.8 紧急修复桌面端自动登录后白屏**：修复 preview.7 中工作台滚动重置副作用（useEffect）位于登录页/项目首页提前 return 之后，导致未登录首帧与自动登录成功后的 Hook 执行数量不一致（Rendered fewer hooks than expected），进而使整棵 React 组件树卸载白屏的问题；该副作用已移至所有提前 return 之前，并在应用最外层入口新增 RootErrorBoundary 兜底保护——即使未来出现未预期的界面渲染异常，也只会显示可一键恢复的提示卡片（仅重置本地界面布局偏好，绝不清除项目、剧本或 API Key），不会再出现整页空白。',
     '- **preview.7 对话可靠性、重试编辑与视频工作台大升级**：修复 OpenAI 兼容渠道（如 extralink 的 gpt-6.3-astra）Base URL 缺少 /v1 时请求打到网页导致「发送后无输出」的问题，升级自动迁移补齐 /v1 并对存量渠道自愈；上游失败/超时给出清晰中文原因并支持自动重试与截断容错；已发消息支持一键「重试」「编辑后重发」与「重新生成」（旧分支自动归档不混入上下文），失败卡片常驻可重试；对话页左侧栏与右侧计划报价栏均支持折叠/展开；原「专业模式」「粗剪」升级为顶栏直达的「视频制作」「视频编辑」页面，两页均内嵌可展开/收起的 AI 导演助手并与页面数据实时联动；视频制作打通「首帧画面 → 镜头视频（选模型/首帧/运动提示词/时长 + 实时分步进度 + 播放器预览）→ 选用入剪 / 一键汇总粗剪 → 视频编辑」完整闭环，视频编辑提供可视化视频/首帧素材库、真实视频播放器、字幕轨与「让 AI 帮我剪一版」；模型选择器过滤掉视频/向量等非文本模型，另修复了内嵌聊天滚动拽走外层页面、流式事件轮询竞态与顶栏会话校验循环刷新等问题。',
     '- **Agent 自我认知与自主配置 Harness**：Agent 现在清楚知道自己当前的大脑模型、所属渠道、协议、路由、限额与确认策略（可问「你是什么模型、用的哪个渠道」）；管理员可直接在对话里让它列渠道、从上游发现真实模型、发起新增/修改渠道、启用文本/图像/视频能力、切换大脑模型或调整运行参数——所有配置变更均生成确认卡，人工批准后才生效。',
@@ -98,7 +99,7 @@ if (process.argv[1] && process.argv[1].endsWith('write-release-notes.mjs')) {
     process.exit(1);
   }
   const appJson = JSON.parse(readFileSync(join(dirname(dirname(fileURLToPath(import.meta.url))), 'mobile', 'app.json'), 'utf8'));
-  const versionCode = Number(appJson.expo?.android?.versionCode ?? 13);
+  const versionCode = Number(appJson.expo?.android?.versionCode ?? 14);
   const notes = buildReleaseNotes({ version, tag, repo, versionCode });
   writeFileSync(join(dirname(outDir), 'release-notes.md'), notes, 'utf8');
   writeSha256Sums(outDir, join(outDir, 'SHA256SUMS.txt'));
