@@ -9,7 +9,11 @@ import { resolveActiveTurn, markTurnTerminalInCache } from '../lib/chatTurnState
 import { buildTurnTraceFromEvents, buildTurnTraceFromMessage, summarizeTurnTrace, type TurnTrace } from '../lib/chatTimeline';
 import { createInitialScrollState, applyUserScroll, shouldStickToBottom, bottomScrollTop, type ScrollFollowState } from '../lib/chatScroll';
 import { isChatBrainCandidate } from '../lib/modelSetup';
-import { isGenerationTerminal, generationStatusLabel, collectGenerationErrors, protocolShortLabel } from '../lib/generationView';
+import {
+  isGenerationTerminal, generationStatusLabel, collectGenerationErrors, protocolShortLabel,
+  GENERATION_TRACKING_TOOLS, resolveCardGenerationRefs, shouldShowRealGenerationDespiteCancelled,
+  selectVisibleOrphanActions,
+} from '../lib/generationView';
 import {
   classifyAttachmentKind, normalizeContentType, formatByteSize, extractClipboardFiles,
   validateNewAttachments, toAttachmentPayload, fileToBase64, MAX_CHAT_ATTACHMENTS,
@@ -71,25 +75,39 @@ interface GenerationReady {
 }
 
 /** Polls a running image/video generation (2s cadence, woken on server side) until every candidate is terminal. */
-function GenerationResultView({ projectId, action }: { projectId: string; action: AgentActionRequest }): JSX.Element {
+function GenerationResultView({ projectId, action, onDismissed }: {
+  projectId: string;
+  action: AgentActionRequest;
+  onDismissed?: () => void;
+}): JSX.Element {
+  const queryClient = useQueryClient();
   const result = action.result as {
     kind?: string; generationId?: string; jobId?: string; fileId?: string | null;
     candidates?: Array<{ fileId?: string | null; status?: string }>; message?: string; status?: string; candidateCount?: number;
+    label?: string;
   };
-  const kind: 'image' | 'video' = action.toolName === 'generate_video' || result.kind === 'video' ? 'video' : 'image';
-  const directFileIds: string[] = [];
-  if (typeof result.fileId === 'string' && result.fileId) directFileIds.push(result.fileId);
-  if (Array.isArray(result.candidates)) {
-    for (const c of result.candidates) if (c && typeof c.fileId === 'string' && c.fileId) directFileIds.push(c.fileId);
-  }
+  const cardRefs = resolveCardGenerationRefs(action);
+  const kind: 'image' | 'video' = cardRefs.kind;
+  const directFileIds: string[] = cardRefs.fileIds;
+  const baseGenerationId = cardRefs.generationId;
+  const baseJobId = cardRefs.jobId;
   const [activeIds, setActiveIds] = useState<{ generationId: string | null; jobId: string | null }>(() => ({
-    generationId: typeof result.generationId === 'string' ? result.generationId : null,
-    jobId: typeof result.jobId === 'string' ? result.jobId : null,
+    generationId: baseGenerationId,
+    jobId: baseJobId,
   }));
+  // Sync external persisted IDs (from retry via another view or actionQuery refetch) without clobbering in-flight local state.
+  useEffect(() => {
+    setActiveIds((prev) => {
+      const nextGen = baseGenerationId ?? prev.generationId;
+      const nextJob = baseJobId ?? prev.jobId;
+      return prev.generationId === nextGen && prev.jobId === nextJob ? prev : { generationId: nextGen, jobId: nextJob };
+    });
+  }, [baseGenerationId, baseJobId]);
 
   const generationId = activeIds.generationId;
   const jobId = activeIds.jobId;
-  const shouldPoll = generationId !== null || (jobId !== null && directFileIds.length === 0);
+  // Poll whenever a generationId/jobId exists (even alongside direct fileIds) unless it's already terminal.
+  const shouldPoll = generationId !== null || jobId !== null;
 
   const statusQuery = useQuery({
     queryKey: ['generation-status', projectId, generationId ?? '', jobId ?? ''],
@@ -100,6 +118,7 @@ function GenerationResultView({ projectId, action }: { projectId: string; action
     enabled: shouldPoll,
     refetchInterval: (q) => {
       const st = q.state.data?.status;
+      if (q.state.status === 'error') return false;
       return isGenerationTerminal(st) ? false : 2000;
     },
     refetchOnWindowFocus: true,
@@ -133,7 +152,7 @@ function GenerationResultView({ projectId, action }: { projectId: string; action
   const isTerminal = isGenerationTerminal(st) || (generationId === null && jobId === null && readyFiles.length > 0);
   const hasErrorAttention = st === 'error' || errors.length > 0 || failedCount > 0 || st === 'failed' || st === 'partial';
 
-  const [actionBusy, setActionBusy] = useState<'cancel' | 'retry' | null>(null);
+  const [actionBusy, setActionBusy] = useState<'cancel' | 'retry' | 'delete' | null>(null);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
 
   const doCancel = async (): Promise<void> => {
@@ -144,8 +163,10 @@ function GenerationResultView({ projectId, action }: { projectId: string; action
       await api.cancelGeneration(projectId, {
         ...(generationId ? { generationId } : {}),
         ...(jobId ? { jobId } : {}),
+        ...(!generationId && !jobId ? { actionId: action.id } : {}),
       });
-      setActionMsg('已取消本次生成');
+      setActionMsg('已取消后台任务');
+      void queryClient.invalidateQueries({ queryKey: ['conversation-actions'] });
       await statusQuery.refetch();
     } catch (err) {
       setActionMsg('取消失败：' + (err instanceof Error ? err.message : String(err)));
@@ -162,15 +183,42 @@ function GenerationResultView({ projectId, action }: { projectId: string; action
       const res = await api.retryGeneration(projectId, {
         ...(generationId ? { generationId } : {}),
         ...(jobId ? { jobId } : {}),
+        ...(!generationId && !jobId ? { actionId: action.id } : {}),
+        ...((generationId || jobId) ? { actionId: action.id } : {}),
       });
       setActiveIds({
         generationId: typeof res.generationId === 'string' ? res.generationId : (res.kind === 'image' ? null : generationId),
         jobId: typeof res.jobId === 'string' ? res.jobId : (res.kind === 'video' ? null : jobId),
       });
-      setActionMsg('已按原提示词重新提交生成');
-      window.setTimeout(() => void statusQuery.refetch(), 400);
+      setActionMsg('已重新提交，正在后台执行新任务');
+      // Server already persisted new jobId/generationId onto the card; refresh action queries so remounts show the new task.
+      void queryClient.invalidateQueries({ queryKey: ['conversation-actions'] });
+      window.setTimeout(() => void queryClient.invalidateQueries({ queryKey: ['generation-status', projectId] }), 400);
     } catch (err) {
       setActionMsg('重新提交失败：' + (err instanceof Error ? err.message : String(err)));
+    } finally {
+      setActionBusy(null);
+    }
+  };
+
+  const doDeleteRecord = async (): Promise<void> => {
+    if (actionBusy) return;
+    if (!window.confirm('删除这条任务卡片记录？如果后台任务仍在运行，会一并取消后台任务（已生成的媒体文件仍保留在媒体库中）。')) return;
+    setActionBusy('delete');
+    setActionMsg(null);
+    try {
+      await api.dismissGenerations(projectId, {
+        actionIds: [action.id],
+        ...(generationId ? { generationIds: [generationId] } : {}),
+        ...(jobId ? { jobIds: [jobId] } : {}),
+      });
+      onDismissed?.();
+      await queryClient.invalidateQueries({ queryKey: ['conversation-actions'] });
+      await queryClient.invalidateQueries({ queryKey: ['dismissed-generations', projectId] });
+      await queryClient.invalidateQueries({ queryKey: ['generations'] });
+      await queryClient.invalidateQueries({ queryKey: ['generation-status'] });
+    } catch (err) {
+      setActionMsg('删除失败：' + (err instanceof Error ? err.message : String(err)));
     } finally {
       setActionBusy(null);
     }
@@ -197,9 +245,11 @@ function GenerationResultView({ projectId, action }: { projectId: string; action
           </button>
         ) : null}
         {(isTerminal || st === 'error') && st !== 'succeeded' ? (
+          (action.toolName === 'capture_video_frame' || st === 'not_found') ? null : (
           <button type="button" className="flat cp-mini-btn" disabled={actionBusy !== null} onClick={() => void doRetry()} data-testid="retry-generation-btn">
             {actionBusy === 'retry' ? '提交中…' : '↻ 重新生成'}
           </button>
+          )
         ) : null}
       </div>
 
@@ -217,6 +267,23 @@ function GenerationResultView({ projectId, action }: { projectId: string; action
           ))}
         </div>
       ) : null}
+
+      <div className="cp-gen-record-actions">
+        {(isTerminal || st === 'error') && st !== 'cancelled' && st !== 'not_found' && kind === 'video' && (jobId || result.jobId) ? (
+          <span className="muted cp-gen-hint-inline">可让 Agent 用「视频剪辑 / 视频某帧截图」继续处理</span>
+        ) : null}
+        <span className="spacer" />
+        <button
+          type="button"
+          className="flat cp-mini-btn cp-gen-delete-btn"
+          disabled={actionBusy !== null}
+          data-testid="delete-generation-record-btn"
+          title="删除此任务卡片记录（若后台仍在运行会一并取消；不会删除已生成的媒体文件）"
+          onClick={() => void doDeleteRecord()}
+        >
+          {actionBusy === 'delete' ? '删除中…' : '删除记录'}
+        </button>
+      </div>
 
       {hasErrorAttention && errors.length > 0 ? (
         <div className="cp-gen-errors" role="alert" data-testid="generation-error-box">
@@ -237,40 +304,89 @@ function GenerationResultView({ projectId, action }: { projectId: string; action
   );
 }
 
-function ActionCard({ action, projectId, decide, busy, onCancelOnly }: {
+function ActionCard({ action, projectId, decide, busy, onCancelOnly, onDismissed }: {
   action: AgentActionRequest;
   projectId: string | undefined;
   decide: (input: { actionId: string; decision: 'approve' | 'cancel'; credential?: string }) => void;
   busy: boolean;
   onCancelOnly?: boolean;
+  onDismissed?: () => void;
 }): JSX.Element {
+  const queryClient = useQueryClient();
   const isConfig = CONFIG_TOOL_NAMES.has(action.toolName);
   const wantsKey = needsCredential(action);
   const [credential, setCredential] = useState('');
   const [revealKey, setRevealKey] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const pending = action.status === 'pending' || action.status === 'executing';
   const approveDisabled = busy || action.status === 'executing' || (wantsKey && credential.trim().length < 8);
 
-  if (onCancelOnly || action.status === 'cancelled') {
+  const actionStatus: string = action.status;
+  const isMediaCard = GENERATION_TRACKING_TOOLS.has(action.toolName);
+  // CRITICAL FIX: a cancelled confirmation request must NOT mask a real background job. When the card
+  // references a generationId/jobId/fileId, keep rendering the real GenerationResultView so the user
+  // sees whether the job is actually running, finished, failed or really cancelled.
+  const hasRefs = resolveCardGenerationRefs(action);
+  const showRealGeneration = Boolean(projectId) && !isConfig && (
+    actionStatus === 'executed' ||
+    (actionStatus === 'cancelled' && shouldShowRealGenerationDespiteCancelled(action)) ||
+    (onCancelOnly === true && (hasRefs.generationId !== null || hasRefs.jobId !== null || hasRefs.fileIds.length > 0))
+  );
+  const showCancelledPlaceholderOnly = !showRealGeneration && (onCancelOnly || action.status === 'cancelled');
+
+  const deleteCardOnly = async (): Promise<void> => {
+    if (!projectId || deleting) return;
+    setDeleting(true);
+    try {
+      await api.dismissGenerations(projectId, { actionIds: [action.id] });
+      onDismissed?.();
+      await queryClient.invalidateQueries({ queryKey: ['conversation-actions'] });
+      await queryClient.invalidateQueries({ queryKey: ['dismissed-generations', projectId] });
+      await queryClient.invalidateQueries({ queryKey: ['generation-status'] });
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  if (showCancelledPlaceholderOnly) {
     return (
-      <div className="cp-done-note">
+      <div className="cp-done-note" data-testid="action-cancelled-placeholder" data-action-id={action.id}>
         <div className="cp-done-head">
-          <span className="chip neutral">已取消</span>
+          <span className="chip neutral">已取消（未提交后台）</span>
           <b>{action.title}</b>
           <small>{shortTime(action.updatedAt)}</small>
+          <span className="spacer" />
+          {projectId ? (
+            <button type="button" className="flat cp-mini-btn cp-gen-delete-btn" disabled={deleting} onClick={() => void deleteCardOnly()} data-testid="delete-cancelled-card-btn">
+              {deleting ? '删除中…' : '删除记录'}
+            </button>
+          ) : null}
         </div>
       </div>
     );
   }
 
   return (
-    <div className={'cp-confirm-card' + (isConfig ? ' is-config' : '')}>
+    <div className={'cp-confirm-card' + (isConfig ? ' is-config' : '')} data-action-id={action.id}>
       <div className="cp-confirm-head">
         <BrandLogo brand={brandFromModelId(toolBrandText(action))} size={28} rounded={8} />
         <b>{action.title}</b>
-        <span className={'chip ' + (action.status === 'failed' ? 'warn' : action.status === 'executed' ? 'ok' : 'neutral')}>
-          {toolStatusText(action.status, isConfig)}
+        <span className={'chip ' + (action.status === 'failed' ? 'warn' : action.status === 'executed' && !showRealGeneration ? 'ok' : 'neutral')}>
+          {showRealGeneration && action.status === 'cancelled' ? '后台状态如下' : toolStatusText(action.status, isConfig)}
         </span>
+        <span className="spacer" />
+        {projectId ? (
+          <button
+            type="button"
+            className="flat cp-mini-btn cp-gen-delete-btn"
+            disabled={deleting || action.status === 'executing'}
+            title="删除此任务卡片记录"
+            data-testid="card-header-delete-btn"
+            onClick={() => void deleteCardOnly()}
+          >
+            {deleting ? '删除中…' : '删除'}
+          </button>
+        ) : null}
       </div>
       <p className="cp-confirm-summary">{action.summary}</p>
       {wantsKey && pending ? (
@@ -313,18 +429,31 @@ function ActionCard({ action, projectId, decide, busy, onCancelOnly }: {
           <button
             type="button"
             className="flat"
-            disabled={busy || action.status === 'executing'}
+            disabled={busy}
+            data-testid="confirm-card-cancel-btn"
             onClick={() => decide({ actionId: action.id, decision: 'cancel' })}
-          >取消</button>
+          >{action.status === 'executing' ? '取消提交' : '取消'}</button>
         </div>
       ) : null}
-      {action.status === 'executed' && !isConfig && projectId ? (
-        <GenerationResultView projectId={projectId} action={action} />
+      {!isConfig && projectId && (actionStatus === 'executed' || actionStatus === 'cancelled') ? (
+        <GenerationResultView projectId={projectId} action={action} onDismissed={onDismissed} />
       ) : null}
-      {action.status === 'failed' && !isConfig && projectId ? (
+      {actionStatus === 'failed' && !isConfig && projectId ? (
         <div className="cp-failed-gen-bar">
-          <small className="warn">任务提交失败，可点击重试。</small>
-          <button type="button" className="flat cp-mini-btn" disabled={busy} onClick={() => decide({ actionId: action.id, decision: 'approve' })}>重试</button>
+          <small className="warn">{isMediaCard ? '任务提交失败（未进入后台队列），可直接重新提交或删除记录。' : '任务提交失败，可点击重试。'}</small>
+          {isMediaCard ? (
+            <button type="button" className="flat cp-mini-btn" disabled={busy} data-testid="resubmit-failed-card-btn" onClick={async () => {
+              try {
+                await api.retryGeneration(projectId, { actionId: action.id });
+                await queryClient.invalidateQueries({ queryKey: ['conversation-actions'] });
+                await queryClient.invalidateQueries({ queryKey: ['messages', action.conversationId] });
+              } catch (err) {
+                window.alert('重新提交失败：' + (err instanceof Error ? err.message : String(err)));
+              }
+            }}>重新提交</button>
+          ) : (
+            <button type="button" className="flat cp-mini-btn" disabled={busy} onClick={() => decide({ actionId: action.id, decision: 'approve' })}>重试</button>
+          )}
         </div>
       ) : null}
       {action.status === 'executed' && isConfig ? (
@@ -711,16 +840,52 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
 
   const actions = useMemo(() => actionsQuery.data?.actions ?? [], [actionsQuery.data]);
   const actionsById = useMemo(() => new Map(actions.map((a) => [a.id, a])), [actions]);
-  const pendingActions = useMemo(() => actions.filter((a) => a.status === 'pending' || a.status === 'executing').reverse(), [actions]);
+  const projectIdForDismiss = projectId ?? '';
+  const dismissedQuery = useQuery({
+    queryKey: ['dismissed-generations', projectIdForDismiss],
+    queryFn: async () => api.dismissedGenerations(projectIdForDismiss),
+    enabled: projectIdForDismiss !== '',
+    staleTime: 15000,
+  });
+  const dismissedActionIds = useMemo(() => new Set(dismissedQuery.data?.actionIds ?? []), [dismissedQuery.data]);
+  const visibleMessages = useMemo(() => {
+    // Once a final (non-interim) assistant message exists for the same turn, interim card-carrier rows
+    // yield to it so cards render in their final position and never show a stray "部分输出" note.
+    const finalTurnIds = new Set<string>();
+    for (const m of messages) {
+      const cj = (m.contentJson ?? {}) as Record<string, unknown>;
+      if (m.role === 'assistant' && m.turnId && cj.interimCardsOnly !== true && cj.actionNotice !== true && ((m.content ?? '').trim().length > 0 || (Array.isArray(cj.cards) && cj.cards.length > 0))) {
+        finalTurnIds.add(m.turnId);
+      }
+    }
+    return messages.filter((m) => {
+      const cj = (m.contentJson ?? {}) as Record<string, unknown>;
+      if (cj.actionNotice === true) return false;
+      if (cj.interimCardsOnly === true) {
+        if (m.turnId && finalTurnIds.has(m.turnId)) return false;
+        const cards = Array.isArray(cj.cards) ? cj.cards : [];
+        const liveCards = cards.filter((c) => c && typeof (c as { actionId?: unknown }).actionId === 'string' && !dismissedActionIds.has((c as { actionId: string }).actionId));
+        return liveCards.length > 0 || (m.content ?? '').trim().length > 0;
+      }
+      return true;
+    });
+  }, [messages, dismissedActionIds]);
   const inlineActionIds = useMemo(() => {
     const ids = new Set<string>();
-    for (const m of messages) {
+    for (const m of visibleMessages) {
       const cards = m.contentJson && Array.isArray((m.contentJson as { cards?: unknown }).cards) ? ((m.contentJson as { cards?: Array<Record<string, unknown>> }).cards ?? []) : [];
-      for (const c of cards) if (c && c.type === 'action_card' && typeof c.actionId === 'string') ids.add(c.actionId);
+      for (const c of cards) if (c && c.type === 'action_card' && typeof c.actionId === 'string' && !dismissedActionIds.has(c.actionId)) ids.add(c.actionId);
     }
     return ids;
-  }, [messages]);
-  const orphanPending = useMemo(() => pendingActions.filter((a) => !inlineActionIds.has(a.id)), [pendingActions, inlineActionIds]);
+  }, [visibleMessages, dismissedActionIds]);
+  const orphanPending = useMemo(() => {
+    const seen = new Set<string>();
+    return selectVisibleOrphanActions(actions, inlineActionIds, dismissedActionIds).filter((a) => {
+      if (seen.has(a.id)) return false;
+      seen.add(a.id);
+      return true;
+    }).reverse();
+  }, [actions, inlineActionIds, dismissedActionIds]);
   const availableModels = useMemo(() => (brainOptions.data?.candidates ?? []).filter((c) => c.hasKey && isChatBrainCandidate(c)), [brainOptions.data]);
   const filteredModels = useMemo(() => {
     const q = modelSearch.trim().toLowerCase();
@@ -1044,7 +1209,7 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
     if (shouldStickToBottom(scrollStateRef.current, dist, now) || (lastMessageAppended && dist < 900)) {
       scrollToBottomNow(false);
     }
-    }, [messages.length, lastMsgId, streamedLen, reasoningLen, toolCount, pendingActions.length, scrollToBottomNow]);
+    }, [messages.length, lastMsgId, streamedLen, reasoningLen, toolCount, orphanPending.length, scrollToBottomNow]);
 
   // ResizeObserver keeps transcript pinned to bottom when late images/video/cards expand its height,
   // or when the container itself resizes (window resize, sidebar collapse/expand, docs drawer open/close).
@@ -1143,7 +1308,7 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
     <div key={key} className="cp-failure-card" role="alert" data-testid="turn-failed-card" data-turn-id={turn.id}>
       <div className="cp-failure-head">
         <span className="cp-failure-icon" aria-hidden="true">!</span>
-        <b>{turn.status === 'cancelled' ? '本轮已停止生成' : turn.status === 'failed' && turn.errorCode === 'TURN_TIMEOUT' ? '本轮响应超时' : '本轮生成失败，未产生完整回复'}</b>
+        <b>{turn.status === 'cancelled' ? '本轮对话回复已停止（已提交的后台任务仍在下方继续运行）' : turn.status === 'failed' && turn.errorCode === 'TURN_TIMEOUT' ? '本轮响应超时' : '本轮对话回复未完整结束'}</b>
         {turn.errorCode && turn.status !== 'cancelled' ? <span className="cp-failure-code">{turn.errorCode}</span> : null}
       </div>
       <p className="cp-failure-msg">
@@ -1255,14 +1420,27 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
             );
           };
 
-          for (const message of messages) {
+          const renderedActionIds = new Set<string>();
+          const renderedScreenplayFlowTurnIds = new Set<string>();
+          const renderActionCardOnce = (actionId: string, keyPrefix: string): JSX.Element | null => {
+            if (dismissedActionIds.has(actionId) || renderedActionIds.has(actionId)) return null;
+            const action = actionsById.get(actionId);
+            if (!action) {
+              return <div key={keyPrefix + '-pending-' + actionId} className="cp-gen-placeholder muted"><span className="cp-gen-spin" aria-hidden="true" />正在读取生成任务卡片…</div>;
+            }
+            renderedActionIds.add(actionId);
+            return <ActionCard key={keyPrefix + '-act-' + action.id} action={action} projectId={projectId} decide={decideMutation.mutate} busy={decideMutation.isPending} onDismissed={() => { void queryClient.invalidateQueries({ queryKey: ['dismissed-generations', projectId ?? ''] }); }} />;
+          };
+
+          for (const message of visibleMessages) {
             if (message.role === 'system') continue;
             if (message.role === 'tool') continue; // tools are shown inside the folded trace summary
+            if (((message.contentJson as { actionNotice?: unknown } | undefined)?.actionNotice)) continue;
             const turn = message.turnId ? turnsById.get(message.turnId) : undefined;
             const cards = message.contentJson && Array.isArray((message.contentJson as { cards?: unknown }).cards)
               ? ((message.contentJson as { cards?: Array<Record<string, unknown>> }).cards ?? [])
               : [];
-            const partialFlag = Boolean((message.contentJson as { partial?: unknown } | undefined)?.partial);
+            const partialFlag = Boolean((message.contentJson as { partial?: unknown } | undefined)?.partial) && (message.contentJson as { interimCardsOnly?: unknown } | undefined)?.interimCardsOnly !== true;
 
             if (message.role === 'user') {
               nodes.push(
@@ -1315,17 +1493,16 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
                     <div className="cp-msg-cards">
                       {cards.map((c, idx) => {
                         if (c.type === 'screenplay_flow') {
+                          const flowKey = message.turnId ?? message.id;
+                          if (renderedScreenplayFlowTurnIds.has(flowKey)) return null;
+                          renderedScreenplayFlowTurnIds.add(flowKey);
                           return <ScreenplayFlowCard key={message.id + '-sf-' + idx} card={c} projectId={projectId} onOpenPanel={onOpenPanel} onQuickPrompt={submitDraft} busy={closed || activeTurn} />;
                         }
                         if (c.type === 'action_card' && typeof c.actionId === 'string') {
-                          const action = actionsById.get(c.actionId);
-                          if (!action) {
-                            return <div key={message.id + '-act-pending-' + c.actionId} className="cp-gen-placeholder muted"><span className="cp-gen-spin" aria-hidden="true" />正在读取生成任务卡片…</div>;
-                          }
-                          return <ActionCard key={message.id + '-act-' + action.id} action={action} projectId={projectId} decide={decideMutation.mutate} busy={decideMutation.isPending} />;
+                          return renderActionCardOnce(c.actionId, message.id + '-' + idx);
                         }
                         return null;
-                      })}
+                      }).filter(Boolean)}
                     </div>
                   ) : null}
                 </article>
@@ -1370,10 +1547,12 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
 
         {/* Pending confirmation cards not attached to a persisted message */}
         {orphanPending.length > 0 ? (
-          <div className="cp-confirm-list" aria-label="待确认的生成或配置任务">
-            {orphanPending.map((a) => (
-              <ActionCard key={a.id} action={a} projectId={projectId} decide={decideMutation.mutate} busy={decideMutation.isPending} />
-            ))}
+          <div className="cp-confirm-list" aria-label="后台生成任务与待确认操作" data-testid="orphan-actions-list">
+            {orphanPending.map((a) => {
+              // Already rendered inline on a persisted message? Skip duplicate; render orphans that
+              // belong to interrupted/turn-cancelled rounds even if a partial row exists.
+              return <ActionCard key={a.id} action={a} projectId={projectId} decide={decideMutation.mutate} busy={decideMutation.isPending} onDismissed={() => { void queryClient.invalidateQueries({ queryKey: ['dismissed-generations', projectId ?? ''] }); }} />;
+            })}
           </div>
         ) : null}
 

@@ -14,7 +14,7 @@
  * 4. Generation & screenplay workflow helpers: readGenerationStatus, buildScreenplayFlowCard,
  *    createRoughCutFromShots, exportRoughCut.
  */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { Database, DbExecutor } from '../db/database.js';
 import type { SecretBox } from '../secrets.js';
 import type { MediaStore } from '../media/store.js';
@@ -1045,6 +1045,15 @@ export async function readGenerationStatus(
 ): Promise<Record<string, unknown>> {
   await requireProjectPermission(db, actor, projectId, 'read');
   if (input.generationId) {
+    const genExists = await db.query<{ id: string }>('SELECT id FROM image_generation WHERE id = ? AND project_id = ? LIMIT 1', [input.generationId, projectId]);
+    if (!genExists.rows[0]) {
+      return {
+        kind: 'image', generationId: input.generationId, status: 'not_found', isTerminal: true, canCancel: false,
+        errorCode: 'NOT_FOUND', errorMessage: '该生图任务记录已不存在（可能已被系统定期清理），可直接删除此卡片或重新提交。',
+        detail: '该生图任务记录已不存在（可能已被系统定期清理），可直接删除此卡片或重新提交。',
+        readyCount: 0, failedCount: 0, candidateCount: 0, candidates: [], readyFiles: [],
+      };
+    }
     const gen = await getImageGeneration(db, actor, projectId, input.generationId);
     const candidateIds = gen.candidates.map((c) => c.jobId).filter((x): x is string => typeof x === 'string' && x.length > 0);
     const jobDetails = new Map<string, { state: string; errorCode: string | null; errorMessage: string | null; updatedAt: string; attemptNo: number }>();
@@ -1103,6 +1112,15 @@ export async function readGenerationStatus(
     };
   }
   if (input.jobId) {
+    const jobExists = await db.query<{ id: string }>('SELECT id FROM job WHERE id = ? AND project_id = ? LIMIT 1', [input.jobId, projectId]);
+    if (!jobExists.rows[0]) {
+      return {
+        kind: 'video', jobId: input.jobId, jobState: 'not_found', status: 'not_found', isTerminal: true, canCancel: false,
+        errorCode: 'NOT_FOUND', errorMessage: '该后台任务记录已不存在（可能已被清理），可直接删除此卡片或点击重新生成。',
+        detail: '该后台任务记录已不存在（可能已被清理），可直接删除此卡片或点击重新生成。',
+        fileId: null, mediaObjectId: null, readyFiles: [],
+      };
+    }
     const job = await getJobRecord(db, input.jobId);
     if (job.projectId !== projectId) throw new DomainError('NOT_FOUND', 'job not found in this project', { jobId: input.jobId });
     const protoRow = job.channelId ? await db.query<{ protocol: string; name: string }>('SELECT protocol, name FROM provider_channel WHERE id = ?', [job.channelId]) : { rows: [] };
@@ -1112,8 +1130,14 @@ export async function readGenerationStatus(
     let candidateFailed = false;
     let candidateErr: string | null = null;
     let candidateCode: string | null = null;
-    if (job.kind === 'video.generate' || job.kind.startsWith('video.')) {
-      if (job.state === 'succeeded') media = await resolveVideoJobMedia(db, projectId, job);
+    if (job.kind === 'video.generate' || job.kind.startsWith('video.') || job.kind.startsWith('local.video')) {
+      if (job.state === 'succeeded') {
+        media = await resolveVideoJobMedia(db, projectId, job);
+        if (!media) {
+          const { resolveJobOutputMediaByStorageKey } = await import('./video-edit.js');
+          media = await resolveJobOutputMediaByStorageKey(db, projectId, job.resultRef);
+        }
+      }
     } else if (job.kind === 'image.candidate') {
       const rows = await db.query<{ status: string; file_id: string | null; media_object_id: string | null; generation_id: string; error_code: string | null; error_message: string | null }>(
         'SELECT status, file_id, media_object_id, generation_id, error_code, error_message FROM image_candidate WHERE job_id = ? AND project_id = ? LIMIT 1',
@@ -1136,9 +1160,15 @@ export async function readGenerationStatus(
     else status = 'running';
     const elapsedSeconds = Math.max(0, Math.round((Date.now() - Date.parse(job.createdAt)) / 1000));
     const hasTransientIssue = !status.startsWith('succeeded') && status !== 'failed' && status !== 'cancelled' && Boolean(job.errorCode || job.errorMessage);
+    const isLocalMedia = job.kind.startsWith('local.');
+    let localLabel = '';
+    if (isLocalMedia) {
+      try { localLabel = String(job.payload.label ?? ''); } catch { localLabel = ''; }
+    }
     return {
-      kind: job.kind.startsWith('video') ? 'video' : job.kind.startsWith('image') ? 'image' : 'other',
+      kind: (job.kind.startsWith('video') || job.kind.startsWith('local.video')) ? 'video' : job.kind.startsWith('image') ? 'image' : 'other',
       jobId: job.id, jobState: job.state, status,
+      ...(isLocalMedia ? { localJob: true, label: localLabel || '本地视频处理' } : {}),
       isTerminal: status !== 'running' && status !== 'error',
       canCancel: status === 'running' || status === 'error',
       attemptNo: job.attemptNo, nextRunAt: job.nextRunAt, elapsedSeconds,
@@ -1152,7 +1182,9 @@ export async function readGenerationStatus(
           ? String(candidateErr ?? job.errorMessage ?? '任务已结束（' + status + '）')
           : hasTransientIssue
             ? '最近一次尝试遇到可恢复错误（' + String(job.errorCode ?? '') + '），Worker 会自动重试：' + String(job.errorMessage ?? '')
-            : '任务正在后台排队/生成中（已运行 ' + String(elapsedSeconds) + ' 秒），完成后会自动显示。',
+            : isLocalMedia
+              ? '本地视频处理正在后台运行（' + (localLabel || job.kind) + '，已运行 ' + String(elapsedSeconds) + ' 秒，不消耗模型额度），完成后会自动显示成片。'
+              : '任务正在后台排队/生成中（已运行 ' + String(elapsedSeconds) + ' 秒），完成后会自动显示。',
       fileId: media?.fileId ?? null, mediaObjectId: media?.mediaObjectId ?? null,
       readyFiles: media ? [media] : [],
     };
@@ -1384,11 +1416,13 @@ export async function exportRoughCut(
   db: Database,
   actor: Actor,
   projectId: string,
-  input: { revisionId?: string; kind?: string; format?: string; width?: number; height?: number; burnSubtitles?: boolean; mediaStore?: MediaStore },
+  input: { revisionId?: string; kind?: string; format?: string; width?: number; height?: number; burnSubtitles?: boolean; mediaStore?: MediaStore; ffmpegPath?: string; ffprobePath?: string },
 ): Promise<Record<string, unknown>> {
   await requireProjectPermission(db, actor, projectId, 'content_write');
   const kind = input.kind === 'delivery' ? 'delivery' : 'review';
   const format = input.format === 'package' ? 'package' : 'mp4';
+  const ffmpegPath = input.ffmpegPath ?? process.env.ACME_FFMPEG_PATH ?? undefined;
+  const ffprobePath = input.ffprobePath ?? process.env.ACME_FFPROBE_PATH ?? undefined;
   const render = await createRender({
     db, actor, projectId,
     input: {
@@ -1399,10 +1433,43 @@ export async function exportRoughCut(
       ...(input.burnSubtitles !== undefined ? { burnSubtitles: input.burnSubtitles } : {}),
     },
     ...(input.mediaStore ? { mediaStore: input.mediaStore } : {}),
+    options: {
+      ...(ffmpegPath ? { ffmpegPath } : {}),
+      ...(ffprobePath ? { ffprobePath } : {}),
+    },
   });
+  // Also expose the MP4 render output through normal project_file so chat cards can play it via MediaView.
+  let playableFileId: string | null = null;
+  if (render.status === 'succeeded' && format === 'mp4' && input.mediaStore) {
+    try {
+      const outRows = await db.query<{ storage_key: string; content_type: string; name: string }>(
+        "SELECT storage_key, content_type, name FROM render_output WHERE render_id = ? AND kind = 'mp4' ORDER BY created_at DESC LIMIT 1",
+        [render.id],
+      );
+      const out = outRows.rows[0];
+      if (out?.storage_key) {
+        const bytes = await input.mediaStore.get(out.storage_key).catch(() => null);
+        if (bytes) {
+          const pfRows = await db.query<{ id: string }>('SELECT id FROM project_file WHERE project_id = ? AND storage_key = ? LIMIT 1', [projectId, out.storage_key]);
+          if (pfRows.rows[0]) playableFileId = pfRows.rows[0].id;
+          else {
+            const fileId = randomUUID();
+            const checksum = createHash('sha256').update(bytes).digest('hex');
+            await db.query(
+              'INSERT INTO project_file (id, project_id, name, media_kind, content_type, storage_key, byte_size, checksum, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+              [fileId, projectId, '粗剪导出-r' + render.cutRevisionNo + '.mp4', 'original', 'video/mp4', out.storage_key, bytes.byteLength, checksum, actor.userId, new Date().toISOString()],
+            ).catch(() => undefined);
+            playableFileId = fileId;
+          }
+        }
+      }
+    } catch { /* chat file mirror is best-effort */ }
+  }
   return {
     exported: render.status === 'succeeded',
-    renderId: render.id, status: render.status, kind: render.kind, format: render.format,
+    kind: 'video',
+    ...(playableFileId ? { fileId: playableFileId } : {}),
+    renderId: render.id, status: render.status, renderStatus: render.status, kindLabel: render.kind, format: render.format,
     cutRevisionNo: render.cutRevisionNo, durationMs: render.durationMs, totalFrames: render.totalFrames,
     errorCode: render.errorCode, errorMessage: render.errorMessage,
     reportStatus: render.report?.status ?? null,

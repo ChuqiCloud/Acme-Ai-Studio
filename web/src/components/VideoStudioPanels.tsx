@@ -137,6 +137,8 @@ export function VideoGenerationPanel({
     mutationFn: async (jobId: string) => api.cancelJob(projectId, jobId),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['video-takes', projectId] });
+      await queryClient.invalidateQueries({ queryKey: ['generation-status'] });
+      await queryClient.invalidateQueries({ queryKey: ['conversation-actions'] });
     },
   });
 

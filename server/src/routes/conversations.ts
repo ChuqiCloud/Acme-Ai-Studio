@@ -587,18 +587,23 @@ export function registerConversationRoutes(app: FastifyInstance, database: Datab
     });
   });
 
-  // Unified generation feed (image generations + direct video jobs) for cards & AI tools, with status/error detail.
+  // Unified generation feed (image generations + direct video jobs + local video edits) for cards & AI tools, with status/error detail.
   app.get('/v1/projects/:projectId/generations', async (request) => {
     const actor = requireActor(request);
     const { projectId } = request.params as { projectId: string };
     await requireProjectPermission(database, actor, projectId, 'read');
     const q = request.query as Record<string, unknown>;
     const limit = Math.min(50, Math.max(1, Number(q.limit) || 20));
-    const gens = await listImageGenerations(database, actor, projectId);
+    const { listDismissedTargetIds } = await import('../domain/generation-ops.js');
+    const dismissed = await listDismissedTargetIds(database, projectId).catch(() => ({ actionIds: [], generationIds: [], jobIds: [] }));
+    const dismissedGens = new Set(dismissed.generationIds);
+    const dismissedJobs = new Set(dismissed.jobIds);
+    const gens = (await listImageGenerations(database, actor, projectId)).filter((g) => !dismissedGens.has(g.id));
     const jobs = await database.query<{ id: string; kind: string; state: string; channel_id: string | null; error_code: string | null; error_message: string | null; payload: unknown; created_at: string | Date; updated_at: string | Date }>(
-      "SELECT id, kind, state, channel_id, error_code, error_message, payload, created_at, updated_at FROM job WHERE project_id = ? AND (kind LIKE 'video%' OR (kind LIKE '%video%' AND kind <> 'image.candidate')) ORDER BY created_at DESC LIMIT ?",
-      [projectId, limit],
+      "SELECT id, kind, state, channel_id, error_code, error_message, payload, created_at, updated_at FROM job WHERE project_id = ? AND (kind LIKE 'video%' OR kind LIKE 'local.video%' OR (kind LIKE '%video%' AND kind <> 'image.candidate')) ORDER BY created_at DESC LIMIT ?",
+      [projectId, limit * 2],
     );
+    jobs.rows.splice(0, jobs.rows.length, ...jobs.rows.filter((j) => !dismissedJobs.has(j.id)).slice(0, limit));
     const imageItems = await Promise.all(gens.slice(0, limit).map(async (g) => {
       const st = await readGenerationStatus(database, actor, projectId, { generationId: g.id });
       return { ...st, kind: 'image', createdAt: g.createdAt };
@@ -617,93 +622,64 @@ export function registerConversationRoutes(app: FastifyInstance, database: Datab
   });
 
   // Retry a failed/cancelled image generation or video job with its original prompt/parameters.
+  // Persists the NEW generationId/jobId back onto linked confirmation cards so switching pages never resets to old IDs.
   app.post('/v1/projects/:projectId/generations/retry', async (request) => {
     const actor = requireActor(request);
     const { projectId } = request.params as { projectId: string };
-    await requireProjectPermission(database, actor, projectId, 'content_write');
     const body = bodyObject(request.body);
     const generationId = typeof body.generationId === 'string' && body.generationId ? body.generationId : undefined;
     const jobId = typeof body.jobId === 'string' && body.jobId ? body.jobId : undefined;
-    const { runPaidGeneration } = await import('../domain/agent-actions.js');
-    const { enqueueJob } = await import('../domain/jobs.js');
-    if (generationId) {
-      await getImageGeneration(database, actor, projectId, generationId);
-      const rows = await database.query<{ operation: string; prompt: string; negative_prompt: string; params: unknown; reference_ids: unknown; candidate_count: number | string; model_id: string }>(
-        'SELECT operation, prompt, negative_prompt, params, reference_ids, candidate_count, model_id FROM image_generation WHERE id = ? AND project_id = ? LIMIT 1',
-        [generationId, projectId],
-      );
-      const g = rows.rows[0];
-      if (!g) throw new DomainError('NOT_FOUND', 'image generation not found');
-      let paramsObj: Record<string, unknown> = {};
-      try { paramsObj = typeof g.params === 'string' ? JSON.parse(g.params) : (g.params as Record<string, unknown>) ?? {}; } catch { paramsObj = {}; }
-      let refIds: string[] = [];
-      try { const r = typeof g.reference_ids === 'string' ? JSON.parse(g.reference_ids) : g.reference_ids; if (Array.isArray(r)) refIds = r.filter((x): x is string => typeof x === 'string'); } catch { refIds = []; }
-      const rawArgs: Record<string, unknown> = {
-        prompt: g.prompt,
-        modelId: g.model_id,
-        candidates: Number(g.candidate_count) || 1,
-      };
-      if (refIds.length > 0) rawArgs.referenceMediaIds = refIds;
-      if (typeof paramsObj.size === 'string') rawArgs.size = paramsObj.size;
-      if (g.negative_prompt) rawArgs.negativePrompt = g.negative_prompt;
-      const result = await runPaidGeneration(database, actor, projectId, 'generate_image', rawArgs, options.mediaStore);
-      notifyWorkerWake();
-      return { retried: true, kind: 'image', generationId: result.generationId };
-    }
-    if (jobId) {
-      const job = await getJobRecord(database, jobId);
-      if (job.projectId !== projectId) throw new DomainError('NOT_FOUND', 'job not found');
-      const enq = await enqueueJob(database, {
-        projectId,
-        kind: job.kind,
-        idempotencyKey: 'retry-' + jobId + '-' + Date.now().toString(36),
-        channelId: job.channelId,
-        payload: job.payload,
-      });
-      notifyWorkerWake();
-      return { retried: true, kind: 'video', jobId: enq.job.id };
-    }
-    throw new DomainError('VALIDATION_FAILED', 'generationId 或 jobId 必填其一');
+    const actionId = typeof body.actionId === 'string' && body.actionId ? body.actionId : undefined;
+    const { retryGenerationTargets } = await import('../domain/generation-ops.js');
+    return retryGenerationTargets(database, actor, projectId, {
+      ...(generationId ? { generationId } : {}),
+      ...(jobId ? { jobId } : {}),
+      ...(actionId ? { actionId } : {}),
+    }, { ...(options.mediaStore ? { mediaStore: options.mediaStore } : {}), ...(box ? { secretBox: box } : {}) });
   });
 
-  // Cancel any image generation or background video job (cancels non-terminal jobs locally AND best-effort upstream).
+  // Cancel any image generation, background video job, or confirmation card (cancels non-terminal jobs locally AND best-effort upstream).
   app.post('/v1/projects/:projectId/generations/cancel', async (request) => {
     const actor = requireActor(request);
     const { projectId } = request.params as { projectId: string };
-    await requireProjectPermission(database, actor, projectId, 'content_write');
     const body = bodyObject(request.body);
     const generationId = typeof body.generationId === 'string' && body.generationId ? body.generationId : undefined;
     const jobId = typeof body.jobId === 'string' && body.jobId ? body.jobId : undefined;
-    if (!generationId && !jobId) throw new DomainError('VALIDATION_FAILED', 'generationId 或 jobId 必填其一');
-    const cancelledJobIds: string[] = [];
-    if (generationId) {
-      await getImageGeneration(database, actor, projectId, generationId); // permission + existence check
-      const rows = await database.query<{ job_id: string }>("SELECT job_id FROM image_candidate WHERE generation_id = ? AND job_id IS NOT NULL AND status <> 'ready'", [generationId]);
-      for (const r of rows.rows) {
-        const j = await forceCancelJobLocal(database, { projectId, jobId: r.job_id, reason: '用户在对话卡片取消了本次生成' }).catch(() => null);
-        if (j) cancelledJobIds.push(j.id);
-      }
-      await database.query(
-        "UPDATE image_generation SET status = CASE WHEN EXISTS (SELECT 1 FROM image_candidate WHERE generation_id = ? AND status = 'ready') THEN 'partial' ELSE 'failed' END, error_code = COALESCE(error_code, 'CANCELLED'), completed_at = COALESCE(completed_at, ?) WHERE id = ?",
-        [generationId, new Date().toISOString(), generationId],
-      ).catch(() => undefined);
-    }
-    if (jobId) {
-      const j = await forceCancelJobLocal(database, { projectId, jobId, reason: '用户在对话卡片取消了本次生成' }).catch(() => null);
-      if (j) cancelledJobIds.push(j.id);
-    }
-    // Best-effort upstream cancel for accepted video tasks (never blocks local cancellation)
-    for (const cid of [...new Set(cancelledJobIds)]) {
-      try {
-        const rec = await getJobRecord(database, cid);
-        if (rec.remoteId && rec.channelId && rec.kind.startsWith('video')) {
-          const adapter = createVideoAdapter({ database, secretBox: box });
-          if (adapter.cancel) await adapter.cancel(rec.remoteId, { jobId: rec.id, channelId: rec.channelId, payload: rec.payload }).catch(() => undefined);
-        }
-      } catch { /* local cancel already persisted */ }
-    }
-    if (generationId) return { cancelled: true, ...(await readGenerationStatus(database, actor, projectId, { generationId })) };
-    return { cancelled: true, ...(await readGenerationStatus(database, actor, projectId, { jobId: jobId! })) };
+    const actionId = typeof body.actionId === 'string' && body.actionId ? body.actionId : undefined;
+    const reason = typeof body.reason === 'string' && body.reason ? body.reason : undefined;
+    if (!generationId && !jobId && !actionId) throw new DomainError('VALIDATION_FAILED', 'generationId、jobId 或 actionId 必填其一');
+    const { cancelGenerationTargets } = await import('../domain/generation-ops.js');
+    const result = await cancelGenerationTargets(database, actor, projectId, {
+      ...(generationId ? { generationId } : {}),
+      ...(jobId ? { jobId } : {}),
+      ...(actionId ? { actionId } : {}),
+      ...(reason ? { reason } : {}),
+    }, { ...(box ? { secretBox: box } : {}) });
+    return { ...result, ...(result.status ?? {}) };
+  });
+
+  // Soft-hide ("删除记录") task cards / generation records from chat and lists.
+  // Any still-running linked background job is cancelled FIRST so nothing keeps running invisibly.
+  app.post('/v1/projects/:projectId/generations/dismiss', async (request) => {
+    const actor = requireActor(request);
+    const { projectId } = request.params as { projectId: string };
+    const body = bodyObject(request.body);
+    const strList = (v: unknown): string[] | undefined => Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.length > 0).slice(0, 200) : undefined;
+    const { dismissGenerationRecords } = await import('../domain/generation-ops.js');
+    return dismissGenerationRecords(database, actor, projectId, {
+      actionIds: strList(body.actionIds),
+      generationIds: strList(body.generationIds),
+      jobIds: strList(body.jobIds),
+    }, { ...(box ? { secretBox: box } : {}) });
+  });
+
+  // Lists the soft-hidden target IDs of a project so clients can filter inline message cards immediately.
+  app.get('/v1/projects/:projectId/generations/dismissed', async (request) => {
+    const actor = requireActor(request);
+    const { projectId } = request.params as { projectId: string };
+    await requireProjectPermission(database, actor, projectId, 'read');
+    const { listDismissedTargetIds } = await import('../domain/generation-ops.js');
+    return listDismissedTargetIds(database, projectId);
   });
 
   // ---- Built-in tool & skill documentation (readable by project members) ----

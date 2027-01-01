@@ -471,7 +471,9 @@ export async function claimNextJob(
     await recoverExpiredLeasesTx(tx, db.kind, now);
     const states = input.states && input.states.length > 0 ? input.states : (['queued', 'accepted', 'collecting'] as JobState[]);
     const params: unknown[] = [...states, nowIso];
-    let kindFilter = '';
+    // Local media jobs (kind = 'local.*', e.g. local ffmpeg video editing) are driven by their own
+    // in-process runner and must NEVER be claimed and dispatched to a paid vendor adapter.
+    let kindFilter = " AND kind NOT LIKE 'local.%'";
     if (input.kinds) {
       kindFilter = ' AND kind IN (' + input.kinds.map(() => '?').join(', ') + ')';
       params.push(...input.kinds);
@@ -1051,6 +1053,9 @@ export async function forceCancelJobLocal(
     return { job: mapJob(updated.rows[0] as JobRow), changed: true };
   });
   if (result.changed) {
+    // Stop any in-process local ffmpeg child immediately so cancelled video edits do not keep burning CPU.
+    const { killLocalVideoJob } = await import('./video-edit.js');
+    killLocalVideoJob(input.jobId);
     await db.query(
       "UPDATE image_candidate SET status = 'failed', error_code = 'CANCELLED', error_message = ?, completed_at = ? WHERE job_id = ? AND status = 'pending'",
       [input.reason ?? '已被用户取消', nowIso, input.jobId],

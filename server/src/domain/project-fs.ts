@@ -228,3 +228,120 @@ export async function searchWorkspaceFiles(
   void realRoot;
   return { root, query, matches, scanned, truncated: matches.length >= cap };
 }
+
+export const MAX_BATCH_FILES = 32;
+const MAX_BATCH_READ_TOTAL_BYTES = 512 * 1024;
+const MAX_BATCH_WRITE_TOTAL_BYTES = 2 * 1024 * 1024;
+
+export interface BatchReadItemInput {
+  path: string;
+  offset?: number;
+  maxBytes?: number;
+}
+
+export interface BatchReadItemResult {
+  path: string;
+  ok: boolean;
+  size?: number;
+  text?: string;
+  truncated?: boolean;
+  offset?: number;
+  nextOffset?: number | null;
+  error?: string;
+  code?: string;
+  note?: string;
+}
+
+/** Reads up to 32 files inside the project workspace in one call. Per-file failures are isolated. */
+export async function readWorkspaceFilesBatch(
+  root: string,
+  items: BatchReadItemInput[],
+): Promise<{ count: number; okCount: number; failCount: number; totalChars: number; items: BatchReadItemResult[] }> {
+  if (!Array.isArray(items) || items.length === 0) {
+    throw new DomainError('VALIDATION_FAILED', '批量读取 files 列表不能为空');
+  }
+  if (items.length > MAX_BATCH_FILES) {
+    throw new DomainError('VALIDATION_FAILED', '单次批量读取最多 ' + MAX_BATCH_FILES + ' 个文件（本次传入 ' + items.length + ' 个）');
+  }
+  const results: BatchReadItemResult[] = [];
+  let totalChars = 0;
+  let budgetExhausted = false;
+  for (const raw of items) {
+    const p = String(raw?.path ?? '').trim();
+    if (!p) { results.push({ path: String(raw?.path ?? ''), ok: false, error: 'path 不能为空', code: 'EMPTY_PATH' }); continue; }
+    if (budgetExhausted) {
+      results.push({ path: p, ok: false, error: '本次批量读取总内容已达 512KB 上限，请分批读取剩余文件', code: 'BATCH_READ_BUDGET_EXCEEDED' });
+      continue;
+    }
+    try {
+      const perMax = Math.min(256 * 1024, Math.max(1024, Math.min(raw.maxBytes ?? 64 * 1024, MAX_BATCH_READ_TOTAL_BYTES - totalChars)));
+      const r = await readWorkspaceFile(root, p, { ...(raw.offset !== undefined ? { offset: raw.offset } : {}), maxBytes: perMax });
+      if (r.text.length + totalChars > MAX_BATCH_READ_TOTAL_BYTES) {
+        budgetExhausted = true;
+        const remaining = Math.max(0, MAX_BATCH_READ_TOTAL_BYTES - totalChars);
+        const slice = r.text.slice(0, remaining);
+        totalChars += slice.length;
+        results.push({ path: r.path, ok: true, size: r.size, text: slice, truncated: true, offset: r.offset, nextOffset: (r.offset ?? 0) + slice.length, ...(r.note ? { note: r.note } : {}), code: 'BATCH_READ_BUDGET_TRUNCATED' });
+      } else {
+        totalChars += r.text.length;
+        results.push({
+          path: r.path, ok: true, size: r.size, text: r.text, truncated: r.truncated, offset: r.offset, nextOffset: r.nextOffset,
+          ...(r.note ? { note: r.note } : {}),
+        });
+      }
+    } catch (err) {
+      results.push({
+        path: p, ok: false,
+        error: err instanceof Error ? err.message : String(err),
+        code: err instanceof DomainError ? err.code : 'READ_FAILED',
+      });
+    }
+  }
+  const okCount = results.filter((r) => r.ok).length;
+  return { count: results.length, okCount, failCount: results.length - okCount, totalChars, items: results };
+}
+
+export interface BatchWriteItemInput {
+  path: string;
+  content: string;
+  mode?: 'overwrite' | 'append';
+}
+
+/** Writes up to 32 files inside the project workspace in one call. Per-file failures are isolated. */
+export async function writeWorkspaceFilesBatch(
+  root: string,
+  items: BatchWriteItemInput[],
+): Promise<{ count: number; okCount: number; failCount: number; totalBytes: number; items: Array<{ path: string; ok: boolean; byteSize?: number; mode?: string; error?: string; code?: string }> }> {
+  if (!Array.isArray(items) || items.length === 0) {
+    throw new DomainError('VALIDATION_FAILED', '批量写入 files 列表不能为空');
+  }
+  if (items.length > MAX_BATCH_FILES) {
+    throw new DomainError('VALIDATION_FAILED', '单次批量写入最多 ' + MAX_BATCH_FILES + ' 个文件（本次传入 ' + items.length + ' 个）');
+  }
+  let totalBytes = 0;
+  const results: Array<{ path: string; ok: boolean; byteSize?: number; mode?: string; error?: string; code?: string }> = [];
+  for (const raw of items) {
+    const p = String(raw?.path ?? '').trim();
+    if (!p) { results.push({ path: String(raw?.path ?? ''), ok: false, error: 'path 不能为空', code: 'EMPTY_PATH' }); continue; }
+    const content = String(raw.content ?? '');
+    const bytes = Buffer.byteLength(content, 'utf8');
+    if (totalBytes + bytes > MAX_BATCH_WRITE_TOTAL_BYTES) {
+      results.push({ path: p, ok: false, error: '本次批量写入总字节数超过 2MB 上限，请分批写入', code: 'BATCH_WRITE_BUDGET_EXCEEDED' });
+      continue;
+    }
+    try {
+      const mode = raw.mode === 'append' ? 'append' : 'overwrite';
+      const r = await writeWorkspaceFile(root, p, content, mode);
+      totalBytes += bytes;
+      results.push({ path: r.path, ok: true, byteSize: r.byteSize, mode: r.mode });
+    } catch (err) {
+      results.push({
+        path: p, ok: false,
+        error: err instanceof Error ? err.message : String(err),
+        code: err instanceof DomainError ? err.code : 'WRITE_FAILED',
+      });
+    }
+  }
+  const okCount = results.filter((r) => r.ok).length;
+  return { count: results.length, okCount, failCount: results.length - okCount, totalBytes, items: results };
+}

@@ -393,12 +393,20 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
     return request('/v1/projects/' + projectId + '/generation-status' + query(input));
   },
 
-  async cancelGeneration(projectId: string, input: { generationId?: string; jobId?: string }): Promise<GenerationStatusView & { cancelled: boolean }> {
+  async cancelGeneration(projectId: string, input: { generationId?: string; jobId?: string; actionId?: string; reason?: string }): Promise<GenerationStatusView & { cancelled: boolean }> {
     return request('/v1/projects/' + projectId + '/generations/cancel', { method: 'POST', body: input });
   },
 
-  async retryGeneration(projectId: string, input: { generationId?: string; jobId?: string }): Promise<{ retried: boolean; kind: string; generationId?: string; jobId?: string }> {
+  async retryGeneration(projectId: string, input: { generationId?: string; jobId?: string; actionId?: string }): Promise<{ retried: boolean; kind: string; generationId?: string; jobId?: string; actionIds?: string[] }> {
     return request('/v1/projects/' + projectId + '/generations/retry', { method: 'POST', body: input });
+  },
+
+  async dismissGenerations(projectId: string, input: { actionIds?: string[]; generationIds?: string[]; jobIds?: string[] }): Promise<{ dismissed: boolean; counts: { action: number; image_generation: number; job: number }; cancelledJobIds: string[] }> {
+    return request('/v1/projects/' + projectId + '/generations/dismiss', { method: 'POST', body: input });
+  },
+
+  async dismissedGenerations(projectId: string): Promise<{ actionIds: string[]; generationIds: string[]; jobIds: string[] }> {
+    return request('/v1/projects/' + projectId + '/generations/dismissed');
   },
 
   async studioToolDocs(): Promise<{ tools: StudioToolDoc[]; labels: Record<string, string> }> {
@@ -453,7 +461,10 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
   },
 
   async cancelJob(projectId: string, jobId: string, reason = 'user cancelled from video workspace'): Promise<{ id: string; state: string }> {
-    return request<{ id: string; state: string }>('/v1/projects/' + projectId + '/jobs/' + jobId + '/cancel', { method: 'POST', body: { reason } });
+    // Use force-cancel endpoint so running / accepted / acceptance_unknown jobs stop immediately
+    // (the legacy /jobs/:id/cancel only allows pre-dispatch queued jobs and returns 409 otherwise).
+    const res = await request<{ id?: string; jobId?: string; jobState?: string; status?: string; state?: string } & Record<string, unknown>>('/v1/projects/' + projectId + '/generations/cancel', { method: 'POST', body: { jobId, reason } });
+    return { id: String(res.jobId ?? jobId), state: String(res.jobState ?? res.state ?? res.status ?? 'cancelled') };
   },
 
   async videoCapabilities(projectId: string): Promise<{ routes: VideoModelRouteOption[] }> {

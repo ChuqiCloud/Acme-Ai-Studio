@@ -14,7 +14,7 @@ export function sha256Hex(data) {
   return createHash('sha256').update(data).digest('hex');
 }
 
-export function buildReleaseNotes({ version, tag, repo, versionCode = 15, certSha256 = EXPECTED_ANDROID_CERT_SHA256 }) {
+export function buildReleaseNotes({ version, tag, repo, versionCode = 16, certSha256 = EXPECTED_ANDROID_CERT_SHA256 }) {
   const hex = certSha256.toUpperCase().replace(/[^0-9A-F]/g, '');
   const certUpper = hex.match(/.{2}/g).join(':');
   const apkName = 'AcmeAIStudio_' + version + '_android.apk';
@@ -26,6 +26,7 @@ export function buildReleaseNotes({ version, tag, repo, versionCode = 15, certSh
     '预览版发布。本 Release 由 GitHub Actions 自动构建、签名并通过证书/清单校验。',
     '',
     '### 本版本亮点',
+    '- **preview.11 旧任务取消/删除彻底打通 + Agent 批量读写文件、视频剪辑与视频某帧截图**：① 修复「旧任务无法取消、无法删除、切页面后正在跑的后台任务被显示成已取消」——根因是重试后的新 jobId 只存在卡片内存里、切页重挂载退回旧任务，以及取消的对话轮次未落盘生成卡片导致后台任务隐身；现在卡片 ID 实时持久化回服务端，对话轮被取消/失败时已提交的生成卡片也会立即保留在对话中，并明确提示「本轮对话回复已停止（已提交的后台任务仍在下方继续运行）」；所有确认单在 pending/executing 状态均可取消，取消已提交任务的确认单会同步取消底层真实后台任务，删除记录会先自动取消仍在运行的后台任务再隐藏卡片（不破坏账务审计、不删除已生成的媒体文件）；「视频制作」页取消也统一走强制取消，任何状态都能立即停。② 新增 read_project_files / write_project_files 批量读写文件工具（单次最多 32 个文件、总字节限额、逐项错误隔离、严格目录越界与符号链接防护）。③ 新增纯本地 FFmpeg 视频处理能力（不消耗任何模型生成额度）：capture_video_frame 在指定秒数截取视频画面入媒体库并直接显示在对话卡片中，返回的 mediaObjectId 可立即作为参考图或视频首帧继续生成；edit_video 支持裁剪时间段、多段保留去废片、调速（声音同步变速）、消音、改画幅与字幕烧录；concat_videos 支持把 2~30 段视频片段按顺序拼接成一个 MP4；剪辑与拼接均为后台任务，卡片实时显示进度、完成自动播放、可随时取消；同时修复了粗剪导出 MP4 未读取内置 ffmpeg 路径的问题。',
     '- **preview.10 对话落底、后台生成可视可控、附件粘贴与目录/网页工具大升级**：① 对话切换页面或会话后默认直接定位到最新消息底部，向上翻阅历史不被强制拽回；② 后台生图/生视频拆分为独立轮询通道与并发提交通道（上游画好秒级加载，慢生图提交不再阻塞已出图轮询），对话卡片实时显示协议、进度、错误码与上游真实报错原因，并提供立即生效的「取消生成」与「重新生成」（覆盖视频与 acceptance_unknown 提交异常，后者不再伪装成运行中）；Agent 也可通过 list_generations / check_generation_status / cancel_generation 查看真实报错与取消；③ 修复「火山方舟·视频」等 TokenFree 渠道被误配为 ark_video 打到 /api/v3 返回 403「当前服务拥挤」的问题——添加渠道支持手动选择接口类型、添加模型支持手动选用途类型，自动迁移把非火山官方域名配错渠道自愈为 xai_video 并停用 h3/seedance 上误开的文本对话能力；④ 输入框支持直接粘贴图片和文件（或点回形针选择），输入框上方显示缩略图预览，随消息发送并在对话气泡展示；视觉模型直接看图，纯文本模型自动获得 mediaObjectId 作为参考图/视频首帧；⑤ 项目支持绑定本地授权目录（新建项目须先选目录路径），Agent 可在授权目录内列目录、读文件、写文件、搜文件（严防越界与符号链接逃逸），新增免费免配置 Bing 网页搜索 web_search 与网页查看 web_fetch 工具。',
     '- **preview.9 对话零闪烁修复与 Codex 风格思考/工具折叠界面**：彻底根治 DeepSeek 等模型回复结束后输入框「停止 / 思考中」与对话框频繁闪烁的问题（旧逻辑在回合完成后用未刷新的 running 缓存重新认领该回合导致状态每秒多次死循环复活）；现在回合一旦结束立即锁定终态并同步修正本地缓存，按钮固定为简洁的圆形发送 / 停止一键切换，实时正文与持久化消息无缝衔接不再闪没重影。服务端接入真实思考流（DeepSeek 系列通过 reasoning_effort=low 开启思考并自动降级兼容不支持的上游，Anthropic/Gemini/中转网关返回的 thinking/reasoning_content 均实时转发），思考过程与工具调用统一折叠为默认收起的一行摘要（如「思考了 5 秒 · 调用了 1 个工具 · 用时 8 秒 ›」），点击可展开查看思考原文与格式化工具结果，刷新页面后依然保留；对话界面参考 Codex 重新设计：用户消息改为右侧柔和浅蓝胶囊、AI 回复无边框平铺、隐藏单独 tool 噪音消息、消息下方提供复制与重新生成轻量操作；底部输入框去掉外圈描边与聚焦蓝框，采用柔和无边框圆角容器。',
     '- **preview.8 紧急修复桌面端自动登录后白屏**：修复 preview.7 中工作台滚动重置副作用（useEffect）位于登录页/项目首页提前 return 之后，导致未登录首帧与自动登录成功后的 Hook 执行数量不一致（Rendered fewer hooks than expected），进而使整棵 React 组件树卸载白屏的问题；该副作用已移至所有提前 return 之前，并在应用最外层入口新增 RootErrorBoundary 兜底保护——即使未来出现未预期的界面渲染异常，也只会显示可一键恢复的提示卡片（仅重置本地界面布局偏好，绝不清除项目、剧本或 API Key），不会再出现整页空白。',
@@ -100,7 +101,7 @@ if (process.argv[1] && process.argv[1].endsWith('write-release-notes.mjs')) {
     process.exit(1);
   }
   const appJson = JSON.parse(readFileSync(join(dirname(dirname(fileURLToPath(import.meta.url))), 'mobile', 'app.json'), 'utf8'));
-  const versionCode = Number(appJson.expo?.android?.versionCode ?? 15);
+  const versionCode = Number(appJson.expo?.android?.versionCode ?? 16);
   const notes = buildReleaseNotes({ version, tag, repo, versionCode });
   writeFileSync(join(dirname(outDir), 'release-notes.md'), notes, 'utf8');
   writeSha256Sums(outDir, join(outDir, 'SHA256SUMS.txt'));

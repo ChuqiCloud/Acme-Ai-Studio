@@ -41,6 +41,7 @@ import {
   describeHarnessConfigAction, stripSensitiveArgs, scrubSecretsInValue,
 } from './agent-harness.js';
 import { describeImageCapability } from './image-generation.js';
+import { cancelGenerationTargets } from './generation-ops.js';
 
 // ---------------- Tool & Skill documentation catalog ----------------
 
@@ -100,7 +101,13 @@ export const STUDIO_TOOL_CATALOG: StudioToolDoc[] = [
   { name: 'search_project_files', title: '搜索目录内文件', group: 'project_read', billing: 'none', description: '在项目授权目录内按文件名或文本内容关键字搜索文件（自动跳过 node_modules/.git）。', usage: '不知道资料放在哪个文件里时先调它定位。', example: JSON.stringify({ query: '角色设定', maxResults: 40 }) },
   { name: 'create_project', title: '在指定目录新建项目', group: 'content_write', billing: 'none', description: '新建一个创作项目并绑定到指定的本地目录路径（创建项目必须先选择/提供路径）。', usage: '用户让你帮他新建一个项目时，先确认目标目录路径（workspacePath 必填），再调用本工具；创建后提醒用户可在顶部切换到新项目。', example: JSON.stringify({ name: '新剧项目', workspacePath: 'D:/projects/new-drama', template: 'comic_drama' }) },
   { name: 'list_generations', title: '列出后台生图/生视频任务与报错', group: 'project_read', billing: 'none', description: '一次列出项目近期后台生图与视频生成任务的真实状态（排队/运行/成功/部分成功/失败/已取消/提交异常）、错误码与上游报错原文、已出片的 fileId/mediaObjectId。', usage: '用户问后台图或视频好了没、为什么失败、有没有报错时立即调用，不要凭空猜；需要取消时把 jobId/generationId 传给 cancel_generation。', example: JSON.stringify({ kind: 'all', limit: 15 }) },
+  { name: 'delete_generation_records', title: '删除生成/剪辑任务记录', group: 'content_write', billing: 'none', description: '删除（从对话与列表隐藏）指定的任务卡片 actionIds、生图 generationIds 或视频/剪辑 jobIds；删除前会自动先取消仍在后台运行的任务。账务与审计记录内部保留。', usage: '用户明确要求删除旧任务、清理失败/已取消的任务卡片时调用；先 list_generations 确认要删哪些 ID。', example: JSON.stringify({ jobIds: ['<jobId>'] }) },
   { name: 'cancel_generation', title: '取消后台生图/生视频任务', group: 'content_write', billing: 'none', description: '立即取消指定的生图 generationId 或视频/后台 jobId（本地立即标记取消并尽力取消上游任务）。', usage: '用户明确要求取消某个后台生成、或某任务卡死/异常无法继续时使用。', example: JSON.stringify({ jobId: '00000000-0000-0000-0000-000000000000' }) },
+  { name: 'read_project_files', title: '批量读取目录文件', group: 'project_read', billing: 'none', description: '一次读取项目授权目录下最多 32 个文本文件，单个文件失败不影响其他文件，自动拦截 .. 越界与符号链接逃逸。', usage: '需要同时参考多个剧本/分镜/设定文件时一次性读取，比连续调用 read_project_file 更省轮次。', example: JSON.stringify({ files: [{ path: '剧本/第1集.md' }, { path: '设定/角色表.json' }] }) },
+  { name: 'write_project_files', title: '批量写入目录文件', group: 'content_write', billing: 'none', description: '一次向项目授权目录写入最多 32 个文本文件（单文件 <=512KB，总计 <=2MB），支持 overwrite/append 与自动创建父目录。', usage: '批量导出多集剧本、分镜提示词清单、多份设定文档时优先使用。', example: JSON.stringify({ files: [{ path: '分镜/shot01.txt', content: '提示词1' }, { path: '分镜/shot02.txt', content: '提示词2' }] }) },
+  { name: 'capture_video_frame', title: '视频某帧截图（本地 ffmpeg）', group: 'content_write', billing: 'none', description: '按 mediaObjectId / fileId / 已完成的 jobId 在指定 timestampSeconds 处截取视频画面保存为 PNG/JPG 到项目媒体库，并在对话中直接展示图片。返回的 mediaObjectId 可立即作为参考图或视频首帧。', usage: '先看 list_media_objects 或 list_generations 拿视频 ID，再传 timestampSeconds（秒）抽帧；免费本地处理，不花模型额度。', example: JSON.stringify({ mediaObjectId: '<视频mediaObjectId>', timestampSeconds: 2.5 }) },
+  { name: 'edit_video', title: '视频剪辑（裁剪/删段/调速/字幕）', group: 'content_write', billing: 'none', description: '本地 ffmpeg 剪辑视频：按 [startSeconds, endSeconds] 截取、用 segments 数组只保留多个有效时间段（去掉废片）、调速 0.25-4x、消音 mute、改画幅 width/height、烧录 SRT 或文本字幕。后台运行、卡片实时跟踪、完成自动播放、可随时取消。', usage: '传视频 mediaObjectId/fileId 与 startSeconds/endSeconds（或 segments 数组）。不消耗任何模型生成额度。', example: JSON.stringify({ mediaObjectId: '<视频mediaObjectId>', startSeconds: 1, endSeconds: 4, speed: 1 }) },
+  { name: 'concat_videos', title: '多段视频拼接', group: 'content_write', billing: 'none', description: '把 2-30 段视频（clips 数组，支持不同视频或同一视频不同时间段）按顺序拼接成一个 MP4，自动统一画幅与帧率并衔接音轨，支持字幕与调速。后台运行、卡片实时进度、可取消。', usage: '先用 list_media_objects(kind:"video") 拿多段视频的 mediaObjectId，按想要的叙事顺序传 clips。', example: JSON.stringify({ clips: [{ mediaObjectId: '<视频A>', startSeconds: 0, endSeconds: 3 }, { mediaObjectId: '<视频B>', startSeconds: 1, endSeconds: 5 }] }) },
   { name: 'start_render_export', title: '导出粗剪审片包/MP4', group: 'content_write', billing: 'none', description: '把最新（或指定 revisionId）的粗剪版本渲染导出为审片 MP4（format=mp4）或项目工程包 ZIP（format=package）。mp4 需要服务端具备 ffmpeg；失败会返回明确错误码。', usage: '先用 create_rough_cut 建立粗剪版本，再调用它导出；审片包无需 ffmpeg 即可导出。', example: '{"format":"package","kind":"review"}' },
 ];
 
@@ -623,6 +630,17 @@ function mapAction(r: ActionRow): ActionRequestRecord {
 
 export function describePaidAction(toolName: string, args: Record<string, unknown>): { title: string; summary: string } {
   if (isHarnessConfigTool(toolName)) return describeHarnessConfigAction(toolName, args);
+  if (toolName === 'capture_video_frame') {
+    return { title: '视频抽帧 · ' + Number(args.timestampSeconds ?? 0).toFixed(2) + 's', summary: '截取视频指定时间点画面并保存到项目媒体库' };
+  }
+  if (toolName === 'edit_video') {
+    const segCount = Array.isArray(args.segments) && args.segments.length > 0 ? args.segments.length : 1;
+    return { title: '视频剪辑 · ' + segCount + ' 段', summary: '本地剪辑视频（裁剪/删段/调速/字幕），不消耗模型额度' };
+  }
+  if (toolName === 'concat_videos') {
+    const n = Array.isArray(args.clips) ? args.clips.length : 0;
+    return { title: '视频拼接 · ' + n + ' 段', summary: '按顺序拼接多段视频片段（本地 ffmpeg 处理）' };
+  }
   const modelText = strOf(args.modelId, 120) ? '模型：' + strOf(args.modelId, 120) : '自动选用当前已启用的模型';
   if (toolName === 'generate_video') {
     const secs = posInt(args.durationSeconds, 5);
@@ -654,18 +672,81 @@ export async function listActionRequests(
   limit = 30,
   actionIds?: string[],
 ): Promise<ActionRequestRecord[]> {
-  await requireConversationAccess(db, actor, conversationId, 'read');
+  const { conversation } = await requireConversationAccess(db, actor, conversationId, 'read');
+  const hiddenRows = await db.query<{ target_id: string }>(
+    "SELECT target_id FROM generation_dismissal WHERE project_id = ? AND kind = 'action'",
+    [conversation.projectId],
+  ).catch(() => ({ rows: [] as Array<{ target_id: string }> }));
+  const hidden = new Set(hiddenRows.rows.map((r) => r.target_id));
+  const filterHidden = (list: ActionRow[]): ActionRequestRecord[] => list.filter((r) => !hidden.has(r.id)).map(mapAction);
+
   if (actionIds && actionIds.length > 0) {
-    const ids = actionIds.slice(0, 200);
-    const marks = ids.map(() => '?').join(', ');
+    const ids = actionIds.slice(0, 200).filter((id) => !hidden.has(id));
+    // Always fetch non-terminal action requests of this conversation (excluding dismissed ones),
+    // PLUS any explicitly referenced message card ids, PLUS recently updated action cards in the
+    // latest 120 so inline cards never disappear even when their turn failed/cancelled.
+    const marks = ids.length > 0 ? ids.map(() => '?').join(', ') : "''";
     const rows = await db.query<ActionRow>(
-      `SELECT * FROM agent_action_request WHERE conversation_id = ? AND (id IN (${marks}) OR status IN ('pending', 'executing')) ORDER BY created_at DESC LIMIT 200`,
-      [conversationId, ...ids],
-    );
-    return rows.rows.map(mapAction);
+      `SELECT * FROM agent_action_request WHERE conversation_id = ? AND id NOT IN (SELECT target_id FROM generation_dismissal WHERE project_id = ? AND kind = 'action') AND (id IN (${marks}) OR status IN ('pending', 'executing') OR created_at > ?) ORDER BY created_at DESC LIMIT 200`,
+      [conversationId, conversation.projectId, ...ids, new Date(Date.now() - 7 * 24 * 3600_000).toISOString()],
+    ).catch(async () => {
+      const fallback = await db.query<ActionRow>(
+        `SELECT * FROM agent_action_request WHERE conversation_id = ? AND (id IN (${marks}) OR status IN ('pending', 'executing')) ORDER BY created_at DESC LIMIT 200`,
+        [conversationId, ...ids],
+      );
+      return { rows: fallback.rows.filter((r) => !hidden.has(r.id)) };
+    });
+    return filterHidden(rows.rows);
   }
   const rows = await db.query<ActionRow>('SELECT * FROM agent_action_request WHERE conversation_id = ? ORDER BY created_at DESC LIMIT ?', [conversationId, Math.min(500, Math.max(1, limit))]);
-  return rows.rows.map(mapAction);
+  return filterHidden(rows.rows);
+}
+
+/**
+ * Persists an action_card reference into the conversation transcript immediately (rather than
+ * waiting for the turn to succeed). If a running turn later fails or is cancelled by the user, the
+ * task card it already submitted remains visible in chat and tracks its real background job state.
+ * When the turn completes, completeTurn merges these into its final assistant message so cards are
+ * never duplicated on screen (frontend also de-dupes by actionId).
+ */
+export async function attachActionCardToTranscript(
+  db: Database,
+  input: { conversationId: string; turnId: string | null; projectId: string; action: ActionRequestRecord },
+): Promise<void> {
+  try {
+    if (input.turnId) {
+      const existing = await db.query<{ id: string; content_json: unknown }>(
+        "SELECT id, content_json FROM conversation_message WHERE conversation_id = ? AND turn_id = ? AND role = 'assistant' ORDER BY seq ASC LIMIT 1",
+        [input.conversationId, input.turnId],
+      );
+      const cardObj = { type: 'action_card', actionId: input.action.id, toolName: input.action.toolName };
+      if (existing.rows[0]) {
+        const cj = asRec(parseJsonSafe(existing.rows[0].content_json, {}));
+        const cards = Array.isArray(cj.cards) ? cj.cards.filter((c): c is Record<string, unknown> => Boolean(c && typeof c === 'object')) : [];
+        if (!cards.some((c) => c.actionId === input.action.id)) {
+          cards.push(cardObj);
+          await db.query('UPDATE conversation_message SET content_json = ? WHERE id = ?', [JSON.stringify({ ...cj, cards }), existing.rows[0].id]);
+          return;
+        }
+        return;
+      }
+      await appendMessage(db, {
+        conversationId: input.conversationId,
+        turnId: input.turnId,
+        role: 'assistant',
+        content: '',
+        contentJson: { text: '', partial: true, interimCardsOnly: true, cards: [cardObj] },
+      });
+      return;
+    }
+    await appendMessage(db, {
+      conversationId: input.conversationId,
+      turnId: null,
+      role: 'assistant',
+      content: '',
+      contentJson: { text: '', cards: [{ type: 'action_card', actionId: input.action.id, toolName: input.action.toolName }] },
+    });
+  } catch { /* transcript card mirror is best-effort; never fail the underlying action */ }
 }
 
 export async function decideActionRequest(
@@ -682,15 +763,28 @@ export async function decideActionRequest(
   const found = await db.query<ActionRow>('SELECT * FROM agent_action_request WHERE id = ? AND conversation_id = ?', [actionId, conversationId]);
   const row = found.rows[0];
   if (!row) throw new DomainError('NOT_FOUND', '确认单不存在', { actionId });
-  if (row.status === 'executed' || row.status === 'failed' || row.status === 'cancelled') {
-    return mapAction(row); // idempotent re-click never runs twice
+  if (row.status === 'failed' || row.status === 'cancelled') {
+    return mapAction(row); // terminal non-executed states are sticky: cancelled never executes later
   }
   const nowIso = new Date().toISOString();
   if (decision === 'cancel') {
-    await db.query("UPDATE agent_action_request SET status = 'cancelled', updated_at = ? WHERE id = ? AND status = 'pending'", [nowIso, actionId]);
+    // 1) Cancel linked background jobs first (when this card already submitted one), so a cancelled
+    //    card never hides a still-running paid job in the background.
+    const prevResult = asRec(parseJsonSafe(row.result_json, {}));
+    const linkedGenId = typeof prevResult.generationId === 'string' && prevResult.generationId ? prevResult.generationId : undefined;
+    const linkedJobId = typeof prevResult.jobId === 'string' && prevResult.jobId ? prevResult.jobId : undefined;
+    if (linkedGenId || linkedJobId) {
+      await cancelGenerationTargets(db, actor, conversation.projectId, {
+        ...(linkedGenId ? { generationId: linkedGenId } : {}),
+        ...(linkedJobId ? { jobId: linkedJobId } : {}),
+        reason: '用户取消了确认单（同时取消关联的后台生成任务）',
+      }, { secretBox, conversationId }).catch(() => undefined);
+    }
+    // 2) Mark pending/executing/executed card cancelled atomically (pending OR executing can now be cancelled).
+    await db.query("UPDATE agent_action_request SET status = 'cancelled', updated_at = ? WHERE id = ? AND status IN ('pending', 'executing', 'executed')", [nowIso, actionId]);
     const updated = mapAction((await db.query<ActionRow>('SELECT * FROM agent_action_request WHERE id = ?', [actionId])).rows[0]!);
     await appendEvent(db, { conversationId, turnId: row.turn_id, type: 'action_decided', payload: { actionId, status: updated.status, toolName: updated.toolName } });
-    await appendMessageSafe(db, conversationId, row.turn_id, '已取消本次操作：' + row.title + '。');
+    await appendMessageSafe(db, conversationId, row.turn_id, (linkedGenId || linkedJobId ? '已取消后台生成任务：' : '已取消本次操作：') + row.title + '。', updated);
     return updated;
   }
   // Approve: serialize concurrent clicks via a single atomic conditional transition.
@@ -726,9 +820,23 @@ export async function decideActionRequest(
       messageText = '已确认并开始执行：' + claimedRow.title + '\n' + String(result.message ?? '');
     }
     const doneIso = new Date().toISOString();
-    await db.query("UPDATE agent_action_request SET status = 'executed', result_json = ?, updated_at = ? WHERE id = ?", [JSON.stringify(result), doneIso, actionId]);
+    // Check whether the user clicked Cancel while runPaidGeneration was in flight: if so, cancel the
+    // job we just enqueued instead of overwriting the cancellation with 'executed'.
+    const curRow = (await db.query<ActionRow>('SELECT * FROM agent_action_request WHERE id = ?', [actionId])).rows[0]!;
+    if (curRow.status === 'cancelled') {
+      if (!isConfig) {
+        const gid = typeof result.generationId === 'string' ? result.generationId : undefined;
+        const jid = typeof result.jobId === 'string' ? result.jobId : undefined;
+        if (gid || jid) {
+          await cancelGenerationTargets(db, actor, conversation.projectId, { ...(gid ? { generationId: gid } : {}), ...(jid ? { jobId: jid } : {}), reason: '确认期间用户取消了该操作' }, { secretBox, conversationId }).catch(() => undefined);
+        }
+      }
+      await db.query("UPDATE agent_action_request SET result_json = ?, updated_at = ? WHERE id = ?", [JSON.stringify({ ...result, cancelledDuringApproval: true }), doneIso, actionId]);
+      return mapAction((await db.query<ActionRow>('SELECT * FROM agent_action_request WHERE id = ?', [actionId])).rows[0]!);
+    }
+    await db.query("UPDATE agent_action_request SET status = 'executed', result_json = ?, updated_at = ? WHERE id = ? AND status <> 'cancelled'", [JSON.stringify(result), doneIso, actionId]);
     await appendEvent(db, { conversationId, turnId: claimedRow.turn_id, type: 'action_decided', payload: { actionId, status: 'executed', toolName: claimedRow.tool_name, result } });
-    await appendMessageSafe(db, conversationId, claimedRow.turn_id, (isConfig ? '已确认并执行：' : '已确认并开始执行：') + claimedRow.title + '\n' + messageText);
+    await appendMessageSafe(db, conversationId, claimedRow.turn_id, (isConfig ? '已确认并执行：' : '已确认并开始执行：') + claimedRow.title + '\n' + messageText, mapAction((await db.query<ActionRow>('SELECT * FROM agent_action_request WHERE id = ?', [actionId])).rows[0]!));
     return mapAction((await db.query<ActionRow>('SELECT * FROM agent_action_request WHERE id = ?', [actionId])).rows[0]!);
   } catch (error) {
     const knownSecrets = typeof credential === 'string' && credential.trim().length >= 8 ? [credential.trim()] : [];
@@ -740,9 +848,16 @@ export async function decideActionRequest(
   }
 }
 
-async function appendMessageSafe(db: Database, conversationId: string, turnId: string | null, content: string): Promise<void> {
+async function appendMessageSafe(db: Database, conversationId: string, turnId: string | null, content: string, cardAction?: ActionRequestRecord): Promise<void> {
   try {
-    await appendMessage(db, { conversationId, turnId, role: 'assistant', content });
+    if (cardAction) {
+      await attachActionCardToTranscript(db, { conversationId, turnId, projectId: cardAction.projectId, action: cardAction });
+      if (content.trim()) {
+        await appendMessage(db, { conversationId, turnId, role: 'assistant', content, contentJson: { text: content, actionNotice: true, actionId: cardAction.id } });
+      }
+      return;
+    }
+    await appendMessage(db, { conversationId, turnId, role: 'assistant', content, contentJson: { text: content, actionNotice: true } });
   } catch { /* never fail a confirmed job on notification message failure */ }
 }
 
