@@ -5,7 +5,8 @@ import { MEDIA_BODY_LIMIT_BYTES } from '../config.js';
 import { requireActor } from '../auth.js';
 import { DomainError } from '../domain/errors.js';
 import { requireProjectPermission } from '../domain/projects.js';
-import { analyzeVideoAudio, bindCharacterVoice, extractVideoAudioTrack } from '../domain/audio-track.js';
+import { bindCharacterVoice } from '../domain/audio-track.js';
+import { analyzeProjectVoiceTrack, extractCharacterVoiceTrack } from '../domain/voice-intelligence.js';
 import {
   abortUploadSession,
   completeUploadSession,
@@ -38,59 +39,51 @@ function decodeBase64(value: unknown, field: string): Uint8Array {
 /** P1-04 private media library: resumable chunked uploads, thumbnails and playback proxies. */
 export function registerMediaRoutes(app: FastifyInstance, database: Database, store: MediaStore): void {
   // ---- audio track smart extraction & character reference voice ----
+  function compactObj<T>(obj: Record<string, unknown>): T {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(obj)) if (v !== undefined) out[k] = v;
+    return out as T;
+  }
   app.post('/v1/projects/:projectId/audio/extract/analyze', async (request) => {
     const actor = requireActor(request);
     const { projectId } = request.params as { projectId: string };
-    await requireProjectPermission(database, actor, projectId, 'read');
     const body = bodyObject(request.body);
-    const mediaObjectId = typeof body.mediaObjectId === 'string' && body.mediaObjectId.length > 0 ? body.mediaObjectId : undefined;
-    const renderId = typeof body.renderId === 'string' && body.renderId.length > 0 ? body.renderId : undefined;
-    if (!mediaObjectId && !renderId) throw new DomainError('VALIDATION_FAILED', 'mediaObjectId or renderId is required');
-    await requireProjectPermission(database, actor, projectId, 'file_download');
-    const sourceBytes = async (): Promise<Uint8Array> => {
-      if (mediaObjectId) {
-        const rows = await database.query<{ storage_key: string | null; content: unknown }>(
-          'SELECT pf.storage_key, pf.content FROM media_object mo JOIN project_file pf ON pf.id = mo.file_id WHERE mo.id = ? AND mo.project_id = ?',
-          [mediaObjectId, projectId],
-        );
-        const r = rows.rows[0];
-        if (!r) throw new DomainError('NOT_FOUND', 'media object not found');
-        if (r.storage_key !== null) {
-          const b = await store.get(r.storage_key);
-          if (!b) throw new DomainError('NOT_FOUND', 'media bytes missing');
-          return b;
-        }
-        return r.content instanceof Uint8Array ? r.content : new Uint8Array(Buffer.from(String(r.content), 'base64'));
-      }
-      const ro = await database.query<{ storage_key: string }>(
-        "SELECT storage_key FROM render_output WHERE project_id = ? AND render_id = ? AND kind = 'mp4' ORDER BY created_at DESC LIMIT 1",
-        [projectId, renderId],
-      );
-      const key = ro.rows[0]?.storage_key;
-      if (!key) throw new DomainError('NOT_FOUND', 'render MP4 output not found');
-      const b = await store.get(key);
-      if (!b) throw new DomainError('NOT_FOUND', 'render MP4 bytes missing');
-      return b;
-    };
-    return analyzeVideoAudio({ bytes: await sourceBytes() });
+    const optStr = (k: string): string | undefined => (typeof body[k] === 'string' && (body[k] as string).length > 0 ? (body[k] as string) : undefined);
+    return analyzeProjectVoiceTrack(database, store, actor, compactObj({
+      projectId,
+      mediaObjectId: optStr('mediaObjectId'),
+      fileId: optStr('fileId'),
+      renderId: optStr('renderId'),
+      renderOutputId: optStr('renderOutputId'),
+      sourceWorkspaceRelPath: optStr('sourceWorkspaceRelPath'),
+      filePath: optStr('filePath'),
+      maxAnalyzeSeconds: body.maxAnalyzeSeconds !== undefined ? Number(body.maxAnalyzeSeconds) : undefined,
+      topCandidates: body.topCandidates !== undefined ? Number(body.topCandidates) : undefined,
+      persistProfile: body.persistProfile === true,
+    }));
   });
 
   app.post('/v1/projects/:projectId/audio/extract', async (request, reply) => {
     const actor = requireActor(request);
     const { projectId } = request.params as { projectId: string };
     const body = bodyObject(request.body);
-    const result = await extractVideoAudioTrack(database, store, actor, {
+    const optStr = (k: string): string | undefined => (typeof body[k] === 'string' && (body[k] as string).length > 0 ? (body[k] as string) : undefined);
+    const result = await extractCharacterVoiceTrack(database, store, actor, compactObj({
       projectId,
-      ...(typeof body.mediaObjectId === 'string' ? { mediaObjectId: body.mediaObjectId } : {}),
-      ...(typeof body.renderId === 'string' ? { renderId: body.renderId } : {}),
-      ...(body.renderOutputId !== undefined ? { renderOutputId: String(body.renderOutputId) } : {}),
-      ...(body.startMs !== undefined ? { startMs: Number(body.startMs) } : {}),
-      ...(body.durationMs !== undefined ? { durationMs: Number(body.durationMs) } : {}),
-      ...(body.cleanup !== undefined ? { cleanup: body.cleanup as 'voice' | 'clean' | 'raw' } : {}),
-      ...(body.format !== undefined ? { format: body.format as 'wav' | 'mp3' } : {}),
-      ...(body.fullTrack !== undefined ? { fullTrack: Boolean(body.fullTrack) } : {}),
-      ...(typeof body.name === 'string' && body.name.trim().length > 0 ? { name: body.name.trim() } : {}),
-    });
+      mediaObjectId: optStr('mediaObjectId'),
+      fileId: optStr('fileId'),
+      renderId: optStr('renderId'),
+      renderOutputId: optStr('renderOutputId'),
+      sourceWorkspaceRelPath: optStr('sourceWorkspaceRelPath'),
+      filePath: optStr('filePath'),
+      startMs: body.startMs !== undefined ? Number(body.startMs) : undefined,
+      durationMs: body.durationMs !== undefined ? Number(body.durationMs) : undefined,
+      cleanup: body.cleanup !== undefined ? (body.cleanup as 'voice' | 'clean' | 'raw') : undefined,
+      format: body.format !== undefined ? (body.format as 'wav' | 'mp3') : undefined,
+      fullTrack: body.fullTrack !== undefined ? Boolean(body.fullTrack) : undefined,
+      useRecommended: body.useRecommended !== undefined ? Boolean(body.useRecommended) : undefined,
+      name: typeof body.name === 'string' && body.name.trim().length > 0 ? body.name.trim() : undefined,
+    }));
     reply.code(201);
     return result;
   });
@@ -101,16 +94,32 @@ export function registerMediaRoutes(app: FastifyInstance, database: Database, st
     const body = bodyObject(request.body);
     const voiceId = body.voiceMediaObjectId === null ? null : (typeof body.voiceMediaObjectId === 'string' && body.voiceMediaObjectId.length > 0 ? body.voiceMediaObjectId : null);
     const upstreamVoiceId = typeof body.upstreamVoiceAssetId === 'string' && body.upstreamVoiceAssetId.trim().length > 0 ? body.upstreamVoiceAssetId.trim() : null;
-    if (voiceId === null && upstreamVoiceId === null) throw new DomainError('VALIDATION_FAILED', 'voiceMediaObjectId or upstreamVoiceAssetId is required');
-    const result = await bindCharacterVoice(database, store, actor, {
+    if (voiceId === null && upstreamVoiceId === null && !(body.voiceMediaObjectId === null && body.upstreamVoiceAssetId === undefined)) {
+      throw new DomainError('VALIDATION_FAILED', 'voiceMediaObjectId or upstreamVoiceAssetId is required');
+    }
+    if (body.updateLinkedShots !== true) {
+      const legacy = await bindCharacterVoice(database, store, actor, {
+        projectId, assetId, voiceMediaObjectId: voiceId,
+        ...(upstreamVoiceId !== null ? { upstreamVoiceAssetId: upstreamVoiceId } : {}),
+        ...(typeof body.label === 'string' && body.label.trim().length > 0 ? { label: body.label.trim() } : {}),
+        ...(typeof body.baseRevisionId === 'string' ? { baseRevisionId: body.baseRevisionId } : {}),
+        ...(body.copyMedia !== undefined ? { copyMedia: Boolean(body.copyMedia) } : {}),
+      });
+      reply.code(201);
+      return legacy;
+    }
+    const { bindCharacterVoiceSmart } = await import('../domain/voice-intelligence.js');
+    const smart = await bindCharacterVoiceSmart(database, store, actor, {
       projectId, assetId, voiceMediaObjectId: voiceId,
       ...(upstreamVoiceId !== null ? { upstreamVoiceAssetId: upstreamVoiceId } : {}),
       ...(typeof body.label === 'string' && body.label.trim().length > 0 ? { label: body.label.trim() } : {}),
-      ...(typeof body.baseRevisionId === 'string' ? { baseRevisionId: body.baseRevisionId } : {}),
       ...(body.copyMedia !== undefined ? { copyMedia: Boolean(body.copyMedia) } : {}),
+      updateLinkedShots: true,
+      preserveOtherVoice: body.preserveOtherVoice === true || (voiceId !== null && upstreamVoiceId === null && body.preserveOtherVoice !== false),
     });
     reply.code(201);
-    return result;
+    const assetNow = await (await import('../domain/content.js')).getAsset(database, projectId, assetId);
+    return { revisionId: smart.revisionId, revisionNo: smart.revisionNo, asset: assetNow, updatedShots: smart.updatedShots, failedShots: smart.failedShots, modelCompatibilityNote: smart.modelCompatibilityNote };
   });
 
   // Stream an audio media object for preview (<audio> tag / download with Bearer header).

@@ -7,6 +7,7 @@ import './styles-theme.css';
 import './styles-update.css';
 import './styles-chat.css';
 import './styles-brief.css';
+import './styles-books.css';
 
 /** Outermost safety net: catches render errors anywhere in App (including topbar/sidebar/login)
  *  so a single unexpected state never leaves the desktop window completely blank. */

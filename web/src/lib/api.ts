@@ -9,6 +9,8 @@ import type {
   UploadCompleteResult, UploadPartResult, UploadSession,
   PairingCreateResult, PairingDetailResult, PairingListResult, SyncOverview, OperationsOverview, MediaObjectItem, RateItemInput, RateVersionView,
   AgentModelCandidate, AgentActionRequest, StudioToolDoc, SkillDocItem,
+  BookMeta, BookChapterMeta, BookSearchResponse, BookCharacterMiningResponse,
+  VoiceProfileInfo, VoiceAnalysisResult,
 } from './types';
 import type { HealthLive } from './appVersion';
 
@@ -700,27 +702,85 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
     return request<MediaObjectItem>('/v1/projects/' + projectId + '/media-objects', { method: 'POST', body: input });
   },
 
-  async analyzeAudioTrack(projectId: string, input: { mediaObjectId?: string; renderId?: string }): Promise<{
-    hasAudio: boolean; durationMs: number; codec: string | null; sampleRate: number | null; channels: number | null;
-    suggestedStartMs: number; suggestedDurationMs: number; peaks: number[];
-  }> {
+  async analyzeAudioTrack(projectId: string, input: {
+    mediaObjectId?: string; renderId?: string; fileId?: string; sourceWorkspaceRelPath?: string; filePath?: string;
+    maxAnalyzeSeconds?: number; topCandidates?: number;
+  }): Promise<VoiceAnalysisResult> {
     return request('/v1/projects/' + projectId + '/audio/extract/analyze', { method: 'POST', body: input });
   },
 
   async extractAudioTrack(projectId: string, input: {
-    mediaObjectId?: string; renderId?: string; renderOutputId?: string; startMs?: number; durationMs?: number;
+    mediaObjectId?: string; renderId?: string; renderOutputId?: string; fileId?: string;
+    sourceWorkspaceRelPath?: string; filePath?: string;
+    startMs?: number; durationMs?: number; useRecommended?: boolean;
     cleanup?: 'voice' | 'clean' | 'raw'; format?: 'wav' | 'mp3'; name?: string; fullTrack?: boolean;
   }): Promise<{
     mediaObject: MediaObjectItem;
     analysis: { hasAudio: boolean; durationMs: number; codec: string | null; sampleRate: number | null; channels: number | null; suggestedStartMs: number; suggestedDurationMs: number; peaks: number[] };
     segment: { startMs: number; durationMs: number };
     downloadName: string;
+    profile?: VoiceProfileInfo | null;
+    voiceLabel?: string;
   }> {
     return request('/v1/projects/' + projectId + '/audio/extract', { method: 'POST', body: input });
   },
 
-  async bindCharacterVoice(projectId: string, assetId: string, input: { voiceMediaObjectId: string | null; label?: string; baseRevisionId?: string }): Promise<{ revisionId: string; revisionNo: number; asset: Asset }> {
+  async bindCharacterVoice(projectId: string, assetId: string, input: {
+    voiceMediaObjectId?: string | null; upstreamVoiceAssetId?: string | null; label?: string; baseRevisionId?: string;
+    updateLinkedShots?: boolean; preserveOtherVoice?: boolean;
+  }): Promise<{ revisionId: string; revisionNo: number; asset: Asset; updatedShots?: Array<{ shotId: string; shotNo: number; title: string }>; modelCompatibilityNote?: string }> {
     return request('/v1/projects/' + projectId + '/assets/' + assetId + '/voice', { method: 'POST', body: input });
+  },
+
+  async listBooks(projectId: string): Promise<{ books: BookMeta[] }> {
+    return request('/v1/projects/' + projectId + '/books');
+  },
+
+  async importBook(projectId: string, input: {
+    title?: string; author?: string; fileName?: string; format?: string;
+    contentText?: string; contentBase64?: string; uploadId?: string; fileId?: string;
+    sourceWorkspaceRelPath?: string; filePath?: string;
+    splitMode?: 'auto' | 'heading' | 'chars'; targetChapterChars?: number; force?: boolean;
+  }): Promise<{ book: BookMeta; deduplicated: boolean; totalDurationMs: number; indexDurationMs: number }> {
+    return request('/v1/projects/' + projectId + '/books/import', { method: 'POST', body: input });
+  },
+
+  async deleteBook(projectId: string, bookId: string): Promise<{ deleted: boolean }> {
+    return request('/v1/projects/' + projectId + '/books/' + encodeURIComponent(bookId), { method: 'DELETE' });
+  },
+
+  async listBookChapters(projectId: string, bookId: string, query: { from?: number; to?: number; offset?: number; limit?: number; titleContains?: string } = {}): Promise<{
+    book: BookMeta; total: number; offset: number; limit: number;
+    items: Array<BookChapterMeta & { preview?: string }>;
+  }> {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(query)) if (v !== undefined) qs.set(k, String(v));
+    const s = qs.toString();
+    return request('/v1/projects/' + projectId + '/books/' + encodeURIComponent(bookId) + '/chapters' + (s ? '?' + s : ''));
+  },
+
+  async readBookChapter(projectId: string, bookId: string, chapterNo: number): Promise<{
+    bookTitle: string; chapterCount: number;
+    chapter: { chapterNo: number; title: string; volumeNo: number; volumeTitle: string; charCount: number; content: string };
+  }> {
+    return request('/v1/projects/' + projectId + '/books/' + encodeURIComponent(bookId) + '/chapters/' + chapterNo);
+  },
+
+  async searchBook(projectId: string, input: {
+    bookId?: string; query?: string; mode?: 'keyword' | 'boolean' | 'regex' | 'dialogue'; operator?: 'and' | 'or';
+    excludeTerms?: string[]; mustTerms?: string[]; ignorePunctuation?: boolean; speaker?: string;
+    chapterFrom?: number; chapterTo?: number; sort?: 'relevance' | 'chapter';
+    maxResults?: number; maxSnippetsPerChapter?: number; contextChars?: number; offset?: number;
+  }): Promise<BookSearchResponse> {
+    return request('/v1/projects/' + projectId + '/books/search', { method: 'POST', body: input });
+  },
+
+  async analyzeBookCharacters(projectId: string, input: { bookId?: string; chapterFrom?: number; chapterTo?: number; limit?: number } = {}): Promise<BookCharacterMiningResponse> {
+    return request('/v1/projects/' + projectId + '/books/characters', { method: 'POST', body: input });
+  },
+
+  async ensureBookCharacterAssets(projectId: string, names: string[]): Promise<{ items: Array<{ name: string; assetId: string; created: boolean }> }> {
+    return request('/v1/projects/' + projectId + '/books/characters/ensure-assets', { method: 'POST', body: { names } });
   },
 
   async audioContentBlob(projectId: string, mediaObjectId: string): Promise<Blob> {

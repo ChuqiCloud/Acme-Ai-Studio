@@ -238,18 +238,24 @@ export async function preparePayloadForChannelAdapter(
       });
     }
     // Asset-id-only voice profiles (e.g. H3) reject local audio bytes upstream ('Invalid H3 project asset ID').
-    if (profile.voiceReferenceMode === 'asset_id' && voiceRefs.some((v) => v.upstreamVoiceAssetId === undefined || v.upstreamVoiceAssetId === null)) {
+    // When a character has BOTH a local voice and an upstream platform voice asset id, select automatically by target model.
+    if (profile.voiceReferenceMode === 'asset_id' && voiceRefs.some((v) => typeof v.upstreamVoiceAssetId !== 'string' || v.upstreamVoiceAssetId.length === 0)) {
       throw new DomainError('VALIDATION_FAILED', 'model profile (' + profile.label + ') accepts only platform voice asset IDs (not local audio samples); enter a platform voice asset ID on the character or override the model type', {
         code: 'H3_VOICE_ASSET_ID_REQUIRED', model: payload.model, modelProfile: profile,
       });
     }
     const audioUrls: string[] = [];
     for (const vr of voiceRefs) {
-      if (typeof vr.upstreamVoiceAssetId === 'string' && vr.upstreamVoiceAssetId.length > 0) {
+      if (profile.voiceReferenceMode === 'asset_id' && typeof vr.upstreamVoiceAssetId === 'string' && vr.upstreamVoiceAssetId.length > 0) {
         audioUrls.push(vr.upstreamVoiceAssetId);
         continue;
       }
-      if (vr.voiceMediaObjectId.length === 0) continue;
+      if (vr.voiceMediaObjectId.length > 0) {
+        // prefer local audio for audio_file profiles even when upstreamVoiceAssetId is also present
+      } else if (typeof vr.upstreamVoiceAssetId === 'string' && vr.upstreamVoiceAssetId.length > 0) {
+        audioUrls.push(vr.upstreamVoiceAssetId);
+        continue;
+      }
       const resolved = await resolveVendorMediaUrl(db, mediaStore, vr.voiceMediaObjectId, {
         maxBytes: 15 * 1024 * 1024,
         label: 'character reference voice (' + (vr.assetName || vr.voiceMediaObjectId) + ')',

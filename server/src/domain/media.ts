@@ -38,7 +38,7 @@ export const ALLOWED_UPLOAD_TYPES = [
   'video/mp4', 'video/webm', 'video/quicktime',
   'audio/mpeg', 'audio/wav', 'audio/x-wav', 'audio/aac', 'audio/flac', 'audio/ogg', 'audio/mp4',
   'application/pdf', 'application/json', 'text/plain', 'text/markdown', 'text/csv',
-  'application/zip', 'application/octet-stream',
+  'application/zip', 'application/epub+zip', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/octet-stream',
 ] as const;
 
 export const DERIVATIVE_KINDS = ['thumbnail', 'playback_proxy'] as const;

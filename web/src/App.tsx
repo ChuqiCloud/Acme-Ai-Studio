@@ -14,6 +14,7 @@ import { ScriptWorkbench } from './components/ScriptWorkbench';
 import { AssetLibrary } from './components/AssetLibrary';
 import { ContinuityPanel } from './components/ContinuityPanel';
 import { ProjectBriefPanel } from './components/ProjectBriefPanel';
+import { BookLibraryPanel } from './components/BookLibraryPanel';
 import { CapabilityCatalog } from './components/CapabilityCatalog';
 import { OperationsPanel } from './components/OperationsPanel';
 import { ProWorkspace } from './components/ProWorkspace';
@@ -428,6 +429,7 @@ export function App(): JSX.Element {
                 <>
                   {panelTab('chat', '对话')}
                   {panelTab('brief', '创作定位')}
+                  {panelTab('books', '原著')}
                   {panelTab('script', '编剧')}
                   {panelTab('pro', '视频制作')}
                   {panelTab('cut', '视频编辑')}
@@ -568,7 +570,7 @@ export function App(): JSX.Element {
         </ul>
       </aside>
       <WorkspaceErrorBoundary resetKey={panel + ":" + (project?.id ?? "")} onBackToChat={() => setPanel('chat')}> 
-      <main className={(panel === 'script' || panel === 'assets' || panel === 'continuity' || panel === 'brief' || panel === 'pro' || panel === 'cut' || panel === 'desktop') && project !== undefined ? 'workspace fullscript' : (panel === 'catalog' || panel === 'ops') && isAdmin ? 'workspace fullscript' : ('workspace' + (sideCollapsed && panel === 'chat' ? ' side-is-collapsed' : ''))}>
+      <main className={(panel === 'script' || panel === 'books' || panel === 'assets' || panel === 'continuity' || panel === 'brief' || panel === 'pro' || panel === 'cut' || panel === 'desktop') && project !== undefined ? 'workspace fullscript' : (panel === 'catalog' || panel === 'ops') && isAdmin ? 'workspace fullscript' : ('workspace' + (sideCollapsed && panel === 'chat' ? ' side-is-collapsed' : ''))}>
           {wizardTemplate === null ? null : <ImportWizard templateId={wizardTemplate} />}
           {pairingOpen ? <PairingDialog onClose={() => setPairingOpen(false)} /> : null}
           {panel === 'desktop' && desktop ? (
@@ -595,6 +597,8 @@ export function App(): JSX.Element {
             <ContinuityPanel projectId={project.id} />
           ) : panel === 'brief' && project !== undefined ? (
             <ProjectBriefPanel projectId={project.id} conversationId={conversation?.id} />
+          ) : panel === 'books' && project !== undefined ? (
+            <BookLibraryPanel projectId={project.id} conversationId={conversation?.id} />
           ) : conversation === undefined ? (
             <div className="empty-project-start" style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 14, alignItems: 'flex-start' }}>
               <p className="empty big" style={{ margin: 0 }}>

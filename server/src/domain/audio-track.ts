@@ -203,6 +203,7 @@ export async function extractVideoAudioTrack(
     format?: 'wav' | 'mp3';
     fullTrack?: boolean;
     name?: string;
+    inputExtension?: string;
     options?: AudioExtractionOptions;
   },
 ): Promise<{ mediaObject: MediaObjectRecord; analysis: AudioTrackAnalysis; segment: { startMs: number; durationMs: number }; downloadName: string }> {
@@ -240,7 +241,8 @@ export async function extractVideoAudioTrack(
   const format = input.format ?? 'wav';
   const dir = mkdtempSync(join(tmpdir(), 'acme-audio-extract-'));
   try {
-    const src = join(dir, 'source.mp4');
+    const cleanExt = (input.inputExtension ?? source.label.split('.').pop() ?? 'mp4').replace(/[^a-zA-Z0-9]/g, '').toLowerCase() || 'mp4';
+    const src = join(dir, 'source.' + cleanExt);
     const out = join(dir, format === 'wav' ? 'track.wav' : 'track.mp3');
     writeFileSync(src, Buffer.from(source.bytes));
     const filters: string[] = [];
@@ -309,9 +311,8 @@ export async function bindCharacterVoice(
   }
   const upstreamVoiceId = typeof input.upstreamVoiceAssetId === 'string' && input.upstreamVoiceAssetId.trim().length > 0
     ? input.upstreamVoiceAssetId.trim() : null;
-  if (input.voiceMediaObjectId !== null && upstreamVoiceId !== null) {
-    throw new DomainError('VALIDATION_FAILED', 'provide either voiceMediaObjectId or upstreamVoiceAssetId, not both', { code: 'VOICE_SOURCE_AMBIGUOUS' });
-  }
+  // Both local voiceMediaObjectId and platform upstreamVoiceAssetId may coexist on one character revision;
+  // media-transfer selects the appropriate reference automatically per target model profile (asset_id vs audio_file).
   let voiceMeta: { contentType: string; durationMs: number | null } | null = null;
   if (input.voiceMediaObjectId !== null) {
     const rows = await db.query<{ content_type: string; duration_ms: number | null }>(
@@ -446,19 +447,20 @@ export async function resolveCharacterVoiceMediaIds(
     const voiceId = explicitMediaId ?? (typeof attrs.referenceVoiceMediaObjectId === 'string' ? attrs.referenceVoiceMediaObjectId : null);
     if (voiceId === null && upstreamId === null) return;
 
-    if (upstreamId !== null && voiceId === null) {
-      if (!seen.has('upstream:' + upstreamId)) {
-        seen.add('upstream:' + upstreamId);
-        out.push({ assetId: rev.asset_id, assetName, assetRevisionId: rev.id, voiceMediaObjectId: '', upstreamVoiceAssetId: upstreamId });
-      }
-    } else if (voiceId !== null) {
-      // Confirm the voice is on this revision (or explicitly passed) and is audio in this project
+    const upstreamOnly = upstreamId !== null && voiceId === null;
+    const dualKey = upstreamId !== null && voiceId !== null ? 'dual:' + voiceId + ':' + upstreamId : (upstreamOnly ? 'upstream:' + upstreamId : voiceId);
+    if (dualKey !== null && seen.has(dualKey)) return;
+    if (voiceId !== null) {
       const mediaRow = await db.query<{ content_type: string }>('SELECT content_type FROM media_object WHERE id = ? AND project_id = ?', [voiceId, projectId]);
       if (!mediaRow.rows[0]?.content_type.startsWith('audio/')) return;
-      if (!seen.has(voiceId)) {
-        seen.add(voiceId);
-        out.push({ assetId: rev.asset_id, assetName, assetRevisionId: rev.id, voiceMediaObjectId: voiceId });
-      }
+    }
+    if (dualKey !== null) {
+      seen.add(dualKey);
+      out.push({
+        assetId: rev.asset_id, assetName, assetRevisionId: rev.id,
+        voiceMediaObjectId: voiceId ?? '',
+        ...(upstreamId !== null ? { upstreamVoiceAssetId: upstreamId } : {}),
+      });
     }
 
     // Licence gate for voice reference media (voice is linked on asset_revision_media)

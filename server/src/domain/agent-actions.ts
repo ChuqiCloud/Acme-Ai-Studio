@@ -115,6 +115,21 @@ export const STUDIO_TOOL_CATALOG: StudioToolDoc[] = [
   { name: 'start_render_export', title: '导出粗剪审片包/MP4', group: 'content_write', billing: 'none', description: '把最新（或指定 revisionId）的粗剪版本渲染导出为审片 MP4（format=mp4）或项目工程包 ZIP（format=package）。mp4 需要服务端具备 ffmpeg；失败会返回明确错误码。', usage: '先用 create_rough_cut 建立粗剪版本，再调用它导出；审片包无需 ffmpeg 即可导出。', example: '{"format":"package","kind":"review"}' },
 ];
 
+const EXTRA_BOOKS_VOICE_CATALOG: StudioToolDoc[] = [
+  { name: "list_books", title: "列出已导入原著书籍", group: "project_read", billing: "none", description: "查看当前项目已导入的原著小说清单（书名、作者、格式、字数、章数、卷数、bookId）。", usage: "用户提到“原著/这本书/小说第几章”时先调它拿 bookId；没有书籍则引导导入。", example: "{}" },
+  { name: "import_book", title: "导入原著小说并自动分章", group: "content_write", billing: "none", description: "导入整本原著（.txt 自动识别 UTF-8/GB18030/UTF-16、.epub 按书脊顺序、.docx、.zip 自然排序、Markdown 或粘贴文本），智能分卷分章并建立本地 FTS5 中文全文索引。", usage: "传 sourceWorkspaceRelPath（项目目录内相对路径）、filePath（本机文件路径）或 contentText（粘贴文本）；支持 title/author/targetChapterChars 指定书名、作者与断章字数。", example: "{\"filePath\":\"D:/小说/原著.txt\",\"title\":\"剑来\"}" },
+  { name: "list_book_chapters", title: "查看书籍章节目录", group: "project_read", billing: "none", description: "分页列出某本书的章节序号 chapterNo、卷名、章节标题、字数与开头预览。", usage: "不知道某章在第几号时先查目录；支持 from/to 章节序号区间与 titleContains 标题过滤。", example: "{\"bookId\":\"<bookId>\",\"from\":1,\"limit\":100}" },
+  { name: "read_book_chapters", title: "阅读原著指定章节", group: "project_read", billing: "none", description: "按章节序号数组、起止区间或标题/回目关键字随意阅读原著章节正文，自动控制单次字数预算并附带末尾摘录与续读提示。", usage: "传 chapterNos:[3,5] 或 startChapter:10,endChapter:15 或 chapterSelectors:[\"第三章\",\"风雪夜\"]；需要完整细读单章时单独传该 chapterNo 并加大 maxChars。", example: "{\"bookId\":\"<bookId>\",\"chapterNos\":[1,2,3],\"maxChars\":30000}" },
+  { name: "search_book", title: "原著高级全文搜索", group: "project_read", billing: "none", description: "基于 SQLite FTS5 中文 bigram 预筛 + 精确匹配的高性能全文检索：支持关键词 AND/OR、布尔表达式（+必须 -排除 OR）、正则、跨标点匹配、说话人台词归属（speaker）、排除词、卷/章节范围/标题过滤，返回耗时与精确高亮偏移片段。", usage: "查伏笔、人物关系、台词出处用 query；只查某人说的话传 speaker=\"角色名\"；找跨标点金句开 ignorePunctuation:true。", example: "{\"query\":\"人外有人 天外有天\",\"ignorePunctuation\":true}" },
+  { name: "analyze_book_characters", title: "挖掘原著角色并推荐声线", group: "project_read", billing: "none", description: "全书本地挖掘角色候选：说话人归属台词数、提及次数、出场章节跨度、男女称谓线索、外貌描写片段、代表台词、建议声线方向及已有角色资产/音色绑定状态。", usage: "做角色声音选角或批量建角色资产前先调用；结合 sampleLines 阅读原著台词判断人设与音色方向。", example: "{\"limit\":20}" },
+  { name: "delete_book", title: "删除原著书籍", group: "content_write", billing: "none", description: "从项目中删除已导入的原著及其章节和全文索引（不删除磁盘上的原文件）。", usage: "用户明确要求移除某本已导入原著时调用；先 list_books 确认 bookId。", example: "{\"bookId\":\"<bookId>\"}" },
+  { name: "analyze_voice_track", title: "智能分析音轨与声线画像", group: "project_read", billing: "none", description: "本地 ffmpeg + 声学 DSP 智能分析音视频/音频文件的音轨与声线：基频 F0、音高波动、音色明暗、语速、音色标签（如清亮女声/低沉磁性男声）、背景音/噪声风险，并推荐 Top 干净人声候选片段。支持视频 mediaObjectId、音频/视频 fileId、renderId、项目目录相对路径或本机文件路径。", usage: "给角色绑音色或分析某段声音特征前先调用（免费不花模型额度），按返回的 candidateSegments / recommendedSegment 选片段。", example: "{\"filePath\":\"D:/试音/片段.mp3\"}" },
+  { name: "extract_reference_voice", title: "提取人声参考音轨（降噪优化）", group: "content_write", billing: "none", description: "按推荐片段或指定 startMs/durationMs 从音视频/音频中提取人声，做人声降噪与响度归一后导出标准 WAV 入库（media_object kind=audio），返回可直接绑定的 mediaObjectId 与声线画像。", usage: "先 analyze_voice_track 或直接调用（默认自动选最佳片段）；单段建议 5–15 秒干净人声，cleanup 默认 voice。", example: "{\"mediaObjectId\":\"<视频mediaObjectId>\",\"name\":\"林动-参考音色\"}" },
+  { name: "bind_character_voice", title: "绑定角色参考音色并同步镜头", group: "content_write", billing: "none", description: "给角色资产绑定本地参考音频 voiceMediaObjectId（Seedance 2.x 等）或平台音色 ID upstreamVoiceAssetId（H3 必填），生成新的不可变角色版本并自动同步引用该角色旧版本的镜头绑定，保留人物形象参考与 sourceSpans。", usage: "传 assetId 或 characterName（不存在可自动创建角色资产）；注意 H3 模型必须用 upstreamVoiceAssetId，不能用本地音频。", example: "{\"characterName\":\"林动\",\"voiceMediaObjectId\":\"<提取出的音频mediaObjectId>\"}" },
+  { name: "list_project_voices", title: "查看项目参考音色库", group: "project_read", billing: "none", description: "列出项目内现有音频素材与各角色资产当前的参考音色绑定状态。", usage: "给新角色挑已有音色或检查绑定覆盖情况时调用。", example: "{}" },
+];
+STUDIO_TOOL_CATALOG.push(...EXTRA_BOOKS_VOICE_CATALOG);
+
 export const TOOL_NAME_LABELS: Record<string, string> = Object.fromEntries(
   STUDIO_TOOL_CATALOG.map((t) => [t.name, t.title]),
 );

@@ -2,6 +2,7 @@ import { createAssistantMessageEventStream, type Api, type AssistantMessage, typ
 import { normalizeTextProviderBaseUrl } from '../adapters/base-url.js';
 import { Agent, type AgentEvent, type AgentTool, type StreamFn } from '@earendil-works/pi-agent-core';
 import { arr, bool, int, num, obj, oneOf, opt, str } from '@earendil-works/pi-schema';
+import { buildBooksVoiceTools, runBooksVoiceTool, type BooksVoiceToolName } from './agent-books-voice-tools.js';
 import {
   MAX_RAW_DRAFT_LENGTH,
   SHOTS_DRAFT_SCHEMA,
@@ -158,6 +159,17 @@ export const PLANNING_TOOL_NAMES = [
   'ask_user_question',
   'cancel_generation',
   'delete_generation_records',
+  'list_books',
+  'import_book',
+  'list_book_chapters',
+  'read_book_chapters',
+  'search_book',
+  'analyze_book_characters',
+  'delete_book',
+  'analyze_voice_track',
+  'extract_reference_voice',
+  'bind_character_voice',
+  'list_project_voices',
 ] as const;
 export type PlanningToolName = (typeof PLANNING_TOOL_NAMES)[number];
 
@@ -576,6 +588,8 @@ export function buildPlanningSystemPrompt(
     '- 渠道类型选择（防配错）：openai_compatible 走 /v1/chat/completions 与 /images；xai_video 走 /v1/videos/generations（TokenFree、Grok 中转站的视频模型如 h3-*、grok-imagine-video 用这个）；ark_video 走 /api/v3/contents/generations/tasks（仅限火山引擎官方 volces.com 原生方舟）。用户说配 403 或“当前服务拥挤”却路径不通时，优先检查渠道 protocol 是否与服务商真实接口匹配。',
     '- 图片与文件附件：用户可在输入框上方粘贴图片或文件。支持视觉的模型会直接看到图片像素；纯文本大脑模型会收到图片的 fileId / mediaObjectId，你可以直接把 mediaObjectId 传给 generate_image 的 referenceMediaIds 或 generate_video 的 firstFrameMediaId 来使用这张图。',
     '- 专业剧本流程：保存剧本或创建分镜后，可用 render_screenplay_flow 在对话中渲染专业剧本流程看板（阶段进度、剧本排版、分镜卡、首帧/视频预览、一键下一步），再用 create_rough_cut 与 start_render_export 串成粗剪和导出。',
+    '- 原著小说阅读与高级检索（纯本地全文索引，百万字毫秒级检索，免费不花额度）：用户提到原著、小说、原书第几章、书里人物设定或让你改编某本小说时，先用 list_books 查已导入书籍；未导入则用 import_book（支持 .txt 自动识别 GBK/UTF-8/.epub/.docx/.zip 或粘贴文本，传 sourceWorkspaceRelPath / filePath / contentText，自动分卷分章）。读章节用 list_book_chapters 看目录、read_book_chapters 按章节序号/区间/标题关键字随意读取（如 chapterSelectors:["第三章"]）；查剧情伏笔、人物关系、台词出处用 search_book（支持多词 AND/OR、布尔 "+必须 -排除 OR 短语"、正则、跨标点匹配 ignorePunctuation、按说话人检索台词 speaker 参数、章节范围过滤、排除词 excludeTerms）。用 analyze_book_characters 可全书挖掘角色提及/台词归属/性别线索/代表台词与声线建议，辅助选角与声音绑定。改编原著时先读相关章节原文再写剧本，锁定台词不得篡改。',
+    '- 智能提取音轨与角色声音绑定（本地声学分析 + ffmpeg，零模型额度）：用户想给角色绑音色、从成片/试音音频里提取角色声音或“智能分析这个声音像谁/适合谁”时：先用 analyze_voice_track（支持视频 mediaObjectId、音频文件 fileId、渲染 renderId、项目内 sourceWorkspaceRelPath 或本机 filePath）读取声线画像（基频 F0、明暗质感、语速、音色标签、音乐/噪声风险）和 Top 干净人声候选片段 candidateSegments；再调 extract_reference_voice（默认自动切评分最高的推荐片段并做人声降噪与 -16 LUFS 响度归一）得到音频 mediaObjectId；最后用 bind_character_voice（传 assetId 或 characterName，支持自动建角色）绑定到角色并自动同步引用该角色旧版本的镜头（updateLinkedShots 默认 true）。重要模型兼容规则：Seedance 2.x 等 voiceReferenceMode=audio_file 的模型用本地参考音频 voiceMediaObjectId；H3 系列模型是 voiceReferenceMode=asset_id，必须绑定平台音色库 ID upstreamVoiceAssetId，只传本地 WAV 给 H3 会被拒绝（H3_VOICE_ASSET_ID_REQUIRED），遇到 H3 时主动说明这一点并建议用户选平台音色 ID 或切换支持本地参考音频的模型。生视频时传 shotId（自动取镜头绑定角色的音色）或 characterAssetIds / voiceMediaObjectIds。声音匹配不确定时可用 extract_reference_voice 提取不同片段并用文字摘要声线特征供用户试听决定。',
     '硬边界（必须遵守）：',
     '- 你只能使用本请求中提供的工具；绝不能编造工具名、模型 ID、渠道 ID、镜头 ID、资产 ID。需要 ID 时先调工具查询。',
     '- 尊重镜头范围（shot scope）：工具返回 SHOT_OUT_OF_SCOPE 说明超出当前会话授权镜头范围，向用户说明而不要反复尝试绕过。',
@@ -1351,7 +1365,20 @@ function buildRawTools(ctx: ToolTurnContext): RawTool[] {
         }),
     },
     ...buildActionTools(ctx),
+    ...buildExtraAgentTools(ctx),
   ];
+}
+
+function buildExtraAgentTools(ctx: ToolTurnContext): RawTool[] {
+  const { db, conversation } = ctx;
+  const projectId = conversation.projectId;
+  return buildBooksVoiceTools().map((spec) => ({
+    name: spec.name as PlanningToolName,
+    label: TOOL_NAME_LABELS[spec.name] ?? spec.label,
+    description: spec.description,
+    parameters: spec.parameters,
+    run: (args: Record<string, unknown>) => runBooksVoiceTool(spec.name as BooksVoiceToolName, { db, actor: ctx.actor, projectId, mediaStore: ctx.mediaStore }, args),
+  }));
 }
 
 function buildActionTools(ctx: ToolTurnContext): RawTool[] {

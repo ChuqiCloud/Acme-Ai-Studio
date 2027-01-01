@@ -14,7 +14,7 @@ export function sha256Hex(data) {
   return createHash('sha256').update(data).digest('hex');
 }
 
-export function buildReleaseNotes({ version, tag, repo, versionCode = 18, certSha256 = EXPECTED_ANDROID_CERT_SHA256 }) {
+export function buildReleaseNotes({ version, tag, repo, versionCode = 19, certSha256 = EXPECTED_ANDROID_CERT_SHA256 }) {
   const hex = certSha256.toUpperCase().replace(/[^0-9A-F]/g, '');
   const certUpper = hex.match(/.{2}/g).join(':');
   const apkName = 'AcmeAIStudio_' + version + '_android.apk';
@@ -26,6 +26,7 @@ export function buildReleaseNotes({ version, tag, repo, versionCode = 18, certSh
     '预览版发布。本 Release 由 GitHub Actions 自动构建、签名并通过证书/清单校验。',
     '',
     '### 本版本亮点',
+    '- **preview.14 新增智能提取音轨与声线分析、角色声音绑定 Agent 工具，以及整本小说库（自动分章、自由读章、高性能全文高级检索、角色挖掘）**：① 智能音轨与声线画像：支持从视频/成片/纯音频文件（MP3/WAV/M4A/AAC/FLAC/OGG 等）/媒体库对象/项目目录内路径直接提取人声，内置本地声学 DSP 分析（自相关基频 F0、音高波动、音色明暗、语速、声压、音色标签、背景噪声/BGM 风险预警）并推荐 Top 干净人声候选片段，全程本地计算不消耗任何模型生成额度；提取时做人声优化（高通+降噪+响度归一）输出 WAV 并绑定角色，支持自动把引用该角色旧版本的镜头更新到新音色版本。② 音色双轨兼容：角色资产支持同时绑定本地参考音频与平台音色库 ID，按目标模型自动选路——H3（海螺）使用平台 asset_id 音色（仅有本地音频时给出明确 H3_VOICE_ASSET_ID_REQUIRED 提示），Seedance 2.x 使用本地参考音频 WAV。③ 整本小说库：支持 TXT（自动识别 UTF-8/UTF-16/GB18030 编码）、Markdown、EPUB（按 OPF spine 顺序与书籍元数据）、DOCX、ZIP 多文本包（自然排序）、粘贴文本与项目目录文件导入，SHA-256 去重；智能识别第X卷/部/季、第X章/回/节/话/集、楔子/序章/引子/尾声/番外、Chapter N、Markdown 标题与中文数字序号自动分章，超长章按句末智能细分，无标题文本按段落智能切分。④ 高性能全文检索与高级搜索：基于 SQLite FTS5 中文 bigram 索引预筛 + 原文精确复核，支持多关键词 AND/OR、布尔表达式（+必含 -排除 \"短语\" OR）、正则表达式（带复杂度安全防护）、跨标点匹配（忽略标点空格）、角色台词限定与说话人归属检索、排除词、章节/卷范围过滤与精确 <mark> 高亮偏移，百万字级书籍秒级入库建索引、常规检索毫秒级返回；支持按章节号/区间/原书回目自由读章（带上下文预算与下一章游标）。⑤ 全书角色挖掘与一键配音：自动统计角色台词归属、提及次数、出场章节跨度、男女称谓线索与代表台词，给出声线方向建议，可一键创建/关联角色资产并交给 Agent 匹配绑定音色。⑥ 新增 11 个免费本地 Agent 工具（import_book、list_books、list_book_chapters、read_book_chapters、search_book、analyze_book_characters、delete_book、analyze_voice_track、extract_reference_voice、bind_character_voice、list_project_voices），Agent 可在对话中直接读书检索原著、改编短剧/漫剧分集并给角色挑声线绑音色。⑦ 前端顶栏新增「原著」面板（书架与三种导入方式、目录/搜索结果/角色选角三栏工作台、章节阅读器与点击高亮跳章、跨标点与角色台词高级搜索、角色挖掘卡片），角色音色面板升级展示声线画像卡、候选片段试听选取、本地音视频上传/本机路径分析与 H3 平台音色 ID 双绑定。',
     '- **preview.13 新增「项目创作定位」与 AI 选项提问卡，内置片种 Skill 扩充，视频抽帧默认折叠并修复对话滚动乱跳**：① 新增「创作定位」面板（顶栏「对话」右侧）：一键选定漫剧/动态漫、真人短剧、企业宣传片、软件/App 产品宣传片、电商广告、MV/预告片等片种，管理创作目的、目标受众、投放平台、视觉画风、情绪基调、画幅、时长、节奏、核心故事/卖点、必现元素与禁忌红线；画幅修改自动同步项目默认生成比例，完善度实时评分并提示待补充项。② AI 全程感知创作定位：定位自动注入每一轮系统提示词（区分模板默认预设与用户已确认定位），新增 get_project_brief / update_project_brief 工具让 AI 在对话中主动读写定位；用户已说清楚的需求直接写入开干，不确定的关键方向通过 ask_user_question 工具生成可点选的交互式提问卡（支持单选/多选、推荐标记、自定义补充、「跳过，按你推荐方案」），点选提交后自动回填创作定位并自动开启新一轮继续创作（重复提交幂等保护，不会重复扣费开轮）。③ 内置 Skill 扩充 7 篇专业规范：builtin.creative-brief（创作定位共创）与漫剧、真人短剧、企业宣传片、软件/App 宣传片（强调真实 UI 截图做首帧、严禁 AI 假 UI 冒充）、电商带货广告、MV/概念预告专属规范，共 11 篇 Harness 规范可通过 read_skill_doc 与文档抽屉读取。④ 视频抽帧折叠进工具调用条：capture_video_frame 与其他工具一样默认收在对话中间的「工具调用」折叠条内，不再铺大卡片撑开消息流，历史遗留的抽帧大卡片也一并收拢；点开折叠条即可查看抽帧预览图与时间点。⑤ 对话滚动不再乱跳：向上翻阅历史时新消息、流式输出、工具卡片或图片加载完成都不会再把页面强拽到底部，右下角提供「回到底部查看最新回复」悬浮按钮，一键回到最新进度。',
     '- **preview.12 修复「设置了 16:9 却生成竖屏视频」的画幅参数传递问题**：① 根因：整条视频生成链路此前完全没有向视频上游传递结构化画幅参数 ratio，只在提示词里写了「16:9」文字，而 H3 等上游模型只识别结构化 ratio 字段、忽略提示词里的比例文字；不传 ratio 时上游默认 adaptive（自适应），因此多次出现 16:9 首帧生成出 4:7 竖屏（768×1344）的情况。② 现在画幅 ratio 贯通全链路：Agent generate_video 工具新增 ratio 枚举参数并在系统提示词与工具目录中明确「画幅必须传 ratio 参数，写在提示词里无效」；「视频制作」右侧生成面板在「时长」旁新增「画幅」下拉框（16:9 横屏 / 9:16 竖屏 / 4:3 / 3:4 / 1:1 / 21:9 / adaptive），默认自动跟随项目画幅 project.aspect；确认卡标题和摘要明确显示画幅，点「确认生成」前即可核对。③ 取值优先级：显式指定 ratio（兼容别名 aspectRatio）> 项目画幅 project.aspect > 16:9；非法画幅值在本地直接拒绝、不会发起付费上游调用。④ 视频适配器对 xai_video（Grok/TokenFree 兼容接口）发送顶层 ratio（绝不同时发送 aspect_ratio 以免触发上游比例冲突报错），并在准备请求参数时为所有旧格式任务兜底补齐 ratio；火山方舟 Ark 适配器按官方 --ratio 语法附带比例。⑤ 旧任务点击「重新生成/重试」时若原任务参数中缺少 ratio，会自动从关联卡片参数或项目画幅回填，重跑不会再变回竖屏。',
     '- **preview.11 旧任务取消/删除彻底打通 + Agent 批量读写文件、视频剪辑与视频某帧截图**：① 修复「旧任务无法取消、无法删除、切页面后正在跑的后台任务被显示成已取消」——根因是重试后的新 jobId 只存在卡片内存里、切页重挂载退回旧任务，以及取消的对话轮次未落盘生成卡片导致后台任务隐身；现在卡片 ID 实时持久化回服务端，对话轮被取消/失败时已提交的生成卡片也会立即保留在对话中，并明确提示「本轮对话回复已停止（已提交的后台任务仍在下方继续运行）」；所有确认单在 pending/executing 状态均可取消，取消已提交任务的确认单会同步取消底层真实后台任务，删除记录会先自动取消仍在运行的后台任务再隐藏卡片（不破坏账务审计、不删除已生成的媒体文件）；「视频制作」页取消也统一走强制取消，任何状态都能立即停。② 新增 read_project_files / write_project_files 批量读写文件工具（单次最多 32 个文件、总字节限额、逐项错误隔离、严格目录越界与符号链接防护）。③ 新增纯本地 FFmpeg 视频处理能力（不消耗任何模型生成额度）：capture_video_frame 在指定秒数截取视频画面入媒体库并直接显示在对话卡片中，返回的 mediaObjectId 可立即作为参考图或视频首帧继续生成；edit_video 支持裁剪时间段、多段保留去废片、调速（声音同步变速）、消音、改画幅与字幕烧录；concat_videos 支持把 2~30 段视频片段按顺序拼接成一个 MP4；剪辑与拼接均为后台任务，卡片实时显示进度、完成自动播放、可随时取消；同时修复了粗剪导出 MP4 未读取内置 ffmpeg 路径的问题。',
@@ -103,7 +104,7 @@ if (process.argv[1] && process.argv[1].endsWith('write-release-notes.mjs')) {
     process.exit(1);
   }
   const appJson = JSON.parse(readFileSync(join(dirname(dirname(fileURLToPath(import.meta.url))), 'mobile', 'app.json'), 'utf8'));
-  const versionCode = Number(appJson.expo?.android?.versionCode ?? 18);
+  const versionCode = Number(appJson.expo?.android?.versionCode ?? 19);
   const notes = buildReleaseNotes({ version, tag, repo, versionCode });
   writeFileSync(join(dirname(outDir), 'release-notes.md'), notes, 'utf8');
   writeSha256Sums(outDir, join(outDir, 'SHA256SUMS.txt'));

@@ -2053,3 +2053,65 @@ export interface SkillDocItem {
   manifest: Record<string, unknown>;
   instructions?: string;
 }
+
+// ---------------- Book library & voice intelligence types ----------------
+
+export interface BookMeta {
+  id: string; projectId: string; title: string; author: string; fileName: string; format: string; encoding: string;
+  totalChars: number; chapterCount: number; volumeCount: number; sha256: string; status: string; splitMode: string; createdAt: string;
+}
+
+export interface BookChapterMeta {
+  id: string; bookId: string; chapterNo: number; volumeNo: number; volumeTitle: string; title: string; charCount: number;
+}
+
+export interface BookSearchSnippet { text: string; offsetInChapter: number; highlights: Array<[number, number]> }
+
+export interface BookSearchHit {
+  bookId: string; bookTitle: string; chapterId: string; chapterNo: number; volumeNo: number; volumeTitle: string;
+  title: string; charCount: number; matchCount: number; score: number; snippets: BookSearchSnippet[];
+}
+
+export interface BookSearchResponse {
+  tookMs: number; searchedChapters: number; scannedChars: number; booksSearched: number;
+  matchedChapters: number; totalMatches: number; returnedCount: number; offset: number;
+  mode: string; operator: string; usedFtsPrefilter: boolean; results: BookSearchHit[];
+}
+
+export interface BookCharacterCandidate {
+  name: string; mentionCount: number; dialogueCount: number; chapterCount: number;
+  firstChapterNo: number | null; lastChapterNo: number | null; sampleChapterNos: number[];
+  genderHint: 'male' | 'female' | 'unknown'; genderEvidence: { male: number; female: number };
+  sampleLines: Array<{ chapterNo: number; text: string }>;
+  appearanceHints: Array<{ chapterNo: number; snippet: string }>;
+  voiceDirectionHints: string[];
+  existingAsset: { assetId: string; name: string; currentRevisionId: string | null; voiceMediaObjectId: string | null; upstreamVoiceAssetId: string | null; hasVoice: boolean } | null;
+}
+
+export interface BookCharacterMiningResponse {
+  tookMs: number; scannedChapters: number; scannedChars: number;
+  books: Array<{ id: string; title: string; chapterCount: number }>;
+  characterCount: number; characters: BookCharacterCandidate[]; note: string;
+}
+
+export interface VoiceProfileInfo {
+  medianF0Hz: number; meanF0Hz: number; p10F0Hz: number; p90F0Hz: number; pitchStdDevHz: number; pitchVariationRatio: number;
+  voicedRatio: number; syllablesPerSec: number; loudnessDbfs: number; dynamicRangeDb: number; zeroCrossingRateMean: number;
+  brightness: 'mellow' | 'balanced' | 'bright';
+  genderGuess: 'male' | 'female' | 'child_or_high' | 'unknown'; genderConfidence: 'low' | 'medium' | 'high';
+  voiceLabel: string; timbreTags: string[]; speakingRateHint: string;
+  noiseOrBgmRisk: 'low' | 'medium' | 'high'; analyzedWindowMs: number; disclaimer: string;
+}
+
+export interface VoiceCandidateSegmentInfo {
+  startMs: number; durationMs: number; score: number; reason: string; medianF0Hz: number; voicedRatio: number;
+  syllablesPerSec: number; timbreTags: string[]; noiseOrBgmRisk: 'low' | 'medium' | 'high';
+}
+
+export interface VoiceAnalysisResult {
+  hasAudio: boolean; durationMs: number; codec: string | null; sampleRate: number | null; channels: number | null;
+  suggestedStartMs: number; suggestedDurationMs: number; peaks: number[];
+  sourceLabel?: string; profile?: VoiceProfileInfo | null; candidateSegments?: VoiceCandidateSegmentInfo[];
+  recommendedSegment?: { startMs: number; durationMs: number }; warnings?: string[];
+}
+
