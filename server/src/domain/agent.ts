@@ -3,6 +3,8 @@ import { normalizeTextProviderBaseUrl } from '../adapters/base-url.js';
 import { Agent, type AgentEvent, type AgentTool, type StreamFn } from '@earendil-works/pi-agent-core';
 import { arr, bool, int, num, obj, oneOf, opt, str } from '@earendil-works/pi-schema';
 import { buildBooksVoiceTools, runBooksVoiceTool, type BooksVoiceToolName } from './agent-books-voice-tools.js';
+import { MEMORY_TOOL_NAMES, MEMORY_TOOL_SPECS, runMemoryTool } from './agent-memory-tools.js';
+import { describeProjectMemoryForPrompt, describeWorkspaceFocusForPrompt, listProjectMemory, type WorkspaceFocus } from './project-memory.js';
 import {
   MAX_RAW_DRAFT_LENGTH,
   SHOTS_DRAFT_SCHEMA,
@@ -170,6 +172,7 @@ export const PLANNING_TOOL_NAMES = [
   'extract_reference_voice',
   'bind_character_voice',
   'list_project_voices',
+  ...MEMORY_TOOL_NAMES,
 ] as const;
 export type PlanningToolName = (typeof PLANNING_TOOL_NAMES)[number];
 
@@ -535,7 +538,7 @@ export function createDefaultPlanningStreamFn(input: PlanningStreamFactoryInput)
 export function buildPlanningSystemPrompt(
   snapshot: ProjectContextSnapshot,
   limits: PlanningLimits,
-  options: { autoApprovePaid?: boolean; selfIdentity?: string; capabilitySummary?: string } = {},
+  options: { autoApprovePaid?: boolean; selfIdentity?: string; capabilitySummary?: string; workspaceFocusPrompt?: string; memoryPrompt?: string } = {},
 ): string {
   const contextJson = JSON.stringify(snapshot).slice(0, Math.max(256, limits.maxContextChars));
   const autoApprove = options.autoApprovePaid === true;
@@ -551,6 +554,8 @@ export function buildPlanningSystemPrompt(
     '- 需求共创与提问卡规则：当你需要向用户确认方向/风格/受众/平台/时长等选择时，优先调用 ask_user_question 生成可点选的选项提问卡（2~6 个具体选项，推荐项标 recommended:true，尽量设 field 映射到定位字段），提问后用一两句话温和地请用户点选选项，本轮回复即可结束等待用户选择，绝不要自己替用户回答刚提出的问题！用户提交选项卡后系统会自动带着答案开启新一轮并回填定位。用户说「按你推荐方案」时直接用专业默认推进。',
     '- 定位与 Skill 联动：开始写剧本/拆镜/出图前，如果项目定位已明确（或未明确的已用提问卡确认过），先 read_skill_doc 读对应片种规范（漫剧 builtin.genre-comic-drama、真人短剧 builtin.genre-live-drama、企业宣传片 builtin.genre-corporate-film、软件宣传片 builtin.genre-product-promo、电商广告 builtin.genre-ecommerce-ad、MV/预告 builtin.genre-mv-trailer、定位共创 builtin.creative-brief）。',
 
+    ...(options.workspaceFocusPrompt ? [options.workspaceFocusPrompt] : []),
+    ...(options.memoryPrompt ? [options.memoryPrompt] : []),
     ...(options.selfIdentity ? [options.selfIdentity] : []),
     ...(options.capabilitySummary ? [options.capabilitySummary] : []),
     '你是 Acme AI Studio 的全流程创作导演 Agent，帮助用户在一个项目里完成「创意/剧本 → 拆镜分镜 → 角色与场景设定 → 生图/生视频 → 审片与进度追踪」的全流程工作。',
@@ -1372,13 +1377,21 @@ function buildRawTools(ctx: ToolTurnContext): RawTool[] {
 function buildExtraAgentTools(ctx: ToolTurnContext): RawTool[] {
   const { db, conversation } = ctx;
   const projectId = conversation.projectId;
-  return buildBooksVoiceTools().map((spec) => ({
+  const bookVoiceTools: RawTool[] = buildBooksVoiceTools().map((spec) => ({
     name: spec.name as PlanningToolName,
     label: TOOL_NAME_LABELS[spec.name] ?? spec.label,
     description: spec.description,
     parameters: spec.parameters,
     run: (args: Record<string, unknown>) => runBooksVoiceTool(spec.name as BooksVoiceToolName, { db, actor: ctx.actor, projectId, mediaStore: ctx.mediaStore }, args),
   }));
+  const memoryTools: RawTool[] = MEMORY_TOOL_SPECS.map((spec) => ({
+    name: spec.name as PlanningToolName,
+    label: spec.label,
+    description: spec.description,
+    parameters: spec.parameters,
+    run: (args: Record<string, unknown>) => runMemoryTool(spec.name, { db, actor: ctx.actor, projectId }, args),
+  }));
+  return [...bookVoiceTools, ...memoryTools];
 }
 
 function buildActionTools(ctx: ToolTurnContext): RawTool[] {
@@ -2340,10 +2353,16 @@ export async function runPlanningTurn(input: RunPlanningTurnInput): Promise<RunP
   const selfConfig = await readAgentSelfConfig(db, actor, conversation.id).catch(() => null);
   const selfIdentity = selfConfig ? describeSelfIdentityForPrompt(selfConfig, limits, autoApproveFlag) : '';
   const capabilitySummary = await buildHarnessCapabilitySummary(db).catch(() => '');
+  const liveFocus: WorkspaceFocus | null = turn.workspaceFocus !== undefined ? (turn.workspaceFocus ?? null) : (conversation.workspaceFocus ?? null);
+  const wsFocusPrompt = describeWorkspaceFocusForPrompt(liveFocus);
+  const projectMemories = await listProjectMemory(db, conversation.projectId, { limit: 100 }).catch(() => []);
+  const memPrompt = describeProjectMemoryForPrompt(projectMemories);
   const systemPrompt = buildPlanningSystemPrompt(snapshot, limits, {
     autoApprovePaid: autoApproveFlag,
     ...(selfIdentity ? { selfIdentity } : {}),
     ...(capabilitySummary ? { capabilitySummary } : {}),
+    ...(wsFocusPrompt ? { workspaceFocusPrompt: wsFocusPrompt } : {}),
+    ...(memPrompt ? { memoryPrompt: memPrompt } : {}),
   });
 
   // P2-09: the audit detail mode is read once per turn; a test provider that never reaches the

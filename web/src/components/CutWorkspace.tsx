@@ -114,7 +114,7 @@ function CutPreviewStage({
     <div className="cutscreen" aria-label="预演画面">
       <div className="cutscreenframe cutscreenplayer">
         {currentDraft === null ? (
-          <span className="emptyshot">尚未加入片段，从下方素材库点「加入时间线」开始剪辑</span>
+          <span className="emptyshot">尚未加入片段到时间线</span>
         ) : failed ? (
           <span className="emptyshot">媒体加载失败</span>
         ) : !fileId ? (
@@ -232,6 +232,15 @@ export function CutWorkspace({ projectId }: { projectId: string }): JSX.Element 
   const clipForFrame = (frame: number) => layout.find((row) => frame >= row.targetIn && frame < row.targetOut) ?? null;
   const currentClip = clipForFrame(scrubFrame);
   const currentDraft = currentClip === null ? null : drafts.find((d) => d.key === currentClip.key) ?? null;
+  const setGlobalFocus = useStudio((s) => s.setFocus);
+  useEffect(() => {
+    const sec = (scrubFrame * fpsDen) / Math.max(1, fpsNum);
+    const shotRef = currentDraft?.shotId ? projectShots.find((s) => s.id === currentDraft.shotId) : undefined;
+    setGlobalFocus({
+      timecodeSeconds: Math.round(sec * 100) / 100,
+      ...(shotRef ? { shotIds: [shotRef.id], shotLabels: ['第 ' + shotRef.shotNo + ' 镜' + (shotRef.title ? '·' + shotRef.title : '')] } : {}),
+    });
+  }, [scrubFrame, fpsDen, fpsNum, currentDraft?.shotId, currentDraft?.key, projectShots.length, setGlobalFocus]);
 
   // Draft cues resolve against the current draft layout so unsaved edits preview immediately.
   const visibleCues = useMemo(() => {
@@ -476,7 +485,22 @@ export function CutWorkspace({ projectId }: { projectId: string }): JSX.Element 
       <div className="cutgrid">
         <section className="cutclips" aria-label="剪辑顺序">
           <header className="problockhead"><b>剪辑顺序</b><small>{drafts.length} 段 · {totalFrames} 帧</small></header>
-          {drafts.length === 0 ? <p className="empty">还没有片段。从下方选择镜头加入时间线。</p> : null}
+          {drafts.length === 0 ? (
+            <div className="cut-empty-cta" data-testid="cut-empty-cta">
+              <p className="empty" style={{ margin: 0 }}>{projectShots.length === 0 ? '这个项目还没有分镜，暂时不能粗剪。' : (mediaObjects.data?.mediaObjects?.length ?? 0) === 0 ? '还没有可剪辑的视频或首帧素材，分镜已就绪。' : '时间线还是空的，可以一键把分镜按剧本顺序加入时间线，或到素材库挑片段。'}</p>
+              <div className="cut-empty-btns">
+                {projectShots.length > 0 ? (
+                  <button type="button" className="solid" onClick={() => {
+                    const created = projectShots.slice().sort((a, b) => a.shotNo - b.shotNo).map((s) => { const k = nextKey(); return { k, d: draftFromShot(s, k) }; });
+                    setDrafts(created.map((x) => x.d));
+                    if (created[0]) setSelectedKey(created[0].k);
+                    setManifest(null);
+                  }} data-testid="cut-add-all-shots">一键加入全部 {projectShots.length} 个分镜</button>
+                ) : null}
+                <button type="button" className="flat" onClick={() => useStudio.getState().setPanel('pro')}>{projectShots.length === 0 ? '去编剧/制作页建分镜' : '去视频制作生成镜头 →'}</button>
+              </div>
+            </div>
+          ) : null}
           <ol className="cutlist">
             {drafts.map((draft, index) => {
               const row = layoutOf(draft.key);

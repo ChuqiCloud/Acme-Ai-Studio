@@ -22,6 +22,7 @@ const FIELD_LABELS: Array<{ key: keyof CreativeBrief; label: string; placeholder
 
 export function ProjectBriefPanel({ projectId, conversationId }: { projectId: string; conversationId?: string | undefined }): JSX.Element {
   const queryClient = useQueryClient();
+  const uiMode = useStudio((s) => s.mode);
   const setPanel = useStudio((s) => s.setPanel);
   const requestChatPrompt = useStudio((s) => s.requestChatPrompt);
   const [draft, setDraft] = useState<CreativeBrief | null>(null);
@@ -33,13 +34,33 @@ export function ProjectBriefPanel({ projectId, conversationId }: { projectId: st
     queryFn: async (): Promise<CreativeBriefResponse> => api.getCreativeBrief(projectId),
   });
 
+  // Restore unsaved local brief edits for this project if newer than server copy
   useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem('acme.draft.brief.' + projectId);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { brief: CreativeBrief; savedAt: string };
+        if (parsed.brief && (!briefQuery.data?.updatedAt || new Date(parsed.savedAt).getTime() > new Date(briefQuery.data.updatedAt).getTime() + 1000)) {
+          setDraft(parsed.brief);
+          setMsg('已恢复本页未保存的定位草稿，点「保存创作定位」正式生效。');
+          return;
+        }
+      }
+    } catch { /* ignore */ }
     if (briefQuery.data?.brief) {
       setDraft(briefQuery.data.brief);
       const cat = (briefQuery.data.categories ?? []).find((c) => c.id === briefQuery.data?.brief.category);
       setCustomCatLabel(cat ? '' : (briefQuery.data.brief.category || ''));
     }
-  }, [briefQuery.data?.brief, briefQuery.data?.updatedAt]);
+  }, [briefQuery.data?.brief, briefQuery.data?.updatedAt, projectId]);
+
+  useEffect(() => {
+    if (!draft) return undefined;
+    const t = window.setTimeout(() => {
+      try { window.localStorage.setItem('acme.draft.brief.' + projectId, JSON.stringify({ brief: draft, savedAt: new Date().toISOString() })); } catch { /* ignore */ }
+    }, 500);
+    return () => window.clearTimeout(t);
+  }, [draft, projectId]);
 
   const categories = briefQuery.data?.categories ?? [];
   const aspectChoices = briefQuery.data?.aspectChoices ?? ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'];
@@ -48,6 +69,7 @@ export function ProjectBriefPanel({ projectId, conversationId }: { projectId: st
   const saveMut = useMutation({
     mutationFn: async (patch: Partial<CreativeBrief>) => api.updateCreativeBrief(projectId, patch as Record<string, unknown>),
     onSuccess: (res) => {
+      try { window.localStorage.removeItem('acme.draft.brief.' + projectId); } catch { /* ignore */ }
       setDraft(res.brief);
       void queryClient.invalidateQueries({ queryKey: ['creative-brief', projectId] });
       void queryClient.invalidateQueries({ queryKey: ['projects'] });
@@ -83,18 +105,49 @@ export function ProjectBriefPanel({ projectId, conversationId }: { projectId: st
     setDraft({ ...draft, [key]: val });
   };
 
-  const askAiToHelp = (mode: 'fill' | 'start'): void => {
+  const [starting, setStarting] = useState(false);
+  const [saveStartErr, setSaveStartErr] = useState<string | null>(null);
+  const persistBrief = async (): Promise<CreativeBrief> => {
+    if (!draft) throw new Error('创作定位尚未加载');
+    const payload = { ...draft, category: chosenCat ? draft.category : (customCatLabel.trim() || 'other') } as Partial<CreativeBrief>;
+    const res = await api.updateCreativeBrief(projectId, payload as Record<string, unknown>);
+    setDraft(res.brief);
+    await queryClient.invalidateQueries({ queryKey: ['creative-brief', projectId] });
+    await queryClient.invalidateQueries({ queryKey: ['projects'] });
+    return res.brief;
+  };
+
+  const askAiToHelp = async (mode: 'fill' | 'start'): Promise<void> => {
+    // 「保存后去对话让 AI 开拍」必须先真正保存成功，再跳转并发消息；保存失败留在原页显示错误。
+    if (mode === 'start') {
+      setStarting(true);
+      setMsg(null);
+      setSaveStartErr(null);
+      try {
+        await persistBrief();
+      } catch (err) {
+        const m = '保存创作定位失败，已留在本页（未发送开拍指令）：' + (err instanceof Error ? err.message : String(err));
+        setSaveStartErr(m);
+        setMsg(m);
+        setStarting(false);
+        return;
+      }
+      setStarting(false);
+    } else {
+      // fill 模式也把用户已经填好的草稿先保存，避免 AI 读到的还是旧定位
+      try { if (draft) await persistBrief(); } catch { /* fill 仍可继续 */ }
+    }
     const prompt = mode === 'fill'
-      ? '请帮我一起完善当前项目的「创作定位」：先读 get_project_brief 看看目前已填了哪些，结合项目名和对话历史判断还缺什么关键信息；缺的关键项请用 ask_user_question 生成可点选的选项提问卡问我（标好推荐项），或者你能合理推断的部分直接用 update_project_brief 帮我补齐，并把建议的画风与受众方向简要告诉我。'
-      : '请根据当前项目的创作定位（先调 get_project_brief 和 read_skill_doc 读对应片种规范）帮我制定第一集/第一支片子的创意大纲和分镜规划，如果定位还很空请先用 ask_user_question 问我几个核心选项。';
-    requestChatPrompt(prompt, true);
+      ? '请帮我一起完善当前项目的「创作定位」（刚刚已保存到服务端，请先调 get_project_brief 读取最新已保存内容）：结合项目名和对话历史判断还缺什么关键信息；缺的关键项请用 ask_user_question 生成可点选的选项提问卡问我（标好推荐项），或者你能合理推断的部分直接用 update_project_brief 帮我补齐，并把建议的画风与受众方向简要告诉我。'
+      : '创作定位刚刚已保存到服务端（请先调 get_project_brief 读取最新保存的画幅/风格/受众，再 read_skill_doc 读对应片种规范），请帮我制定第一集/第一支片子的创意大纲和分镜规划，并告诉我准备怎么执行与预计费用；只有定位里仍然缺关键方向时才用 ask_user_question 问我 1~3 个核心选项。';
+    requestChatPrompt(prompt, true, conversationId ?? useStudio.getState().activeConversationId, 'main');
     setPanel('chat');
   };
 
   const groups = ['定位与受众', '风格与规格', '核心内容与约束'];
 
   return (
-    <div className="pb-wrap" data-testid="project-brief-panel">
+    <div className={'pb-wrap' + (uiMode === 'normal' ? ' is-normal-mode' : '')} data-testid="project-brief-panel">
       <div className="pb-hero">
         <div className="pb-hero-text">
           <h2>创作定位 <small>先定方向，AI 才能拍得准、不跑偏</small></h2>
@@ -108,7 +161,37 @@ export function ProjectBriefPanel({ projectId, conversationId }: { projectId: st
         </div>
       </div>
 
-      {msg ? <div className="pb-msg" role="status">{msg}</div> : null}
+      {saveStartErr ? <div className="pb-msg" role="alert" data-testid="brief-save-error">{saveStartErr}</div> : null}
+      {msg && msg !== saveStartErr ? <div className="pb-msg" role="status">{msg}</div> : null}
+
+      <div className="pb-quickguide" data-testid="brief-quick-guide">
+        <div className="pb-qg-row">
+          <span className="pb-qg-label">你想制作什么？</span>
+          <div className="pb-qg-btns">
+            {([['comic_drama', 'AI 漫剧', '9:16'], ['live_drama', '真人短剧', '9:16'], ['brand_film', '企业宣传片', '16:9'], ['product_promo', '产品宣传', '16:9']] as Array<[string, string, string]>).map(([cid, label, asp]) => (
+              <button key={cid} type="button" className={'flat pb-qg-btn' + (draft?.category === cid ? ' on' : '')} onClick={() => {
+                if (!draft) return;
+                const cat = categories.find((c) => c.id === cid);
+                setDraft({ ...draft, category: cid, aspect: cat?.defaultAspect || asp });
+              }}>{label}</button>
+            ))}
+            <button type="button" className={'flat pb-qg-btn' + (draft?.subGenre.includes('小说') ? ' on' : '')} onClick={() => draft && setDraft({ ...draft, subGenre: draft.subGenre || '小说改编短剧', aspect: '9:16' })}>小说改编</button>
+          </div>
+        </div>
+        <div className="pb-qg-row">
+          <span className="pb-qg-label">画面比例</span>
+          <div className="pb-qg-btns">
+            {aspectChoices.slice(0, 5).map((a) => <button key={a} type="button" className={'flat pb-qg-btn' + (draft?.aspect === a ? ' on' : '')} onClick={() => draft && updateField('aspect', a)}>{a}</button>)}
+          </div>
+        </div>
+        <div className="pb-qg-row">
+          <span className="pb-qg-label">目标时长</span>
+          <div className="pb-qg-btns">
+            {['30秒', '1分钟', '2分钟', '3-5分钟'].map((d) => <button key={d} type="button" className={'flat pb-qg-btn' + (draft?.durationTarget.includes(d) ? ' on' : '')} onClick={() => updateField('durationTarget', d + ' / 集')}>{d}</button>)}
+          </div>
+        </div>
+        <p className="muted small pb-qg-tip">只需先选这三项（自动保存到本地草稿，点「保存创作定位」或「保存后去对话让 AI 开拍」正式入库），其余可让 AI 辅助补齐。</p>
+      </div>
 
       <section className="pb-section pb-quick-section">
         <div className="pb-sec-head">
@@ -179,7 +262,7 @@ export function ProjectBriefPanel({ projectId, conversationId }: { projectId: st
 
       {conversationId ? (
         <div className="pb-bottom-actions">
-          <button type="button" className="solid" onClick={() => askAiToHelp('start')}>保存后去对话让 AI 开拍 →</button>
+          <button type="button" className="solid" disabled={starting || !draft} data-testid="brief-save-and-start-btn" onClick={() => void askAiToHelp('start')}>{starting ? '正在保存定位…' : '保存后去对话让 AI 开拍 →'}</button>
         </div>
       ) : null}
     </div>

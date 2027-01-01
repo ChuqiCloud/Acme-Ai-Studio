@@ -2108,6 +2108,44 @@ export interface VoiceCandidateSegmentInfo {
   syllablesPerSec: number; timbreTags: string[]; noiseOrBgmRisk: 'low' | 'medium' | 'high';
 }
 
+
+
+export interface WorkspaceFocusInfo {
+  panel?: string;
+  mode?: 'normal' | 'pro';
+  episodeId?: string | null;
+  episodeLabel?: string | null;
+  shotIds?: string[];
+  shotLabels?: string[];
+  assetIds?: string[];
+  assetLabels?: string[];
+  scriptQuote?: string;
+  bookId?: string | null;
+  bookTitle?: string | null;
+  chapterNos?: number[];
+  timecodeSeconds?: number | null;
+  note?: string;
+  updatedAt?: string;
+}
+
+export type ProjectMemoryCategory = 'worldview' | 'character' | 'plot' | 'visual' | 'production' | 'preference';
+export type ProjectMemoryStatus = 'draft' | 'inferred' | 'confirmed';
+
+export interface ProjectMemoryItemInfo {
+  id: string;
+  projectId: string;
+  category: ProjectMemoryCategory;
+  key: string;
+  content: string;
+  status: ProjectMemoryStatus;
+  locked: boolean;
+  source: 'user' | 'agent' | 'import';
+  createdBy: string | null;
+  updatedBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface VoiceAnalysisResult {
   hasAudio: boolean; durationMs: number; codec: string | null; sampleRate: number | null; channels: number | null;
   suggestedStartMs: number; suggestedDurationMs: number; peaks: number[];

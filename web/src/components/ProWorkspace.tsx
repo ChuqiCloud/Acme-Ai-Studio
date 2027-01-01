@@ -11,6 +11,7 @@ import {
   type ProFilter,
 } from '../lib/pro';
 import { useStudio } from '../state/store';
+import { patchProjectSelection, readProjectSelection } from '../lib/workspaceSelection';
 import { canSubmitImageOperation, moveReferenceId, referencePayloadFor, toggleReferenceId } from '../lib/previewLogic';
 import { SkillPanel } from './SkillPanel';
 import type { ImageOperation, ProShotState, Shot, VerifiedImageRoute, VideoTakeRecord } from '../lib/types';
@@ -352,6 +353,7 @@ function KeyframeLibraryPreview({ projectId, fileId }: { projectId: string; file
 
 export function ProWorkspace({ projectId }: { projectId: string }): JSX.Element {
   const queryClient = useQueryClient();
+  const uiMode = useStudio((s) => s.mode);
   const notice = useStudio((state) => state.notice);
   const setNotice = useStudio((state) => state.setNotice);
   const pro = useQuery({ queryKey: ['pro-shots', projectId], queryFn: async () => api.proShots(projectId) });
@@ -363,7 +365,8 @@ export function ProWorkspace({ projectId }: { projectId: string }): JSX.Element 
   const shotList: Shot[] = shotListQuery.data?.shots ?? [];
   const panelShotIds = shotList.map((shot) => shot.id);
   const [filter, setFilter] = useState<ProFilter>('all');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(() => readProjectSelection(projectId).shotId ?? null);
+  const setGlobalFocus = useStudio((state) => state.setFocus);
   const [previewByShot, setPreviewByShot] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -402,7 +405,12 @@ export function ProWorkspace({ projectId }: { projectId: string }): JSX.Element 
 
   useEffect(() => {
     if (selected !== undefined && selected.shotId !== firstSelected.current) firstSelected.current = selected.shotId;
-  }, [selected]);
+    if (selected) {
+      setSelectedId((prev) => prev === selected.shotId ? prev : selected.shotId);
+      patchProjectSelection(projectId, { shotId: selected.shotId, panel: 'pro' });
+      setGlobalFocus({ shotIds: [selected.shotId], shotLabels: ['第 ' + selected.shotNo + ' 镜' + (selected.title ? '·' + selected.title : '')] });
+    }
+  }, [selected?.shotId, selected?.shotNo, selected?.title, projectId, setGlobalFocus]);
 
   // Poll while a candidate is still generating so ready candidates appear without a manual reload.
   const pending = hasPendingGenerations(shots);
@@ -486,7 +494,7 @@ export function ProWorkspace({ projectId }: { projectId: string }): JSX.Element 
   const showVideoStage = shownVideo !== null && shownVideo.fileId !== null;
 
   return (
-    <div className="proworkspace vs-workspace" data-testid="video-studio-workspace">
+    <div className={'proworkspace vs-workspace' + (uiMode === 'normal' ? ' is-simple-mode' : '')} data-testid="video-studio-workspace">
       <header className="schead vs-head">
         <div>
           <h2>视频制作 <small>首帧画面 → 镜头视频 → 选用入剪</small></h2>

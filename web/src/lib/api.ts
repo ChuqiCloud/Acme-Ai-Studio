@@ -397,6 +397,10 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
   },
 
   /** Polls one background job (video generate or image candidate) for preview rendering. */
+  async listProjectJobs(projectId: string, limit = 60): Promise<{ jobs: Array<{ id: string; kind: string; state: string; errorCode?: string | null; errorMessage?: string | null; updatedAt?: string }> }> {
+    return request('/v1/projects/' + projectId + '/jobs?limit=' + limit);
+  },
+
   async job(jobId: string): Promise<{ id: string; kind: string; state: string; payload?: Record<string, unknown>; errorCode?: string | null; errorMessage?: string | null }> {
     return request('/v1/jobs/' + jobId);
   },
@@ -462,8 +466,27 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
     return request<{ turns: Turn[] }>('/v1/conversations/' + conversationId + '/turns');
   },
 
-  async sendMessage(conversationId: string, clientMessageId: string, text: string, attachments?: ChatAttachmentPayload[]): Promise<{ replayed: boolean; turn: Turn; conversation: Conversation }> {
-    return request('/v1/conversations/' + conversationId + '/messages', { method: 'POST', body: { clientMessageId, text, ...(attachments && attachments.length > 0 ? { attachments } : {}) } });
+  async sendMessage(conversationId: string, clientMessageId: string, text: string, attachments?: ChatAttachmentPayload[], workspaceFocus?: import('./types').WorkspaceFocusInfo | null): Promise<{ replayed: boolean; turn: Turn; conversation: Conversation }> {
+    return request('/v1/conversations/' + conversationId + '/messages', { method: 'POST', body: { clientMessageId, text, ...(attachments && attachments.length > 0 ? { attachments } : {}), ...(workspaceFocus !== undefined ? { workspaceFocus } : {}) } });
+  },
+
+  async getWorkspaceFocus(conversationId: string): Promise<{ focus: import('./types').WorkspaceFocusInfo | null }> {
+    return request('/v1/conversations/' + conversationId + '/workspace-focus');
+  },
+  async putWorkspaceFocus(conversationId: string, focus: import('./types').WorkspaceFocusInfo | null): Promise<{ focus: import('./types').WorkspaceFocusInfo | null }> {
+    return request('/v1/conversations/' + conversationId + '/workspace-focus', { method: 'PUT', body: { focus } });
+  },
+  async listProjectMemory(projectId: string, category?: string): Promise<{ items: import('./types').ProjectMemoryItemInfo[] }> {
+    return request('/v1/projects/' + projectId + '/memory' + (category ? '?category=' + encodeURIComponent(category) : ''));
+  },
+  async upsertProjectMemory(projectId: string, input: { category: string; key: string; content: string; status?: string; locked?: boolean }): Promise<{ item: import('./types').ProjectMemoryItemInfo; created: boolean }> {
+    return request('/v1/projects/' + projectId + '/memory', { method: 'PUT', body: input });
+  },
+  async patchProjectMemory(projectId: string, memoryId: string, patch: { content?: string; status?: string; locked?: boolean; key?: string }): Promise<{ item: import('./types').ProjectMemoryItemInfo }> {
+    return request('/v1/projects/' + projectId + '/memory/' + memoryId, { method: 'PATCH', body: patch });
+  },
+  async deleteProjectMemory(projectId: string, memoryId: string): Promise<{ deleted: boolean }> {
+    return request('/v1/projects/' + projectId + '/memory/' + memoryId, { method: 'DELETE' });
   },
 
   async cancelTurn(conversationId: string, turnId: string): Promise<Turn> {

@@ -19,7 +19,11 @@ import { CapabilityCatalog } from './components/CapabilityCatalog';
 import { OperationsPanel } from './components/OperationsPanel';
 import { ProWorkspace } from './components/ProWorkspace';
 import { CutWorkspace } from './components/CutWorkspace';
-import { EmbeddedChat } from './components/EmbeddedChat';
+import { GlobalDirectorAssistant } from './components/GlobalDirectorAssistant';
+import { QuickAgentPalette } from './components/QuickAgentPalette';
+import { SelectionActionBar } from './components/SelectionActionBar';
+import { TaskStatusBar } from './components/TaskStatusBar';
+import { useWorkspaceFocusSync } from './lib/useWorkspaceFocusSync';
 import { DesktopPanel } from './components/DesktopPanel';
 import { PairingDialog } from './components/PairingDialog';
 import { cacheClear, desktopAvailable } from './lib/desktop';
@@ -86,6 +90,14 @@ export function App(): JSX.Element {
   const panel = useStudio((state) => state.panel);
   const setPanel = useStudio((state) => state.setPanel);
   const wizardTemplate = useStudio((state) => state.wizardTemplate);
+  const mode = useStudio((s) => s.mode);
+  const setMode = useStudio((s) => s.setMode);
+  const assistantOpen = useStudio((s) => s.assistantOpen);
+  const setAssistantOpen = useStudio((s) => s.setAssistantOpen);
+  const assistantWidth = useStudio((s) => s.assistantWidth);
+  const projectSwitcherOpen = useStudio((s) => s.projectSwitcherOpen);
+  const setProjectSwitcherOpen = useStudio((s) => s.setProjectSwitcherOpen);
+  useWorkspaceFocusSync();
   const [bootError, setBootError] = useState<string | null>(null);
   const [pairingOpen, setPairingOpen] = useState<boolean>(false);
   // The Tauri shell exposes __TAURI_INTERNALS__ before React mounts; a normal browser stays false
@@ -101,6 +113,20 @@ export function App(): JSX.Element {
     try { window.localStorage.setItem('acme.ui.theme', theme); } catch { /* ignore */ }
   }, [theme]);
   const toggleTheme = (): void => setTheme((t) => (t === 'dark' ? 'light' : 'dark'));
+  useEffect(() => {
+    const applyOffset = (): void => {
+      const narrow = window.innerWidth <= 980;
+      const effective = assistantOpen && !narrow ? assistantWidth + 'px' : '0px';
+      document.documentElement.style.setProperty('--gda-w', effective);
+      document.documentElement.style.setProperty('--gda-drawer-open', assistantOpen ? '1' : '0');
+    };
+    applyOffset();
+    window.addEventListener('resize', applyOffset);
+    return () => {
+      window.removeEventListener('resize', applyOffset);
+      document.documentElement.style.removeProperty('--gda-w');
+    };
+  }, [assistantOpen, assistantWidth]);
 
   // Sidebar / context-panel collapse state persisted locally (DeepSeek-style focus mode).
   const [railCollapsed, setRailCollapsed] = useState<boolean>(() => {
@@ -406,10 +432,18 @@ export function App(): JSX.Element {
 
   return (
     <>
-    <div className={'shell' + (railCollapsed ? ' rail-collapsed' : '') + (panel === 'chat' && sideCollapsed ? ' side-collapsed' : '')}>
+    <div className={'shell' + (railCollapsed ? ' rail-collapsed' : '') + (panel === 'chat' && sideCollapsed ? ' side-collapsed' : '') + (assistantOpen ? ' gda-open' : '')} data-panel={panel} data-mode={mode}>
       <header className="topbar">
         <div className="brand"><img src={theme === "dark" ? wordmarkDark : wordmarkLight} alt="Acme AI Studio" style={{ height: 24, width: "auto", display: "block" }} /></div>
-        <span className="mode">工作台</span>
+        {project !== undefined ? (
+          <button type="button" className="flat topbar-proj-btn" data-testid="topbar-project-btn" title="切换项目" onClick={() => setProjectSwitcherOpen(true)}>
+            {project.name} ▾
+          </button>
+        ) : null}
+        <div className="modeseg" role="group" aria-label="创作模式" data-testid="mode-seg">
+          <button type="button" className={mode === 'normal' ? 'on' : ''} aria-pressed={mode === 'normal'} data-testid="mode-normal-btn" title="普通模式：AI 主导创作，只保留必要参数" onClick={() => setMode('normal')}>普通</button>
+          <button type="button" className={mode === 'pro' ? 'on' : ''} aria-pressed={mode === 'pro'} data-testid="mode-pro-btn" title="专业模式：完整影视工作区与参数控制" onClick={() => setMode('pro')}>专业</button>
+        </div>
         {project !== undefined || isAdmin ? (
           <div className="topbar-nav">
             {railCollapsed ? (
@@ -425,7 +459,17 @@ export function App(): JSX.Element {
               </button>
             ) : null}
             <span className="modeswitch" role="tablist" aria-label="工作区面板" onKeyDown={onTablistKeyDown}>
-              {project === undefined ? null : (
+              {project === undefined ? null : mode === 'normal' ? (
+                <>
+                  {panelTab('chat', 'AI 创作')}
+                  {panelTab('brief', '定位')}
+                  {panelTab('books', '原著')}
+                  {panelTab('script', '剧本')}
+                  {panelTab('assets', '素材')}
+                  {panelTab('pro', '制作')}
+                  {panelTab('cut', '剪辑')}
+                </>
+              ) : (
                 <>
                   {panelTab('chat', '对话')}
                   {panelTab('brief', '创作定位')}
@@ -444,7 +488,7 @@ export function App(): JSX.Element {
                 { id: 'desktop', label: '连接与桌面', show: desktop },
                 { id: 'ops', label: '运维基线', show: isAdmin },
               ] as Array<{ id: typeof panel; label: string; show: boolean }>).filter((m) => m.show);
-              if (moreItems.length === 0) return null;
+              if (moreItems.length === 0 && project === undefined) return null;
               const activeMore = moreItems.find((m) => m.id === panel);
               return (
                 <div className="topbar-more">
@@ -471,6 +515,13 @@ export function App(): JSX.Element {
                           {m.label}
                         </button>
                       ))}
+                      {project !== undefined ? (
+                        <button type="button" role="menuitem" data-testid="more-switch-project" onClick={() => { setProjectSwitcherOpen(true); setMoreOpen(false); }}>切换项目…</button>
+                      ) : null}
+                      {project !== undefined ? (
+                        <button type="button" role="menuitem" onClick={() => { setView('home'); setNotice(null); setMoreOpen(false); }}>项目首页</button>
+                      ) : null}
+                      <button type="button" role="menuitem" onClick={() => { setPairingOpen(true); setMoreOpen(false); }}>手机配对</button>
                     </div>
                   ) : null}
                 </div>
@@ -479,14 +530,26 @@ export function App(): JSX.Element {
           </div>
         ) : null}
         <span className="spacer" />
+        {project !== undefined ? (
+          <>
+            <button type="button" className="flat topbar-cmdk-btn" data-testid="topbar-cmdk-btn" title="随时唤起 AI（Ctrl / Cmd + K）" onClick={() => useStudio.getState().setCmdkOpen(true)}>⌘K</button>
+            <button
+              type="button"
+              className={'flat topbar-assistant-btn' + (assistantOpen ? ' on' : '')}
+              data-testid="toggle-global-assistant"
+              aria-pressed={assistantOpen}
+              title={assistantOpen ? '收起右侧导演助手' : '展开右侧全局导演助手（任何页面都在，自动感知当前镜头/选文/章节）'}
+              onClick={() => setAssistantOpen(!assistantOpen)}
+            >
+              ✦ 导演助手
+            </button>
+          </>
+        ) : null}
         {budget.data === undefined ? null : (
-          <span className="budgetchip" title={"当前项目：" + (project?.name ?? "") + "（预算仅作费用统计参考）"}>
-            参考剩余 <b>{money(budget.data.available)}</b>
-            <small>预算 {money(budget.data.budgetLimit)}</small>
+          <span className="budgetchip" title={"参考剩余 " + money(budget.data.available) + " / 预算 " + money(budget.data.budgetLimit)}>
+            余 <b>{money(budget.data.available)}</b>
           </span>
         )}
-        <button className="flat" type="button" onClick={() => { setView('home'); setNotice(null); }}>项目首页</button>
-        <button className="flat" type="button" onClick={() => setPairingOpen(true)}>手机配对</button>
         <DesktopOnlineUpdateButton />
         <button className="flat topbar-theme" type="button" onClick={toggleTheme} title="切换深色/浅色外观">{theme === 'dark' ? '☀ 浅色' : '☾ 深色'}</button>
         <span className="who" title={session.user.displayName}>{session.user.displayName}</span>
@@ -570,21 +633,15 @@ export function App(): JSX.Element {
         </ul>
       </aside>
       <WorkspaceErrorBoundary resetKey={panel + ":" + (project?.id ?? "")} onBackToChat={() => setPanel('chat')}> 
-      <main className={(panel === 'script' || panel === 'books' || panel === 'assets' || panel === 'continuity' || panel === 'brief' || panel === 'pro' || panel === 'cut' || panel === 'desktop') && project !== undefined ? 'workspace fullscript' : (panel === 'catalog' || panel === 'ops') && isAdmin ? 'workspace fullscript' : ('workspace' + (sideCollapsed && panel === 'chat' ? ' side-is-collapsed' : ''))}>
+      <main className={((panel === 'script' || panel === 'books' || panel === 'assets' || panel === 'continuity' || panel === 'brief' || panel === 'pro' || panel === 'cut' || panel === 'desktop') && project !== undefined ? 'workspace fullscript' : (panel === 'catalog' || panel === 'ops') && isAdmin ? 'workspace fullscript' : ('workspace' + (sideCollapsed && panel === 'chat' ? ' side-is-collapsed' : ''))) + (mode === 'normal' ? ' normal-mode' : ' pro-mode')}>
           {wizardTemplate === null ? null : <ImportWizard templateId={wizardTemplate} />}
           {pairingOpen ? <PairingDialog onClose={() => setPairingOpen(false)} /> : null}
           {panel === 'desktop' && desktop ? (
             <DesktopPanel projectId={project?.id} />
           ) : panel === 'cut' && project !== undefined ? (
-            <div className="studio-with-chat">
-              <div className="studio-with-chat-main"><CutWorkspace projectId={project.id} /></div>
-              <EmbeddedChat projectId={project.id} />
-            </div>
+            <CutWorkspace projectId={project.id} />
           ) : panel === 'pro' && project !== undefined ? (
-            <div className="studio-with-chat">
-              <div className="studio-with-chat-main"><ProWorkspace projectId={project.id} /></div>
-              <EmbeddedChat projectId={project.id} />
-            </div>
+            <ProWorkspace projectId={project.id} />
           ) : panel === 'catalog' && isAdmin ? (
             <CapabilityCatalog />
           ) : panel === 'ops' && isAdmin ? (
@@ -675,6 +732,33 @@ export function App(): JSX.Element {
       </main>
       </WorkspaceErrorBoundary>
     </div>
+    {project !== undefined ? (
+      <>
+        <GlobalDirectorAssistant projectId={project.id} />
+        <TaskStatusBar projectId={project.id} />
+        <QuickAgentPalette projectId={project.id} />
+      </>
+    ) : null}
+    <SelectionActionBar />
+    {projectSwitcherOpen && project !== undefined ? (
+      <div className="pswitch-backdrop" onClick={() => setProjectSwitcherOpen(false)} role="dialog" aria-modal="true" aria-label="切换项目" data-testid="project-switcher-modal">
+        <div className="pswitch-box" onClick={(e) => e.stopPropagation()}>
+          <div className="pswitch-head"><b>切换项目</b><button type="button" className="flat" onClick={() => setProjectSwitcherOpen(false)}>关闭</button></div>
+          <ul className="pswitch-list">
+            {(projects.data?.projects ?? []).map((p) => (
+              <li key={p.id}>
+                <button type="button" className={p.id === project.id ? 'on' : ''} onClick={() => { setProject(p.id); setProjectSwitcherOpen(false); setView('studio'); }}>
+                  <b>{p.name}</b><small>{p.aspect} · {p.template}</small>
+                </button>
+              </li>
+            ))}
+          </ul>
+          <div className="pswitch-foot">
+            <button type="button" className="flat" onClick={() => { setProjectSwitcherOpen(false); setView('home'); }}>项目首页 / 新建项目</button>
+          </div>
+        </div>
+      </div>
+    ) : null}
     {updateBanner}
     </>
   );

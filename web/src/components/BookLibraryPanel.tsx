@@ -34,7 +34,7 @@ export function BookLibraryPanel({ projectId, conversationId }: { projectId: str
     queryFn: () => api.listBooks(projectId),
   });
   const books = booksQuery.data?.books ?? [];
-  const [selectedBookId, setSelectedBookId] = useState('');
+  const [selectedBookId, setSelectedBookId] = useState(() => { try { return JSON.parse(localStorage.getItem('acme.workspace.sel.v1') || '{}')[projectId]?.bookId || ''; } catch { return ''; } });
   const effectiveBookId = selectedBookId || books[0]?.id || '';
   const selectedBook = books.find((b) => b.id === effectiveBookId) ?? null;
 
@@ -51,6 +51,17 @@ export function BookLibraryPanel({ projectId, conversationId }: { projectId: str
   });
 
   const [chapterNo, setChapterNo] = useState(1);
+  useEffect(() => {
+    const bk = books.find((b) => b.id === selectedBookId);
+    if (!selectedBookId || !bk) return;
+    useStudio.getState().setFocus({ bookId: selectedBookId, bookTitle: bk.title, chapterNos: [chapterNo] });
+    try {
+      const all = JSON.parse(localStorage.getItem('acme.workspace.sel.v1') || '{}');
+      all[projectId] = { ...(all[projectId] || {}), bookId: selectedBookId, chapterNo };
+      localStorage.setItem('acme.workspace.sel.v1', JSON.stringify(all));
+    } catch { /* ignore */ }
+  }, [selectedBookId, chapterNo, booksQuery.data, projectId]);
+
   useEffect(() => { setChapterNo(1); setChapterOffset(0); setChapterQuery(''); }, [effectiveBookId]);
 
   const chapterDetail = useQuery({
@@ -471,8 +482,18 @@ export function BookLibraryPanel({ projectId, conversationId }: { projectId: str
                 <button type="button" className="flat" disabled={!effectiveBookId || chapterNo >= totalChapters} onClick={() => setChapterNo(Math.min(totalChapters, chapterNo + 1))} data-testid="book-next-ch">下一章 →</button>
               </div>
               {currentCh ? <small className="muted">{currentCh.volumeTitle ? currentCh.volumeTitle + ' · ' : ''}{currentCh.charCount.toLocaleString()} 字</small> : null}
+              {currentCh ? (
+                <button type="button" className="flat bk-adapt-ch-btn" data-testid="book-adapt-current-ch" onClick={() => {
+                  const bk = books.find((b) => b.id === effectiveBookId);
+                  useStudio.getState().setAssistantOpen(true);
+                  useStudio.getState().requestChatPrompt('请用 read_book_chapters 精读当前原著《' + (bk?.title || '') + '》第 ' + chapterNo + ' 章（bookId=' + effectiveBookId + '，章节标题「' + currentCh.title + '」），把它改编成短剧/漫剧的剧本场次与对白（保留名场面台词和人物性格），先用 save_script 保存为新场次/剧本草稿并告诉我改编思路；如果需要先结合前后章请自行读取第 ' + Math.max(1, chapterNo - 1) + ' 到 ' + (chapterNo + 1) + ' 章。', true, conversationId || useStudio.getState().activeConversationId, 'global-assistant');
+                }}>✦ 改编本章</button>
+              ) : null}
             </div>
-            <div className="bk-reader-scroll">
+            <div className="bk-reader-scroll" onMouseUp={() => {
+              const t = window.getSelection()?.toString().trim() || '';
+              if (t.length >= 2 && t.length <= 1500) useStudio.getState().setFocus({ scriptQuote: t.slice(0, 1000) });
+            }}>
               {!effectiveBookId ? <p className="muted">请选择或导入一本书</p> : null}
               {chapterDetail.isLoading ? <p className="muted">正在加载章节正文…</p> : null}
               {currentCh ? (

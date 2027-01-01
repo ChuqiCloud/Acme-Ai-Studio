@@ -80,6 +80,14 @@ export function ProjectHome(): JSX.Element {
   function openProject(project: Project): void {
     setProject(project.id);
     setConversation(null);
+    try {
+      const all = JSON.parse(localStorage.getItem('acme.workspace.sel.v1') || '{}');
+      const savedPanel = all[project.id]?.panel;
+      const allowed = ['chat', 'brief', 'books', 'script', 'assets', 'continuity', 'pro', 'cut'] as const;
+      if (typeof savedPanel === 'string' && (allowed as readonly string[]).includes(savedPanel)) {
+        useStudio.getState().setPanel(savedPanel as (typeof allowed)[number]);
+      }
+    } catch { /* ignore */ }
     setView('studio');
   }
 

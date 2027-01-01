@@ -36,6 +36,8 @@ interface ChatPanelProps {
   onOpenPanel?: ((panel: 'catalog' | 'script' | 'pro' | 'cut' | 'assets') => void) | undefined;
   /** Tighter paddings and narrower bubbles for split-screen embedding in video pages. */
   compact?: boolean;
+  /** Unique dock identifier so cross-component prompts target a specific mounted ChatPanel. */
+  dockId?: string;
 }
 
 const QUICK_PROMPTS = [
@@ -681,7 +683,7 @@ function formatToolSummary(raw: string): string {
   return s;
 }
 
-export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpenPanel, compact }: ChatPanelProps): JSX.Element {
+export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpenPanel, compact, dockId }: ChatPanelProps): JSX.Element {
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState('');
   const [attachments, setAttachments] = useState<DraftAttachment[]>([]);
@@ -1072,7 +1074,9 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
   const send = useMutation({
     mutationFn: async (input: { text: string; attachments: DraftAttachment[] }) => {
       const attPayload = toAttachmentPayload(input.attachments);
-      return api.sendMessage(conversationId, clientIdsRef.current.idFor(conversationId, input.text + '|' + attPayload.map((a) => a.fileId).join(',')), input.text, attPayload);
+      const curFocus = useStudio.getState().focus;
+      const payloadFocus = curFocus && (curFocus.shotIds?.length || curFocus.assetIds?.length || curFocus.scriptQuote || curFocus.panel || curFocus.episodeLabel || curFocus.bookTitle) ? { ...curFocus, mode: useStudio.getState().mode } : undefined;
+      return api.sendMessage(conversationId, clientIdsRef.current.idFor(conversationId, input.text + '|' + attPayload.map((a) => a.fileId).join(',')), input.text, attPayload, payloadFocus);
     },
     onSuccess: (res, vars) => {
       clientIdsRef.current.ack(conversationId, vars.text);
@@ -1136,16 +1140,61 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
   const pendingChatPrompt = useStudio((s) => s.pendingChatPrompt);
   const clearPendingChatPrompt = useStudio((s) => s.clearPendingChatPrompt);
   const handledPromptNonce = useRef<number>(0);
+  // Queue prompt when current conversation is busy so autoSend never silently degrades to draft.
+  const queuedPromptRef = useRef<{ text: string; nonce: number } | null>(null);
   useEffect(() => {
     if (!pendingChatPrompt || pendingChatPrompt.nonce === handledPromptNonce.current) return;
+    // Route to an exact dock when specified; otherwise to matching conversation only.
+    const myDock = dockId || (compact ? 'embedded' : 'main');
+    if (pendingChatPrompt.targetDock && pendingChatPrompt.targetDock !== myDock) return;
+    if (!pendingChatPrompt.targetDock && pendingChatPrompt.targetConversationId && pendingChatPrompt.targetConversationId !== conversationId) return;
+    if (pendingChatPrompt.targetDock && pendingChatPrompt.targetConversationId && pendingChatPrompt.targetConversationId !== conversationId) return;
     handledPromptNonce.current = pendingChatPrompt.nonce;
     clearPendingChatPrompt();
     if (pendingChatPrompt.autoSend) {
       if (!closed && !activeTurn && !send.isPending) send.mutate({ text: pendingChatPrompt.text, attachments: [] });
-      else setDraft(pendingChatPrompt.text);
+      else queuedPromptRef.current = { text: pendingChatPrompt.text, nonce: pendingChatPrompt.nonce };
     } else setDraft(pendingChatPrompt.text);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pendingChatPrompt?.nonce]);
+  }, [pendingChatPrompt?.nonce, conversationId]);
+  useEffect(() => {
+    const q = queuedPromptRef.current;
+    if (!q) return;
+    if (!closed && !activeTurn && !send.isPending) {
+      queuedPromptRef.current = null;
+      send.mutate({ text: q.text, attachments: [] });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTurn, closed, send.isPending]);
+
+  // @ asset / Skill inline autocomplete inside composer
+  const [mentionState, setMentionState] = useState<{ kind: 'asset' | 'skill'; query: string; start: number } | null>(null);
+  const [mentionIdx, setMentionIdx] = useState(0);
+  const mentionAssetsQ = useQuery({
+    queryKey: ['composer-mention-assets', projectId],
+    queryFn: async () => projectId ? api.assets(projectId) : { assets: [] },
+    enabled: Boolean(projectId && mentionState?.kind === 'asset'),
+  });
+  const mentionSkillsQ = useQuery({
+    queryKey: ['composer-mention-skills', projectId],
+    queryFn: async () => projectId ? api.skills(projectId) : { skills: [] },
+    enabled: Boolean(projectId && mentionState?.kind === 'skill'),
+  });
+  const updateMentionFromCursor = (val: string, caret: number): void => {
+    const before = val.slice(0, caret);
+    const at = before.lastIndexOf('@');
+    const sl = before.lastIndexOf('/');
+    const atStart = at >= 0 && (at === 0 || /\s/.test(before[at - 1] || '')) && !/\s/.test(before.slice(at + 1));
+    const slStart = sl >= 0 && sl === 0 && !/\s/.test(before.slice(sl + 1));
+    if (atStart) { setMentionState({ kind: 'asset', query: before.slice(at + 1), start: at }); setMentionIdx(0); }
+    else if (slStart) { setMentionState({ kind: 'skill', query: before.slice(sl + 1), start: sl }); setMentionIdx(0); }
+    else setMentionState(null);
+  };
+  const mentionItems: Array<{ id: string; label: string; insert: string; hint?: string }> = mentionState?.kind === 'asset'
+    ? (mentionAssetsQ.data?.assets ?? []).filter((a) => !mentionState.query || a.name.toLowerCase().includes(mentionState.query.toLowerCase())).slice(0, 6).map((a) => ({ id: a.id, label: '@' + a.name, insert: '@' + a.name + ' ', hint: a.kind === 'character' ? '角色' : a.kind === 'scene' ? '场景' : a.kind }))
+    : mentionState?.kind === 'skill'
+      ? (mentionSkillsQ.data?.skills ?? []).filter((s) => !mentionState.query || String(s.title || s.packageId || '').toLowerCase().includes(mentionState.query.toLowerCase())).slice(0, 6).map((s) => ({ id: String(s.packageId), label: '/' + String(s.title || s.packageId), insert: '请先调用 read_skill_doc 读取 Skill 规范 ' + s.packageId + ' 并按规范执行：', hint: 'Skill' }))
+      : [];
 
   // Refresh project workspaces when project-mutating tools finish mid-turn
   const handledToolResultsRef = useRef<Set<string>>(new Set());
@@ -1394,7 +1443,7 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
   );
 
   return (
-    <section className={'chat cp-chat' + (compact ? ' is-compact' : '')} aria-label={compact ? '项目 AI 助手对话' : '普通模式对话'}>
+    <section className={'chat cp-chat' + (compact ? ' is-compact' : '')} data-dock-id={dockId || (compact ? 'embedded' : 'main')} aria-label={compact ? '项目 AI 助手对话' : '普通模式对话'}>
       {openDocTab ? (
         <div className="cp-doc-drawer">
           <div className="cp-doc-tabs" role="tablist">
@@ -1685,14 +1734,53 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
               {attachError ? <div className="cp-attach-error warn" role="alert">{attachError}</div> : null}
             </div>
           ) : null}
+          {mentionState && mentionItems.length > 0 ? (
+            <div className="cp-mention-pop" data-testid="composer-mention-pop" role="listbox" aria-label={mentionState.kind === 'asset' ? '@ 引用资产' : '/ 调用 Skill'}>
+              {mentionItems.map((m, idx) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  role="option"
+                  aria-selected={idx === mentionIdx}
+                  className={'cp-mention-item' + (idx === mentionIdx ? ' on' : '')}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    const next = draft.slice(0, mentionState.start) + m.insert + draft.slice(inputRef.current?.selectionStart ?? draft.length);
+                    setDraft(next);
+                    setMentionState(null);
+                    window.setTimeout(() => inputRef.current?.focus(), 20);
+                  }}
+                >
+                  <span>{m.label}</span>
+                  {m.hint ? <small>{m.hint}</small> : null}
+                </button>
+              ))}
+            </div>
+          ) : null}
           <textarea
             ref={inputRef}
             value={draft}
             onPaste={handleComposerPaste}
-            onChange={(event) => setDraft(event.target.value)}
+            onChange={(event) => { setDraft(event.target.value); updateMentionFromCursor(event.target.value, event.target.selectionStart); }}
             onKeyDown={(event) => {
+              if (mentionState && mentionItems.length > 0) {
+                if (event.key === 'ArrowDown') { event.preventDefault(); setMentionIdx((i) => Math.min(mentionItems.length - 1, i + 1)); return; }
+                if (event.key === 'ArrowUp') { event.preventDefault(); setMentionIdx((i) => Math.max(0, i - 1)); return; }
+                if (event.key === 'Escape') { setMentionState(null); return; }
+                if (event.key === 'Tab') {
+                  event.preventDefault();
+                  const m = mentionItems[Math.min(mentionIdx, mentionItems.length - 1)]!;
+                  const next = draft.slice(0, mentionState.start) + m.insert + draft.slice(inputRef.current?.selectionStart ?? draft.length);
+                  setDraft(next); setMentionState(null); return;
+                }
+              }
               if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
+                if (mentionState && mentionItems.length > 0) {
+                  const m = mentionItems[Math.min(mentionIdx, mentionItems.length - 1)]!;
+                  const next = draft.slice(0, mentionState.start) + m.insert + draft.slice(inputRef.current?.selectionStart ?? draft.length);
+                  setDraft(next); setMentionState(null); return;
+                }
                 submitDraft(draft);
               }
             }}

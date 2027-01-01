@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type JSX } from 'react';
+import { useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../lib/api';
 import { shortTime } from '../lib/format';
@@ -7,6 +7,7 @@ import {
   shotsDraftPayload, type DraftShot, type ScriptDelta,
 } from '../lib/scriptDiff';
 import { useStudio } from '../state/store';
+import { clearScriptDraft, readScriptDraft, writeScriptDraft } from '../lib/draftStorage';
 import type { DraftValidationResult, ScriptRevision, Shot } from '../lib/types';
 
 /**
@@ -70,20 +71,77 @@ export function ScriptWorkbench({ projectId, conversationId }: { projectId: stri
   const [breakdownError, setBreakdownError] = useState<string | null>(null);
   const [repointing, setRepointing] = useState(false);
   const [repointNote, setRepointNote] = useState<string | null>(null);
+  const setFocus = useStudio((s) => s.setFocus);
+  const [draftInfo, setDraftInfo] = useState<{ restored: boolean; savedAt: string | null; staleBase: boolean }>({ restored: false, savedAt: null, staleBase: false });
+  // Tracks exact text last loaded from base / local draft or typed by user; StrictMode-replay safe.
+  const lastSyncedTextRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (base === undefined) return;
-    if (loadedFor === base.id) return;
-    setLoadedFor(base.id);
-    setText(base.paragraphs.map((p) => p.text).join('\n\n'));
+    if (base === undefined || episodeId === null) return;
+    const key = projectId + ':' + episodeId + ':' + base.id;
+    if (loadedFor === key) return;
+    const currentBaseText = base.paragraphs.map((p) => p.text).join('\n\n');
+    const stored = readScriptDraft(projectId, episodeId, base.id);
+    let nextText = currentBaseText;
+    let restored = false;
+    let savedAt: string | null = null;
+    let staleBase = false;
+    if (stored && stored.text.trim() && stored.text !== currentBaseText) {
+      nextText = stored.text;
+      restored = true;
+      savedAt = stored.updatedAt;
+      staleBase = new Date(base.createdAt).getTime() > new Date(stored.updatedAt).getTime() + 1000;
+    } else if (stored && stored.text === currentBaseText) {
+      clearScriptDraft(projectId, episodeId, base.id);
+    }
+    lastSyncedTextRef.current = nextText;
+    setLoadedFor(key);
+    setText(nextText);
+    setDraftInfo({ restored, savedAt, staleBase });
     setAdopted(new Set());
     setError(null);
     setRepointNote(null);
     setBreakdown(null);
     setBreakdownError(null);
-  }, [base, loadedFor]);
+  }, [base, loadedFor, projectId, episodeId]);
+
+  // Auto-persist unsaved draft locally (debounced 400ms).
+  // Only writes when editor text belongs to the currently loaded (episode, baseRevision) key, and NEVER
+  // clears localStorage implicitly when text === baseText (that would erase restored drafts during base
+  // transitions). Local drafts are cleared ONLY on explicit Save success or explicit user discard.
+  useEffect(() => {
+    if (base === undefined || episodeId === null) return undefined;
+    const currentKey = projectId + ':' + episodeId + ':' + base.id;
+    if (loadedFor !== currentKey) return undefined;
+    const curBaseText = base.paragraphs.map((p) => p.text).join('\n\n');
+    if (text === curBaseText) return undefined;
+    if (lastSyncedTextRef.current !== text) return undefined;
+    const t = window.setTimeout(() => {
+      const nowIso = new Date().toISOString();
+      const ok = writeScriptDraft({ projectId, episodeId, baseRevisionId: base.id, text, updatedAt: nowIso });
+      if (ok) setDraftInfo((prev) => ({ ...prev, savedAt: nowIso, restored: true }));
+    }, 350);
+    return () => window.clearTimeout(t);
+  }, [text, base, loadedFor, projectId, episodeId]);
+
+  // Share current episode with director assistant context
+  useEffect(() => {
+    const ep = (episodes.data?.episodes ?? []).find((e) => e.id === episodeId);
+    setFocus({ episodeId, ...(ep ? { episodeLabel: '第 ' + ep.episodeNo + ' 集' + (ep.title ? '·' + ep.title : '') } : {}) });
+  }, [episodeId, episodes.data, setFocus]);
+
+  // Sync selected text in script editor to global focus so Agent understands「把这里改成…」
+  const handleEditorSelect = (e: React.SyntheticEvent<HTMLTextAreaElement>): void => {
+    const el = e.currentTarget;
+    const s = el.selectionStart ?? 0;
+    const end = el.selectionEnd ?? s;
+    const snippet = end > s ? el.value.slice(s, end).trim().slice(0, 1000) : '';
+    setFocus({ scriptQuote: snippet || undefined });
+  };
 
   const baseParas = base?.paragraphs ?? [];
+  const baseText = useMemo(() => baseParas.map((p) => p.text).join('\n\n'), [baseParas]);
+  const draftDirty = text !== baseText;
   const diff = useMemo(
     () => diffParagraphs(baseParas.map((p) => ({ paragraphId: p.paragraphId, text: p.text })), alignDraft(baseParas.map((p) => ({ paragraphId: p.paragraphId, text: p.text })), splitDraft(text))),
     [baseParas, text],
@@ -100,7 +158,8 @@ export function ScriptWorkbench({ projectId, conversationId }: { projectId: stri
     return ((shots.data?.shots ?? []) as Shot[]).filter((shot) => (shot.sourceSpans ?? []).some((span) => span.revisionId !== latest.id));
   }, [shots.data, latest]);
   const pending = diff.filter((item) => item.kind !== 'same');
-  const dirty = pending.length > 0;
+  const diffDirty = pending.length > 0;
+  const dirty = diffDirty || draftDirty;
   const allAdopted = pending.length > 0 && pending.every((item) => adopted.has(item.key));
 
   // Saving with a partial adoption writes only the ticked changes on top of the base text.
@@ -130,8 +189,13 @@ export function ScriptWorkbench({ projectId, conversationId }: { projectId: stri
       });
       await queryClient.invalidateQueries({ queryKey: ['script-revisions', projectId, episodeId] });
       await queryClient.invalidateQueries({ queryKey: ['project-events', projectId] });
+      if (episodeId) clearScriptDraft(projectId, episodeId, base.id);
+      clearScriptDraft(projectId, base.episodeId, base.id);
+      setDraftInfo({ restored: false, savedAt: null, staleBase: false });
+      const createdText = created.paragraphs.map((p) => p.text).join('\n\n');
+      lastSyncedTextRef.current = createdText;
       setBaseId(created.id);
-      setLoadedFor(created.id);
+      setLoadedFor(projectId + ':' + base.episodeId + ':' + created.id);
       setText(created.paragraphs.map((p) => p.text).join('\n\n'));
       setAdopted(new Set());
       setBreakdown(null);
@@ -213,7 +277,8 @@ export function ScriptWorkbench({ projectId, conversationId }: { projectId: stri
           </label>
           <label>
             基线版本
-            <select value={base?.id ?? ''} onChange={(e) => { setBaseId(e.target.value || null); setLoadedFor(null); }} disabled={list.length === 0}>
+            <select value={base?.id ?? ''} onChange={(e) => { setBaseId(e.target.value || null); setLoadedFor(null); }} disabled={list.length === 0} style={{ minWidth: 130 }}>
+              {list.length === 0 ? <option value="">暂无基线版本</option> : null}
               {list.map((rev) => <option key={rev.id} value={rev.id}>v{rev.revisionNo}{rev.title ? ' · ' + rev.title : ''}</option>)}
             </select>
           </label>
@@ -233,9 +298,15 @@ export function ScriptWorkbench({ projectId, conversationId }: { projectId: stri
           <section className="sceditor" aria-label="剧本编辑器">
             <div className="sceditorbar">
               <b>正文（空行分段）</b>
-              <span className="muted small">{base === undefined ? '草稿' : '基于 v' + base.revisionNo} · {splitDraft(text).length} 段</span>
+              <span className="muted small" data-testid="script-save-status">{dirty ? (draftInfo.savedAt ? '草稿已自动保留 · 未发布新版本' : '有未保存修改 · 正在保留草稿…') : (base === undefined ? '草稿' : '基于 v' + base.revisionNo + ' · 已同步')} · {splitDraft(text).length} 段</span>
             </div>
-            <textarea value={text} onChange={(e) => { setText(e.target.value); setBreakdown(null); }} aria-label="剧本正文" spellCheck={false} />
+            {draftInfo.restored && dirty ? (
+              <div className="sc-draft-banner" data-testid="script-draft-banner" role="status">
+                <span>已恢复本地未发布草稿（切页/刷新不会丢失）{draftInfo.staleBase ? '；注意：基线版本可能有远端更新，保存前请核对下方差异' : ''}</span>
+                <button type="button" className="link" onClick={() => { if (base) { setText(base.paragraphs.map((p) => p.text).join('\n\n')); clearScriptDraft(projectId, episodeId || '', base.id); setDraftInfo({ restored: false, savedAt: null, staleBase: false }); } }}>放弃草稿恢复基线</button>
+              </div>
+            ) : null}
+            <textarea value={text} onChange={(e) => { lastSyncedTextRef.current = e.target.value; setText(e.target.value); setBreakdown(null); }} onSelect={handleEditorSelect} onMouseUp={handleEditorSelect} onKeyUp={handleEditorSelect} aria-label="剧本正文" spellCheck={false} />
             {error === null ? null : <p className="error" role="alert">{error}</p>}
             <div className="scactions">
               <button className="solid" type="button" disabled={saving || !dirty || base === undefined} onClick={() => void save()}>

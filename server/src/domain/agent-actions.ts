@@ -128,7 +128,12 @@ const EXTRA_BOOKS_VOICE_CATALOG: StudioToolDoc[] = [
   { name: "bind_character_voice", title: "绑定角色参考音色并同步镜头", group: "content_write", billing: "none", description: "给角色资产绑定本地参考音频 voiceMediaObjectId（Seedance 2.x 等）或平台音色 ID upstreamVoiceAssetId（H3 必填），生成新的不可变角色版本并自动同步引用该角色旧版本的镜头绑定，保留人物形象参考与 sourceSpans。", usage: "传 assetId 或 characterName（不存在可自动创建角色资产）；注意 H3 模型必须用 upstreamVoiceAssetId，不能用本地音频。", example: "{\"characterName\":\"林动\",\"voiceMediaObjectId\":\"<提取出的音频mediaObjectId>\"}" },
   { name: "list_project_voices", title: "查看项目参考音色库", group: "project_read", billing: "none", description: "列出项目内现有音频素材与各角色资产当前的参考音色绑定状态。", usage: "给新角色挑已有音色或检查绑定覆盖情况时调用。", example: "{}" },
 ];
-STUDIO_TOOL_CATALOG.push(...EXTRA_BOOKS_VOICE_CATALOG);
+const EXTRA_MEMORY_CATALOG: StudioToolDoc[] = [
+  { name: 'list_project_memory', title: '读取项目长期记忆', group: 'project_read', billing: 'none', description: '读取项目跨会话长期记忆（世界观、人物、剧情伏笔、画风、制作定稿、偏好），区分用户定稿与 AI 推断草稿。', usage: '跨会话接续创作、核对定稿设定时先调用。', example: '{}' },
+  { name: 'save_project_memory', title: '写入项目长期记忆', group: 'content_write', billing: 'none', description: '保存或更新项目长期记忆；用户未确认的推断标 inferred，用户拍板确认的才标 confirmed；被用户锁定的记忆不会被覆盖。', usage: '用户明确说“以后都按这个风格/记住这个设定”或确认关键世界观规则时写入。', example: '{"category":"character","key":"阿遥·服装","content":"橙色风衣是定稿标志","status":"confirmed"}' },
+  { name: 'forget_project_memory', title: '删除项目记忆', group: 'content_write', billing: 'none', description: '按分类与标题删除项目记忆；锁定或已定稿的记忆默认拒绝删除。', usage: '用户明确要求遗忘某条设定时调用。', example: '{"category":"plot","key":"临时伏笔"}' },
+];
+STUDIO_TOOL_CATALOG.push(...EXTRA_BOOKS_VOICE_CATALOG, ...EXTRA_MEMORY_CATALOG);
 
 export const TOOL_NAME_LABELS: Record<string, string> = Object.fromEntries(
   STUDIO_TOOL_CATALOG.map((t) => [t.name, t.title]),

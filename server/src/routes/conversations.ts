@@ -40,6 +40,7 @@ import { getImageGeneration, listImageGenerations, repairImageCandidates } from 
 import { createVideoAdapter } from '../adapters/video.js';
 import { requireProjectPermission } from '../domain/projects.js';
 import { assertAttachmentsInProject, normalizeAttachmentsInput, type ChatAttachmentInput } from '../domain/chat-attachments.js';
+import { saveConversationWorkspaceFocus } from '../domain/project-memory.js';
 import {
   auditDetailFor,
   getAgentSafety,
@@ -355,12 +356,16 @@ export function registerConversationRoutes(app: FastifyInstance, database: Datab
 
     const { conversation } = await requireConversationAccess(database, actor, conversationId, 'content_write');
     await assertAttachmentsInProject(database, actor, conversation.projectId, attachments);
+    const hasFocusInput = body.workspaceFocus !== undefined;
+    const savedFocus = hasFocusInput ? await saveConversationWorkspaceFocus(database, conversation.projectId, conversationId, body.workspaceFocus) : undefined;
+    const effectiveFocus = savedFocus !== undefined ? savedFocus : conversation.workspaceFocus ?? null;
     const created = await createTurn(database, actor, {
       conversationId,
       clientMessageId,
       text,
       ...(attachments.length > 0 ? { attachments } : {}),
       ...(typeof body.contextVersion === 'number' ? { contextVersion: body.contextVersion } : {}),
+      ...(effectiveFocus ? { workspaceFocus: effectiveFocus } : {}),
     });
     if (created.replayed) {
       return { replayed: true, turn: created.turn, conversation: created.conversation };

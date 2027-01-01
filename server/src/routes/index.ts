@@ -5,6 +5,7 @@ export { registerPairingRoutes } from './pairing.js';
 export { registerProjectRoutes } from './projects.js';
 export { registerProjectBriefRoutes } from './project-brief.js';
 export { registerBookLibraryRoutes } from './books.js';
+export { registerWorkspaceMemoryRoutes } from './workspace-memory.js';
 export { registerContentRoutes } from './content.js';
 export { registerMediaRoutes } from './media.js';
 export { registerChannelRoutes } from './admin.js';

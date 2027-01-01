@@ -1,5 +1,12 @@
 import { create } from 'zustand';
-import type { AuthSession, BatchProgress, BudgetExceededDetails, FrozenQuote, ShotOverrideInput } from '../lib/types';
+import type { AuthSession, BatchProgress, BudgetExceededDetails, FrozenQuote, ShotOverrideInput, WorkspaceFocusInfo } from '../lib/types';
+
+function lsGet(key: string): string | null {
+  try { return window.localStorage.getItem(key); } catch { return null; }
+}
+function lsSet(key: string, value: string): void {
+  try { window.localStorage.setItem(key, value); } catch { /* ignore */ }
+}
 
 /**
  * Only transient editing state lives here: the ticked skills, the narrowed shot range, the quote
@@ -54,9 +61,27 @@ interface StudioState {
   panel: 'chat' | 'script' | 'books' | 'assets' | 'continuity' | 'brief' | 'pro' | 'cut' | 'catalog' | 'ops' | 'desktop';
   setPanel(panel: 'chat' | 'script' | 'books' | 'assets' | 'continuity' | 'brief' | 'pro' | 'cut' | 'catalog' | 'ops' | 'desktop'): void;
   /** One-shot prompt handed to the next visible ChatPanel (from video workspaces or flow cards). */
-  pendingChatPrompt: { text: string; autoSend: boolean; nonce: number } | null;
-  requestChatPrompt(text: string, autoSend?: boolean): void;
+  pendingChatPrompt: { text: string; autoSend: boolean; nonce: number; targetConversationId?: string | null; targetDock?: string | null } | null;
+  requestChatPrompt(text: string, autoSend?: boolean, targetConversationId?: string | null, targetDock?: string | null): void;
   clearPendingChatPrompt(): void;
+
+  /** Normal = AI leads, concise params; Pro = full professional controls. Same project data. */
+  mode: 'normal' | 'pro';
+  setMode(mode: 'normal' | 'pro'): void;
+  /** Live workspace focus shared with the director assistant and Agent system prompt. */
+  focus: WorkspaceFocusInfo;
+  setFocus(patch: Partial<WorkspaceFocusInfo> | null): void;
+  /** Global right-hand director assistant dock (available on every studio panel). */
+  assistantOpen: boolean;
+  assistantWidth: number;
+  setAssistantOpen(open: boolean): void;
+  setAssistantWidth(width: number): void;
+  /** Cmd/Ctrl+K quick Agent palette. */
+  cmdkOpen: boolean;
+  setCmdkOpen(open: boolean): void;
+  /** Mobile project selector quick switcher modal. */
+  projectSwitcherOpen: boolean;
+  setProjectSwitcherOpen(open: boolean): void;
 
   setView(view: 'home' | 'studio' | null): void;
   openWizard(templateId: string | null): void;
@@ -94,13 +119,31 @@ export const useStudio = create<StudioState>((set, get) => ({
   panel: 'chat',
 
   pendingChatPrompt: null,
-  requestChatPrompt: (text, autoSend = false) => set({ pendingChatPrompt: { text, autoSend, nonce: Date.now() + Math.random() } }),
+  requestChatPrompt: (text, autoSend = false, targetConversationId, targetDock) => set({ pendingChatPrompt: { text, autoSend, nonce: Date.now() + Math.random(), ...(targetConversationId ? { targetConversationId } : {}), ...(targetDock ? { targetDock } : {}) } }),
   clearPendingChatPrompt: () => set({ pendingChatPrompt: null }),
+  mode: (lsGet('acme.ui.mode') === 'normal' ? 'normal' : 'pro') as 'normal' | 'pro',
+  setMode: (mode) => { lsSet('acme.ui.mode', mode); set({ mode, focus: { ...get().focus, mode } }); },
+  focus: { mode: (lsGet('acme.ui.mode') === 'normal' ? 'normal' : 'pro') as 'normal' | 'pro' },
+  setFocus: (patch) => set({ focus: patch === null ? { mode: get().mode } : { ...get().focus, ...patch } }),
+  assistantOpen: lsGet('acme.ui.assistantOpen') === '1',
+  assistantWidth: Math.min(640, Math.max(320, Number(lsGet('acme.ui.assistantWidth')) || 360)),
+  setAssistantOpen: (open) => { lsSet('acme.ui.assistantOpen', open ? '1' : '0'); set({ assistantOpen: open }); },
+  setAssistantWidth: (w) => { const width = Math.min(640, Math.max(320, Math.round(w))); lsSet('acme.ui.assistantWidth', String(width)); set({ assistantWidth: width }); },
+  cmdkOpen: false,
+  setCmdkOpen: (cmdkOpen) => set({ cmdkOpen }),
+  projectSwitcherOpen: false,
+  setProjectSwitcherOpen: (projectSwitcherOpen) => set({ projectSwitcherOpen }),
   setView: (view) => set({ view }),
-  setPanel: (panel) => set({ panel }),
+  setPanel: (panel) => {
+    const prev = { ...get().focus };
+    if (panel !== 'script' && panel !== 'books') delete prev.scriptQuote;
+    if (panel !== 'cut') delete prev.timecodeSeconds;
+    if (panel !== 'books') { delete prev.bookId; delete prev.bookTitle; delete prev.chapterNos; }
+    set({ panel: panel, focus: { ...prev, panel } });
+  },
   openWizard: (wizardTemplate) => set({ wizardTemplate }),
   setSession: (session) => set({ session }),
-  setProject: (activeProjectId) => set({ activeProjectId, activeConversationId: null, batchId: null, batch: null }),
+  setProject: (activeProjectId) => set({ activeProjectId, activeConversationId: null, batchId: null, batch: null, focus: { mode: get().mode, panel: get().panel } }),
   setConversation: (activeConversationId) => set({ activeConversationId, quoted: { quote: null, failure: null, pending: false, repriced: false }, batchId: null, batch: null }),
   setSelection: (patch) => set({ selection: { ...get().selection, ...patch } }),
   togglePackage: (packageId) => {

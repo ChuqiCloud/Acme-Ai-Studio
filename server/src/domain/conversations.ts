@@ -126,6 +126,7 @@ export interface PlanningSubscription {
 }
 
 export interface ConversationRecord {
+  workspaceFocus?: import('./project-memory.js').WorkspaceFocus | null;
   id: string;
   projectId: string;
   episodeId: string | null;
@@ -146,6 +147,7 @@ export interface ConversationRecord {
 }
 
 export interface TurnRecord {
+  workspaceFocus?: import('./project-memory.js').WorkspaceFocus | null;
   id: string;
   conversationId: string;
   projectId: string;
@@ -310,6 +312,7 @@ export function newConversationId(): string {
 // ---------- row mapping ----------
 
 interface ConversationRow {
+  workspace_focus_json?: string | null;
   id: string; project_id: string; episode_id: string | null; title: string; created_by: string | null;
   status: string; context_version: number | string; last_plan_id: string | null; next_event_seq: number | string;
   shot_scope_mode: string; shot_scope_ids: unknown;
@@ -319,6 +322,7 @@ interface ConversationRow {
 
 function mapConversation(row: ConversationRow): ConversationRecord {
   return {
+    workspaceFocus: (() => { try { return row.workspace_focus_json ? JSON.parse(String(row.workspace_focus_json)) : null; } catch { return null; } })(),
     id: row.id,
     projectId: row.project_id,
     episodeId: row.episode_id,
@@ -347,10 +351,12 @@ interface TurnRow {
   planning_cost_minor: number | string; currency: string; error_code: string | null; error_message: string | null;
   started_at: string | Date | null; finished_at: string | Date | null; created_at: string | Date;
   superseded_at?: string | Date | null; retry_of_turn_id?: string | null;
+  workspace_focus_json?: string | null;
 }
 
 function mapTurn(row: TurnRow): TurnRecord {
   return {
+    workspaceFocus: (() => { try { return row.workspace_focus_json ? JSON.parse(String(row.workspace_focus_json)) : null; } catch { return null; } })(),
     id: row.id,
     conversationId: row.conversation_id,
     projectId: row.project_id,
@@ -712,6 +718,7 @@ export async function createTurn(
     contextVersion?: number;
     previousPlanId?: string | null;
     attachments?: Array<{ fileId: string; name: string; contentType: string; byteSize: number; kind: string }>;
+    workspaceFocus?: import('./project-memory.js').WorkspaceFocus | null;
     now?: Date;
   },
 ): Promise<{ turn: TurnRecord; replayed: boolean; conversation: ConversationRecord }> {
@@ -720,6 +727,7 @@ export async function createTurn(
   if (!nonEmpty(input.text)) throw new DomainError('VALIDATION_FAILED', 'text is required');
   if (input.text.length > 32000) throw new DomainError('VALIDATION_FAILED', 'text is too long');
   const attachmentsJson = JSON.stringify(Array.isArray(input.attachments) ? input.attachments.slice(0, 10) : []);
+  const focusJson = input.workspaceFocus ? JSON.stringify(input.workspaceFocus) : null;
   const { conversation } = await requireConversationAccess(db, actor, input.conversationId, 'content_write');
   if (conversation.status !== 'active') {
     throw new DomainError('CONFLICT', 'conversation is archived', { code: 'CONVERSATION_ARCHIVED', conversationId: conversation.id });
@@ -735,11 +743,11 @@ export async function createTurn(
     const nowIso = (input.now ?? new Date()).toISOString();
     const turnId = randomUUID();
     await tx.query(
-      'INSERT INTO conversation_turn (id, conversation_id, project_id, actor_user_id, client_message_id, text, context_version, previous_plan_id, status, skill_id, operation, attachments_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO conversation_turn (id, conversation_id, project_id, actor_user_id, client_message_id, text, context_version, previous_plan_id, status, skill_id, operation, attachments_json, workspace_focus_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       [
         turnId, input.conversationId, conversation.projectId, actor.userId, input.clientMessageId, input.text,
         input.contextVersion ?? conversation.contextVersion, input.previousPlanId ?? conversation.lastPlanId, 'queued',
-        AGENT_SKILL_ID, AGENT_OPERATION, attachmentsJson, nowIso,
+        AGENT_SKILL_ID, AGENT_OPERATION, attachmentsJson, focusJson, nowIso,
       ],
     );
     const row = await tx.query<TurnRow>('SELECT * FROM conversation_turn WHERE id = ?', [turnId]);
@@ -842,11 +850,13 @@ export async function supersedeAndCreateTurn(
       if (typeof v === 'string' && v && v !== '[]') inheritedAtt = v;
       else if (Array.isArray(v) && v.length > 0) inheritedAtt = JSON.stringify(v);
     }
+    const origFocus = await tx.query<{ workspace_focus_json?: string | null }>('SELECT workspace_focus_json FROM conversation_turn WHERE id = ?', [input.turnId]);
+    const inheritedFocus = origFocus.rows[0]?.workspace_focus_json ?? null;
     await tx.query(
-      'INSERT INTO conversation_turn (id, conversation_id, project_id, actor_user_id, client_message_id, text, context_version, previous_plan_id, status, skill_id, operation, retry_of_turn_id, attachments_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO conversation_turn (id, conversation_id, project_id, actor_user_id, client_message_id, text, context_version, previous_plan_id, status, skill_id, operation, retry_of_turn_id, attachments_json, workspace_focus_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       [
         turnId, input.conversationId, conversation.projectId, actor.userId, input.clientMessageId, effectiveText,
-        conversation.contextVersion, conversation.lastPlanId, 'queued', AGENT_SKILL_ID, AGENT_OPERATION, input.turnId, inheritedAtt, nowIso,
+        conversation.contextVersion, conversation.lastPlanId, 'queued', AGENT_SKILL_ID, AGENT_OPERATION, input.turnId, inheritedAtt, inheritedFocus, nowIso,
       ],
     );
     const created = await tx.query<TurnRow>('SELECT * FROM conversation_turn WHERE id = ?', [turnId]);
