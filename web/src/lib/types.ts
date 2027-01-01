@@ -149,7 +149,9 @@ export type ConversationEventType =
   | 'planning_blocked'
   | 'shot_scope_updated'
   | 'action_requested'
-  | 'action_decided';
+  | 'action_decided'
+  | 'question_requested'
+  | 'question_answered';
 
 export interface ConversationEvent {
   id: string;
@@ -1987,6 +1989,45 @@ export interface AgentActionRequest {
   errorMessage: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface CreativeBrief {
+  category: string; subGenre: string; purpose: string; targetAudience: string; platform: string;
+  visualStyle: string; tone: string; aspect: string; durationTarget: string; pacing: string;
+  coreContent: string; keyElements: string; constraints: string; referencesNote: string; startStage: string;
+}
+
+export interface BriefCompleteness {
+  score: number; filledCount: number; totalCount: number;
+  missingFields: string[]; missingLabels: string[];
+  summaryLabel: string; recommendedSkillDocs: string[];
+}
+
+export interface BriefCategoryOption {
+  id: string; label: string; shortLabel: string; template: string; defaultAspect: string; suggestedSkillDoc: string;
+}
+
+export interface CreativeBriefResponse {
+  brief: CreativeBrief; completeness: BriefCompleteness; explicit: boolean; updatedAt: string | null;
+  categories: BriefCategoryOption[]; aspectChoices: string[];
+}
+
+export interface QuestionOptionItem {
+  id: string; label: string; description?: string; recommended?: boolean;
+}
+
+export interface QuestionItem {
+  id: string; question: string; field?: string;
+  multi?: boolean; allowCustom?: boolean; options: QuestionOptionItem[];
+}
+
+export interface QuestionCardData {
+  id: string; projectId: string; conversationId: string; turnId: string | null;
+  title: string; contextText: string; questions: QuestionItem[];
+  briefPatch: Record<string, unknown>;
+  status: 'pending' | 'answered' | 'skipped' | 'cancelled';
+  answers: Record<string, string[]>; customInputs: Record<string, string>;
+  answeredBy: string | null; answeredAt: string | null; createdAt: string; updatedAt: string;
 }
 
 export interface StudioToolDoc {

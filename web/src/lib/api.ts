@@ -339,6 +339,22 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
     return request<Project>('/v1/projects', { method: 'POST', body: input });
   },
 
+  async getCreativeBrief(projectId: string): Promise<import('./types').CreativeBriefResponse> {
+    return request('/v1/projects/' + projectId + '/creative-brief');
+  },
+
+  async updateCreativeBrief(projectId: string, patch: Record<string, unknown>): Promise<{ brief: import('./types').CreativeBrief; completeness: import('./types').BriefCompleteness }> {
+    return request('/v1/projects/' + projectId + '/creative-brief', { method: 'PUT', body: patch });
+  },
+
+  async listQuestionCards(conversationId: string): Promise<{ questions: import('./types').QuestionCardData[] }> {
+    return request('/v1/conversations/' + conversationId + '/questions');
+  },
+
+  async answerQuestionCard(conversationId: string, questionId: string, input: { action?: 'skip'; answers?: Record<string, string[]>; customInputs?: Record<string, string> }): Promise<{ card: import('./types').QuestionCardData; turnStarted: boolean; turnId?: string; turn?: import('./types').Turn; alreadyAnswered?: boolean }> {
+    return request('/v1/conversations/' + conversationId + '/questions/' + questionId + '/answer', { method: 'POST', body: input });
+  },
+
   async updateProjectWorkspace(projectId: string, workspaceRoot: string | null): Promise<{ id: string; workspaceRoot: string | null }> {
     return request('/v1/projects/' + projectId + '/workspace', { method: 'PUT', body: { workspaceRoot } });
   },

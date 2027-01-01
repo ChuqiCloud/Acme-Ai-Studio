@@ -7,12 +7,13 @@ import type { AgentActionRequest, PlanningEnvelope, Turn } from '../lib/types';
 import { createChatClientIdStore } from '../lib/chatClientId';
 import { resolveActiveTurn, markTurnTerminalInCache } from '../lib/chatTurnState';
 import { buildTurnTraceFromEvents, buildTurnTraceFromMessage, summarizeTurnTrace, type TurnTrace } from '../lib/chatTimeline';
-import { createInitialScrollState, applyUserScroll, shouldStickToBottom, bottomScrollTop, type ScrollFollowState } from '../lib/chatScroll';
+import { createInitialScrollState, applyUserScroll, shouldStickToBottom, shouldAutoScrollForNewMessage, bottomScrollTop, type ScrollFollowState } from '../lib/chatScroll';
+import { QuestionCard } from './QuestionCard';
 import { isChatBrainCandidate } from '../lib/modelSetup';
 import {
   isGenerationTerminal, generationStatusLabel, collectGenerationErrors, protocolShortLabel,
   GENERATION_TRACKING_TOOLS, resolveCardGenerationRefs, shouldShowRealGenerationDespiteCancelled,
-  selectVisibleOrphanActions,
+  selectVisibleOrphanActions, isInlineTraceTool,
 } from '../lib/generationView';
 import {
   classifyAttachmentKind, normalizeContentType, formatByteSize, extractClipboardFiles,
@@ -571,7 +572,7 @@ export function WorkspaceDirBar({ projectId }: { projectId: string | undefined }
  * Codex-style collapsible thinking & tool summary.
  * Collapsed by default in BOTH running and settled states so the transcript stays clean.
  */
-function TurnTraceDisclosure({ trace, turn, compact }: { trace: TurnTrace; turn?: Turn | null; compact?: boolean }): JSX.Element | null {
+function TurnTraceDisclosure({ trace, turn, compact, projectId }: { trace: TurnTrace; turn?: Turn | null; compact?: boolean; projectId?: string | undefined }): JSX.Element | null {
   const [open, setOpen] = useState(false);
   const summary = summarizeTurnTrace(trace, turn);
   if (!summary.headline && !summary.hasDetails) return null;
@@ -616,7 +617,18 @@ function TurnTraceDisclosure({ trace, turn, compact }: { trace: TurnTrace; turn?
                         <b>{t.label}</b>
                         <small>{t.running ? '执行中' : t.isError ? '失败' : '已完成'}</small>
                       </div>
-                      {t.summary ? <pre className="cp-trace-tool-summary">{formatToolSummary(t.summary)}</pre> : null}
+                      {t.summary && t.toolName !== 'capture_video_frame' ? <pre className="cp-trace-tool-summary">{formatToolSummary(t.summary)}</pre> : null}
+                      {t.toolName === 'capture_video_frame' && projectId && (t.detail?.fileId as string | undefined) ? (
+                        <div className="cp-trace-frame-thumb" data-testid="trace-frame-thumb">
+                          <MediaView
+                            projectId={projectId}
+                            fileId={String(t.detail?.fileId)}
+                            kind="image"
+                            alt={t.label + (typeof t.detail?.timestampSeconds === 'number' ? ' ' + Number(t.detail.timestampSeconds).toFixed(2) + 's' : '')}
+                          />
+                          <div className="cp-trace-frame-meta">抽帧时间点 {typeof t.detail?.timestampSeconds === 'number' ? Number(t.detail.timestampSeconds).toFixed(2) + 's' : '默认'} · 已存入项目媒体库，可作参考图或首帧</div>
+                        </div>
+                      ) : null}
                     </div>
                   </li>
                 ))}
@@ -840,6 +852,44 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
 
   const actions = useMemo(() => actionsQuery.data?.actions ?? [], [actionsQuery.data]);
   const actionsById = useMemo(() => new Map(actions.map((a) => [a.id, a])), [actions]);
+
+  // Interactive question cards (ask_user_question): stored in DB, rendered live under the turn that asked them.
+  const questionCardsQuery = useQuery({
+    queryKey: ['question-cards', conversationId],
+    queryFn: async () => (await api.listQuestionCards(conversationId)).questions,
+    enabled: conversationId !== '',
+    refetchInterval: (q) => {
+      const list = q.state.data ?? [];
+      return activeTurn !== null || list.some((qc) => qc.status === 'pending') ? 2000 : 8000;
+    },
+  });
+  const questionCards = useMemo(() => questionCardsQuery.data ?? [], [questionCardsQuery.data]);
+  const visibleMessagesForQc = useMemo(() => messages, [messages]);
+  const questionAnchorMessageIds = useMemo(() => {
+    // Pick exactly ONE visible anchor message per turn (the last non-interim assistant message of that turn, if any)
+    // so question cards never render twice or get hidden by interim-row suppression.
+    const map = new Map<string, string>();
+    for (const m of visibleMessagesForQc) {
+      if (m.role !== 'assistant' || !m.turnId) continue;
+      const cj = (m.contentJson ?? {}) as Record<string, unknown>;
+      if (cj.interimCardsOnly === true || cj.actionNotice === true) continue;
+      map.set(m.turnId, m.id);
+    }
+    return map;
+  }, [visibleMessagesForQc]);
+  const orphanQuestionCards = useMemo(() => {
+    return questionCards.filter((qc) => !qc.turnId || !questionAnchorMessageIds.has(qc.turnId));
+  }, [questionCards, questionAnchorMessageIds]);
+
+  // Instant refresh of question cards when the agent emits question_requested / question_answered on the live stream.
+  const questionEventSignature = useMemo(() => {
+    return stream.events.filter((e) => e.type === 'question_requested' || e.type === 'question_answered').map((e) => e.id).join(',');
+  }, [stream.events]);
+  useEffect(() => {
+    if (!questionEventSignature) return;
+    void queryClient.invalidateQueries({ queryKey: ['question-cards', conversationId] });
+    void queryClient.invalidateQueries({ queryKey: ['creative-brief'] });
+  }, [questionEventSignature, conversationId, queryClient]);
   const projectIdForDismiss = projectId ?? '';
   const dismissedQuery = useQuery({
     queryKey: ['dismissed-generations', projectIdForDismiss],
@@ -872,9 +922,14 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
   }, [messages, dismissedActionIds]);
   const inlineActionIds = useMemo(() => {
     const ids = new Set<string>();
+    // Legacy frame-capture action cards are rendered inside tool trace fold, so exclude their inline card refs.
     for (const m of visibleMessages) {
       const cards = m.contentJson && Array.isArray((m.contentJson as { cards?: unknown }).cards) ? ((m.contentJson as { cards?: Array<Record<string, unknown>> }).cards ?? []) : [];
-      for (const c of cards) if (c && c.type === 'action_card' && typeof c.actionId === 'string' && !dismissedActionIds.has(c.actionId)) ids.add(c.actionId);
+      for (const c of cards) {
+        if (c && c.type === 'action_card' && typeof c.actionId === 'string' && !dismissedActionIds.has(c.actionId)) {
+          ids.add(c.actionId);
+        }
+      }
     }
     return ids;
   }, [visibleMessages, dismissedActionIds]);
@@ -1148,13 +1203,17 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
   }, []);
 
   // User-initiated scroll (wheel / touchmove / scrollbar drag / keyboard) updates whether we should keep following.
+  const [followBottom, setFollowBottom] = useState(true);
+
   const handleTranscriptScroll = useCallback(() => {
     const el = logRef.current;
     if (!el) return;
     // Ignore programmatic scroll events fired right after our own scrollTop assignment.
     if (Date.now() < programmaticScrollUntilRef.current && Date.now() > userScrollIntentUntilRef.current) return;
     const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
-    scrollStateRef.current = applyUserScroll(scrollStateRef.current, dist);
+    const next = applyUserScroll(scrollStateRef.current, dist, { fromUserIntent: true });
+    scrollStateRef.current = next;
+    setFollowBottom(next.pinnedToBottom);
   }, []);
 
   // Whenever conversation changes OR this ChatPanel mounts (e.g. switching back from 编剧/资产/视频制作 tabs),
@@ -1185,6 +1244,7 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
   useEffect(() => {
     if (messagesLoading) return;
     scrollStateRef.current = { pinnedToBottom: true, settlingInitial: true, settleUntilMs: Date.now() + 1800 };
+    setFollowBottom(true);
     scrollToBottomNow(false);
     const raf = window.requestAnimationFrame(() => scrollToBottomNow(false));
     const t = window.setTimeout(() => { if (scrollStateRef.current.pinnedToBottom) scrollToBottomNow(false); }, 120);
@@ -1202,14 +1262,14 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
     if (!el) return;
     const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
     const now = Date.now();
-    // A brand-new user message appended (lastMsgId changed to a newer one) always scrolls to bottom.
-    const prevLastMsgId = lastMsgIdRef.current;
+    // Only follow new messages when the user is pinned to bottom (never yank up scrolled-up readers).
+    const lastMsg = messages[messages.length - 1];
+    const isOwnMessage = lastMsg?.id !== lastMsgIdRef.current && lastMsg?.role === 'user';
     lastMsgIdRef.current = lastMsgId;
-    const lastMessageAppended = prevLastMsgId !== '' && lastMsgId !== '' && prevLastMsgId !== lastMsgId;
-    if (shouldStickToBottom(scrollStateRef.current, dist, now) || (lastMessageAppended && dist < 900)) {
+    if (shouldAutoScrollForNewMessage(scrollStateRef.current, isOwnMessage, dist) || shouldStickToBottom(scrollStateRef.current, dist, now)) {
       scrollToBottomNow(false);
     }
-    }, [messages.length, lastMsgId, streamedLen, reasoningLen, toolCount, orphanPending.length, scrollToBottomNow]);
+    }, [messages.length, lastMsgId, streamedLen, reasoningLen, toolCount, orphanPending.length, questionCards.length, orphanQuestionCards.length, scrollToBottomNow]);
 
   // ResizeObserver keeps transcript pinned to bottom when late images/video/cards expand its height,
   // or when the container itself resizes (window resize, sidebar collapse/expand, docs drawer open/close).
@@ -1243,11 +1303,16 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
       if (ev && ev.type === 'wheel') {
         const dy = (ev as WheelEvent).deltaY;
         if (dy < 0) {
-          scrollStateRef.current = applyUserScroll({ ...scrollStateRef.current, settlingInitial: false, settleUntilMs: 0 }, Math.max(dist + 20, 120));
+          // Any upward wheel intent immediately releases bottom lock so incoming tool cards never pull user back.
+          scrollStateRef.current = { pinnedToBottom: false, settlingInitial: false, settleUntilMs: 0 };
+          setFollowBottom(false);
           return;
         }
       }
-      if (dist > 80) scrollStateRef.current = applyUserScroll({ ...scrollStateRef.current, settlingInitial: false, settleUntilMs: 0 }, dist);
+      if (dist > 80) {
+        scrollStateRef.current = applyUserScroll({ ...scrollStateRef.current, settlingInitial: false, settleUntilMs: 0 }, dist, { fromUserIntent: true });
+        setFollowBottom(scrollStateRef.current.pinnedToBottom);
+      }
     };
     const onLoadCapture = (ev: Event): void => {
       const t = ev.target as HTMLElement | null;
@@ -1408,7 +1473,7 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
               : buildTurnTraceFromEvents(t.id, stream.events, false);
             return (
               <div key={'terminal-block-' + suffix} className="cp-terminal-block">
-                <TurnTraceDisclosure trace={tTrace} turn={t} compact={compact} />
+                <TurnTraceDisclosure trace={tTrace} turn={t} compact={compact} projectId={projectId} />
                 {partialMsg && partialMsg.content.trim() ? (
                   <article className="cp-assistant-body is-partial">
                     <Markdown content={partialMsg.content} />
@@ -1485,10 +1550,15 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
             const persistedTrace = buildTurnTraceFromMessage(message, turn);
             nodes.push(
               <div key={message.id} className="cp-turn cp-msg-wrap assistant" data-message-id={message.id}>
-                <TurnTraceDisclosure trace={persistedTrace} turn={turn ?? null} compact={compact} />
+                <TurnTraceDisclosure trace={persistedTrace} turn={turn ?? null} compact={compact} projectId={projectId} />
                 <article className={'cp-assistant-body' + (partialFlag ? ' is-partial' : '') + (cards.length > 0 ? ' has-cards' : '')}>
                   {message.content.trim() ? <Markdown content={message.content} /> : null}
                   {partialFlag ? <div className="cp-partial-note">部分输出（本轮未完整结束）</div> : null}
+                  {message.turnId && questionAnchorMessageIds.get(message.turnId) === message.id
+                    ? questionCards.filter((qc) => qc.turnId === message.turnId).map((qc) => (
+                        projectId ? <QuestionCard key={'qc-' + qc.id} card={qc} projectId={projectId} conversationId={conversationId} compact={compact} /> : null
+                      ))
+                    : null}
                   {cards.length > 0 ? (
                     <div className="cp-msg-cards">
                       {cards.map((c, idx) => {
@@ -1499,6 +1569,8 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
                           return <ScreenplayFlowCard key={message.id + '-sf-' + idx} card={c} projectId={projectId} onOpenPanel={onOpenPanel} onQuickPrompt={submitDraft} busy={closed || activeTurn} />;
                         }
                         if (c.type === 'action_card' && typeof c.actionId === 'string') {
+                          const act = actionsById.get(c.actionId);
+                          if (act && isInlineTraceTool(act.toolName)) return null;
                           return renderActionCardOnce(c.actionId, message.id + '-' + idx);
                         }
                         return null;
@@ -1536,12 +1608,21 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
         {/* Live / seamless-settle bridge: keeps streaming text mounted until persisted message arrives, without re-showing Stop. */}
         {bridgeTurnId && bridgeTrace && bridgeHasVisibleContent && !persistedAssistantForBridge && (!activeTurn || bridgeTurnId === activeTurnId) ? (
           <div className="cp-turn cp-live-turn" data-testid="live-turn" data-turn-id={bridgeTurnId ?? undefined}>
-            <TurnTraceDisclosure trace={bridgeTrace} turn={bridgeTurn} compact={compact} />
+            <TurnTraceDisclosure trace={bridgeTrace} turn={bridgeTurn} compact={compact} projectId={projectId} />
             {bridgeTrace.streamedText.length > 0 ? (
               <article className={'cp-assistant-body cp-live-body' + (bridgeTrace.isActive ? ' is-streaming' : '')}>
                 <Markdown content={bridgeTrace.streamedText} />
               </article>
             ) : null}
+          </div>
+        ) : null}
+
+        {/* Question cards whose turn has not produced an assistant message yet (or no turnId) */}
+        {orphanQuestionCards.length > 0 && projectId ? (
+          <div className="cp-confirm-list" data-testid="orphan-question-cards">
+            {orphanQuestionCards.map((qc) => (
+              <QuestionCard key={'qc-orph-' + qc.id} card={qc} projectId={projectId} conversationId={conversationId} compact={compact} />
+            ))}
           </div>
         ) : null}
 
@@ -1559,6 +1640,19 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
         {blockedEvent ? <p className="error cp-inline-error" role="alert">{String((blockedEvent.payload as { message?: unknown }).message ?? '本轮被拒绝')}</p> : null}
         {turnError === null ? null : <p className="error cp-inline-error" role="alert">{turnError}</p>}
       </div>
+
+      {!followBottom ? (
+        <button
+          type="button"
+          className="flat cp-scroll-bottom-btn"
+          data-testid="chat-jump-bottom-btn"
+          onClick={() => {
+            scrollStateRef.current = { pinnedToBottom: true, settlingInitial: true, settleUntilMs: Date.now() + 800 };
+            setFollowBottom(true);
+            scrollToBottomNow(true);
+          }}
+        >↓ 回到底部查看最新回复</button>
+      ) : null}
 
       <form
         className="composer cp-composer"

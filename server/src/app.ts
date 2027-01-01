@@ -9,7 +9,7 @@ import { ApiError, errorBody, statusFor } from './errors.js';
 import { DomainError } from './domain/errors.js';
 import { REDACT_PATHS, scrub, scrubText } from './logging.js';
 import { buildOpenApi } from './openapi.js';
-import { registerAssetGovernanceRoutes, registerBudgetRoutes, registerChannelRoutes, registerContentRoutes, registerContinuityRoutes, registerConversationRoutes, registerEgressRoutes, registerIdentityRoutes, registerImageGenerationRoutes, registerJobRoutes, registerVideoWorkspaceRoutes, registerPairingRoutes, registerVendorContractRoutes, registerVideoRoutes, registerMediaRoutes, registerProjectRoutes, registerSkillRoutes, registerShotAdoptionRoutes, registerCutTimelineRoutes, registerRenderRoutes, registerReviewRoutes, registerSyncOverviewRoutes, registerOperationsRoutes, type OperationsRouteOptions } from './routes/index.js';
+import { registerAssetGovernanceRoutes, registerBudgetRoutes, registerChannelRoutes, registerContentRoutes, registerContinuityRoutes, registerConversationRoutes, registerEgressRoutes, registerIdentityRoutes, registerImageGenerationRoutes, registerJobRoutes, registerVideoWorkspaceRoutes, registerPairingRoutes, registerVendorContractRoutes, registerVideoRoutes, registerMediaRoutes, registerProjectRoutes, registerProjectBriefRoutes, registerSkillRoutes, registerShotAdoptionRoutes, registerCutTimelineRoutes, registerRenderRoutes, registerReviewRoutes, registerSyncOverviewRoutes, registerOperationsRoutes, type OperationsRouteOptions } from './routes/index.js';
 import { registerAuthHook } from './auth.js';
 import { registerDesktopCors } from './desktop-cors.js';
 import type { StreamFn } from '@earendil-works/pi-agent-core';
@@ -175,6 +175,10 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     const opsMediaDir = options.ops?.mediaStorageDir ?? (typeof (options.mediaStore as unknown as { rootDir?: unknown } | undefined)?.rootDir === 'string' ? (options.mediaStore as unknown as { rootDir: string }).rootDir : null);
     registerOperationsRoutes(app, options.database, { ...(options.ops ?? {}), mediaStorageDir: opsMediaDir });
     registerConversationRoutes(app, options.database, secretBox, {
+      ...(options.planningStreamFn === undefined ? {} : { planningStreamFn: options.planningStreamFn }),
+      ...(options.mediaStore === undefined ? {} : { mediaStore: options.mediaStore }),
+    });
+    registerProjectBriefRoutes(app, options.database, secretBox, {
       ...(options.planningStreamFn === undefined ? {} : { planningStreamFn: options.planningStreamFn }),
       ...(options.mediaStore === undefined ? {} : { mediaStore: options.mediaStore }),
     });

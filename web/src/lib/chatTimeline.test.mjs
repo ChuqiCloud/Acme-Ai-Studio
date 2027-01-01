@@ -4,6 +4,26 @@ import { buildTurnTraceFromEvents, buildTurnTraceFromMessage, summarizeTurnTrace
 
 const ev = (seq, turnId, type, payload = {}, ms = seq * 1000) => ({ id: 'e' + seq, conversationId: 'c1', turnId, seq, type, payload, createdAt: new Date(Date.UTC(2027, 0, 1, 0, 0, 0) + ms).toISOString() });
 
+test('capture_video_frame frame fileId resolves from tool_result detail, summary JSON, and truncated legacy summary', () => {
+  const fid = '123e4567-e89b-12d3-a456-426614174000';
+  const live = buildTurnTraceFromEvents('t1', [
+    ev(1, 't1', 'tool_call', { toolCallId: 'tc1', toolName: 'capture_video_frame', label: '视频某帧截图（本地 ffmpeg）' }, 100),
+    ev(2, 't1', 'tool_result', { toolCallId: 'tc1', toolName: 'capture_video_frame', isError: false, summary: '{"fileId":"' + fid + '"}', detail: { fileId: fid, timestampSeconds: 2.5 } }, 200),
+  ], false);
+  assert.equal(live.tools[0].detail?.fileId, fid);
+  assert.equal(live.tools[0].detail?.timestampSeconds, 2.5);
+
+  const persistedDetail = buildTurnTraceFromMessage({
+    id: 'm1', turnId: 't1', contentJson: { toolTrace: [{ id: 'tc1', toolName: 'capture_video_frame', label: '抽帧', isError: false, summary: '', detail: { fileId: fid, timestampSeconds: 2.5 } }] },
+  }, undefined);
+  assert.equal(persistedDetail.tools[0].detail?.fileId, fid);
+
+  const legacyTruncated = buildTurnTraceFromMessage({
+    id: 'm2', turnId: 't1', contentJson: { toolTrace: [{ id: 'tc2', toolName: 'capture_video_frame', label: '抽帧', isError: false, summary: '{"message":"已截取画面...","fileId":"' + fid + '","extra":"' + 'x'.repeat(900) }] },
+  }, undefined);
+  assert.equal(legacyTruncated.tools[0].detail?.fileId, fid);
+});
+
 test('live trace: thinking -> tool_call -> tool_result -> thinking -> text_delta -> turn_completed collapses cleanly', () => {
   const events = [
     ev(1, 't1', 'turn_started', {}, 0),

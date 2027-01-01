@@ -4,8 +4,16 @@ export const GENERATION_TERMINAL_STATUSES = ['succeeded', 'failed', 'partial', '
 
 /** Tools whose confirmation/action cards track a background media generation or local video task. */
 export const GENERATION_TRACKING_TOOLS: ReadonlySet<string> = new Set([
-  'generate_image', 'generate_video', 'edit_video', 'concat_videos', 'capture_video_frame', 'start_render_export',
+  'generate_image', 'generate_video', 'edit_video', 'concat_videos', 'start_render_export',
 ]);
+
+/**
+ * Frame capture is a synchronous tool, NOT a background generation job: its image belongs inside the
+ * collapsible tool-trace row (like other tools), never as a standalone full-width card in the chat flow.
+ */
+export function isInlineTraceTool(toolName: string): boolean {
+  return toolName === 'capture_video_frame';
+}
 
 export interface ActionCardLike {
   status: string;
@@ -63,6 +71,7 @@ export function selectVisibleOrphanActions<T extends ActionCardLike & { id: stri
 ): T[] {
   const out: T[] = [];
   for (const a of actions) {
+    if (isInlineTraceTool(a.toolName)) continue; // frame captures live inside the tool trace fold, never as orphan cards
     if (inlineActionIds.has(a.id) || dismissedActionIds.has(a.id)) continue;
     if (a.status === 'pending' || a.status === 'executing') { out.push(a); continue; }
     // Never hide non-config background generation cards that failed to attach to a message

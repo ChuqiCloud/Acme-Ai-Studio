@@ -156,13 +156,15 @@ export interface ConversationRouteOptions {
   mediaStore?: import('../media/store.js').MediaStore;
 }
 
-export function registerConversationRoutes(app: FastifyInstance, database: Database, box: SecretBox, options: ConversationRouteOptions = {}): void {
-  const startTurnInBackground = async (
-    turn: import('../domain/conversations.js').TurnRecord,
-    conv: import('../domain/conversations.js').ConversationRecord,
-    actor: import('../domain/identity.js').Actor,
-    conversationId: string,
-  ): Promise<{ responseTurn: import('../domain/conversations.js').TurnRecord; conversation: import('../domain/conversations.js').ConversationRecord }> => {
+export async function startConversationTurnInBackground(
+  database: Database,
+  box: SecretBox,
+  options: ConversationRouteOptions,
+  turn: import('../domain/conversations.js').TurnRecord,
+  conv: import('../domain/conversations.js').ConversationRecord,
+  actor: import('../domain/identity.js').Actor,
+  conversationId: string,
+): Promise<{ responseTurn: import('../domain/conversations.js').TurnRecord; conversation: import('../domain/conversations.js').ConversationRecord }> {
     const failBlocked = async (reason: string, message: string): Promise<never> => {
       const failed = await failTurn(database, turn.id, { errorCode: reason, errorMessage: message });
       await appendEvent(database, { conversationId, turnId: turn.id, type: 'planning_blocked', payload: { turnId: turn.id, reason, message } });
@@ -245,8 +247,16 @@ export function registerConversationRoutes(app: FastifyInstance, database: Datab
         activeTurnAborts.delete(turn.id);
       }
     })();
-    return { responseTurn: { ...turn, status: 'running' as const }, conversation: conv };
-  };
+  return { responseTurn: { ...turn, status: 'running' as const }, conversation: conv };
+}
+
+export function registerConversationRoutes(app: FastifyInstance, database: Database, box: SecretBox, options: ConversationRouteOptions = {}): void {
+  const startTurnInBackground = (
+    turn: import('../domain/conversations.js').TurnRecord,
+    conv: import('../domain/conversations.js').ConversationRecord,
+    actor: import('../domain/identity.js').Actor,
+    conversationId: string,
+  ) => startConversationTurnInBackground(database, box, options, turn, conv, actor, conversationId);
 
   // ---- project-scoped conversation list/create ----
   app.get('/v1/projects/:projectId/conversations', async (request) => {

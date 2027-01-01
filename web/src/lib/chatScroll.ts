@@ -27,13 +27,27 @@ export function createInitialScrollState(nowMs: number, settleMs = 1500): Scroll
   return { pinnedToBottom: true, settlingInitial: true, settleUntilMs: nowMs + settleMs };
 }
 
+export const REPIN_THRESHOLD_PX = 40;
+
 /** User scrolled (wheel/touch/keyboard or scrollbar): update pinnedToBottom based on current position. */
-export function applyUserScroll(state: ScrollFollowState, distancePx: number): ScrollFollowState {
-  const pinned = distancePx <= BOTTOM_THRESHOLD_PX;
+export function applyUserScroll(state: ScrollFollowState, distancePx: number, opts?: { fromUserIntent?: boolean }): ScrollFollowState {
+  // Unpin aggressively when scrolling up away from bottom, re-pin only when genuinely near the bottom (<=40px).
+  // For programmatic-driven scroll events outside user intent, do not re-pin beyond what pinnedToBottom already allows.
+  const pinned = state.pinnedToBottom
+    ? (opts?.fromUserIntent ? distancePx <= BOTTOM_THRESHOLD_PX : distancePx <= REPIN_THRESHOLD_PX)
+    : (opts?.fromUserIntent !== false && distancePx <= REPIN_THRESHOLD_PX);
   return { ...state, pinnedToBottom: pinned, settlingInitial: pinned ? state.settlingInitial : false, settleUntilMs: pinned ? state.settleUntilMs : 0 };
 }
 
 export function shouldStickToBottom(state: ScrollFollowState, distancePx: number, nowMs: number): boolean {
-  if (state.settlingInitial && nowMs <= state.settleUntilMs) return distancePx < 2000 || state.pinnedToBottom;
-  return state.pinnedToBottom || distancePx <= BOTTOM_THRESHOLD_PX;
+  // Once user scrolls away (pinnedToBottom=false), NEVER force-scroll them back while they read history.
+  if (!state.pinnedToBottom) return false;
+  if (state.settlingInitial && nowMs <= state.settleUntilMs) return true;
+  return distancePx <= BOTTOM_THRESHOLD_PX;
+}
+
+/** Decide whether a newly appended message should auto-scroll to bottom: only if user is following or it is the user's own message. */
+export function shouldAutoScrollForNewMessage(state: ScrollFollowState, isOwnMessage: boolean, distancePx: number): boolean {
+  if (isOwnMessage) return true;
+  return state.pinnedToBottom && distancePx <= BOTTOM_THRESHOLD_PX;
 }

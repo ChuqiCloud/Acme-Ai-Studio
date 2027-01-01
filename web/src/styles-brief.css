@@ -1,0 +1,72 @@
+.pb-wrap { padding: 20px 24px 40px; max-width: 1180px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+.pb-hero { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; padding: 20px 22px; border: 1px solid var(--border, #263142); border-radius: 12px; background: linear-gradient(135deg, rgba(56,110,255,0.10), rgba(139,92,246,0.06)); }
+.pb-hero-text h2 { margin: 0 0 6px; font-size: 20px; }
+.pb-hero-text h2 small { font-size: 13px; font-weight: 400; color: var(--muted, #8b95a5); margin-left: 10px; }
+.pb-hero-text p { margin: 0; font-size: 13px; color: var(--muted, #9aa4b2); line-height: 1.6; max-width: 720px; }
+.pb-hero-actions { display: flex; gap: 10px; flex-shrink: 0; }
+.pb-ai-btn { white-space: nowrap; }
+.pb-msg { padding: 10px 14px; border-radius: 8px; background: rgba(46, 204, 113, 0.12); color: #4ade80; font-size: 13px; }
+.pb-section { border: 1px solid var(--border, #232d3d); border-radius: 10px; padding: 16px 18px; background: var(--panel, #141a23); }
+.pb-sec-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.pb-sec-head h3 { margin: 0; font-size: 15px; }
+.pb-score-chip { font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border, #2a3648); }
+.pb-score-chip.score-high { color: #4ade80; border-color: rgba(74,222,128,0.35); background: rgba(74,222,128,0.08); }
+.pb-score-chip.score-mid { color: #facc15; border-color: rgba(250,204,21,0.3); background: rgba(250,204,21,0.06); }
+.pb-score-chip.score-low { color: #94a3b8; }
+.pb-cats { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 10px; }
+.pb-cat { display: flex; flex-direction: column; align-items: flex-start; text-align: left; padding: 12px 14px; border-radius: 9px; border: 1px solid var(--border, #2a3648); background: rgba(255,255,255,0.02); cursor: pointer; transition: border-color .15s, background .15s; }
+.pb-cat:hover { border-color: #4f7cff; }
+.pb-cat.is-active { border-color: #4f7cff; background: rgba(79,124,255,0.14); box-shadow: 0 0 0 1px rgba(79,124,255,0.4) inset; }
+.pb-cat b { font-size: 14px; margin-bottom: 3px; }
+.pb-cat span { font-size: 12px; color: var(--muted, #9aa4b2); }
+.pb-cat small { font-size: 11px; color: #7ea2ff; margin-top: 6px; }
+.pb-missing-hint { margin: 12px 0 0; font-size: 12px; color: #facc15; }
+.pb-missing-hint.is-ok { color: #4ade80; }
+.pb-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; }
+.pb-field { display: flex; flex-direction: column; gap: 6px; }
+.pb-field.is-wide { grid-column: 1 / -1; }
+.pb-field > span { font-size: 12.5px; color: var(--muted, #b5becb); }
+.pb-field input, .pb-field textarea, .pb-field select { width: 100%; box-sizing: border-box; font: inherit; font-size: 13px; }
+.pb-bottom-actions { display: flex; justify-content: flex-end; }
+
+/* Chat interactive option question card */
+.bq-card { margin: 8px 0; padding: 14px 16px; border: 1px solid rgba(98, 141, 255, 0.35); border-radius: 12px; background: linear-gradient(180deg, rgba(56,102,255,0.08), rgba(20,26,35,0.9)); max-width: 780px; }
+.bq-card.is-compact { max-width: 100%; margin: 6px 0; }
+.bq-card.is-settled { background: rgba(255,255,255,0.02); border-color: var(--border, #263142); padding: 10px 14px; opacity: 0.92; }
+.bq-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.bq-spark { color: #7ea2ff; font-size: 15px; }
+.bq-badge { font-size: 11.5px; padding: 2px 8px; border-radius: 999px; background: rgba(74,222,128,0.14); color: #4ade80; }
+.bq-card.is-skipped .bq-badge { background: rgba(148,163,184,0.14); color: #94a3b8; }
+.bq-title { font-size: 14.5px; }
+.bq-tag { margin-left: auto; font-size: 11.5px; color: var(--muted, #8b95a5); }
+.bq-context { margin: 0 0 12px; font-size: 12.5px; color: var(--muted, #b0bac8); line-height: 1.55; }
+.bq-questions { display: flex; flex-direction: column; gap: 14px; }
+.bq-q { display: flex; flex-direction: column; gap: 8px; }
+.bq-q-title { display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 500; }
+.bq-q-no { display: inline-flex; width: 20px; height: 20px; align-items: center; justify-content: center; border-radius: 50%; background: rgba(126,162,255,0.16); color: #93b4ff; font-size: 11.5px; font-weight: 600; }
+.bq-q-mode { margin-left: auto; font-size: 11px; color: var(--muted, #8b95a5); font-weight: 400; }
+.bq-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+.bq-opt { text-align: left; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--border, #2a3648); background: rgba(255,255,255,0.025); cursor: pointer; display: flex; flex-direction: column; gap: 4px; transition: all .14s; }
+.bq-opt:hover { border-color: #5b86ff; background: rgba(79,124,255,0.07); }
+.bq-opt.is-active { border-color: #4f7cff; background: rgba(79,124,255,0.18); box-shadow: 0 0 0 1px rgba(79,124,255,0.35) inset; }
+.bq-opt.is-rec:not(.is-active) { border-color: rgba(79,124,255,0.4); }
+.bq-opt-top { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.bq-check { font-size: 12px; color: #93b4ff; width: 14px; text-align: center; }
+.bq-opt-label { font-size: 12.5px; line-height: 1.4; }
+.bq-rec-badge { margin-left: auto; font-size: 10px; color: #93b4ff; background: rgba(126,162,255,0.14); border-radius: 4px; padding: 1px 5px; }
+.bq-opt-desc { font-size: 11.5px; color: var(--muted, #9aa4b2); line-height: 1.4; padding-left: 21px; }
+.bq-custom-input { width: 100%; box-sizing: border-box; font-size: 12.5px; padding: 7px 10px; border-radius: 7px; }
+.bq-actions { display: flex; align-items: center; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
+.bq-submit { padding: 8px 16px; font-size: 13px; }
+.bq-skip { font-size: 12.5px; color: var(--muted, #a3adbd); }
+.bq-msg { margin-top: 10px; font-size: 12px; color: #4ade80; }
+.bq-msg.is-err { color: #f87171; }
+.bq-settled-summary { font-size: 12.5px; color: var(--muted, #a8b2c1); line-height: 1.55; }
+
+/* Frame capture image inside tool trace fold */
+.cp-trace-frame-thumb { margin-top: 8px; max-width: 360px; border-radius: 8px; overflow: hidden; border: 1px solid var(--border, #263142); background: #0d1117; }
+.cp-trace-frame-thumb img, .cp-trace-frame-thumb .media-view { display: block; width: 100%; height: auto; max-height: 320px; object-fit: contain; }
+.cp-trace-frame-meta { font-size: 11px; color: var(--muted, #8b95a5); padding: 4px 8px; }
+.cp-chat { position: relative; }
+.cp-scroll-bottom-btn { position: absolute; bottom: 128px; right: 22px; z-index: 30; padding: 6px 14px; font-size: 12px; border-radius: 999px; box-shadow: 0 4px 16px rgba(0,0,0,0.35); cursor: pointer; }
+.cp-chat.is-compact .cp-scroll-bottom-btn { bottom: 96px; right: 14px; font-size: 11px; padding: 4px 10px; }

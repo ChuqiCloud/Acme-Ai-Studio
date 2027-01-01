@@ -59,6 +59,8 @@ export const CONVERSATION_EVENT_TYPES = [
   'shot_scope_updated',
   'action_requested',
   'action_decided',
+  'question_requested',
+  'question_answered',
 ] as const;
 export type ConversationEventType = (typeof CONVERSATION_EVENT_TYPES)[number];
 
@@ -1199,6 +1201,7 @@ export interface ProjectContextSnapshot {
   template: string;
   aspect: string;
   status: string;
+  projectBrief?: unknown;
   egressPolicy: string;
   policyVersion: number;
   budget: { budgetLimit: number; committed: number; held: number; spent: number; disputed: number; available: number; currency: string };
@@ -1328,12 +1331,15 @@ export async function buildProjectContextSnapshot(
     scriptExcerpt.push({ revisionId: row.revision_id, paragraphId: row.paragraph_id, index: toNumber(row.ordinal), text });
     used += text.length;
   }
+  const { getProjectCreativeBrief } = await import('./project-brief.js');
+  const briefResult = await getProjectCreativeBrief(db, input.projectId).catch(() => null);
   return {
     projectId: p.id,
     projectName: p.name,
     template: p.template,
-    aspect: p.aspect,
+    aspect: briefResult?.brief.aspect || p.aspect,
     status: p.status,
+    ...(briefResult ? { projectBrief: { ...briefResult.brief, explicit: briefResult.explicit } } : {}),
     egressPolicy: policy.egressPolicy,
     policyVersion: policy.policyVersion,
     budget: { budgetLimit, committed, held, spent, disputed, available: budgetLimit - committed, currency: currencyRow.rows[0]?.currency ?? 'CNY' },

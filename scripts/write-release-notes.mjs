@@ -14,7 +14,7 @@ export function sha256Hex(data) {
   return createHash('sha256').update(data).digest('hex');
 }
 
-export function buildReleaseNotes({ version, tag, repo, versionCode = 17, certSha256 = EXPECTED_ANDROID_CERT_SHA256 }) {
+export function buildReleaseNotes({ version, tag, repo, versionCode = 18, certSha256 = EXPECTED_ANDROID_CERT_SHA256 }) {
   const hex = certSha256.toUpperCase().replace(/[^0-9A-F]/g, '');
   const certUpper = hex.match(/.{2}/g).join(':');
   const apkName = 'AcmeAIStudio_' + version + '_android.apk';
@@ -26,6 +26,7 @@ export function buildReleaseNotes({ version, tag, repo, versionCode = 17, certSh
     '预览版发布。本 Release 由 GitHub Actions 自动构建、签名并通过证书/清单校验。',
     '',
     '### 本版本亮点',
+    '- **preview.13 新增「项目创作定位」与 AI 选项提问卡，内置片种 Skill 扩充，视频抽帧默认折叠并修复对话滚动乱跳**：① 新增「创作定位」面板（顶栏「对话」右侧）：一键选定漫剧/动态漫、真人短剧、企业宣传片、软件/App 产品宣传片、电商广告、MV/预告片等片种，管理创作目的、目标受众、投放平台、视觉画风、情绪基调、画幅、时长、节奏、核心故事/卖点、必现元素与禁忌红线；画幅修改自动同步项目默认生成比例，完善度实时评分并提示待补充项。② AI 全程感知创作定位：定位自动注入每一轮系统提示词（区分模板默认预设与用户已确认定位），新增 get_project_brief / update_project_brief 工具让 AI 在对话中主动读写定位；用户已说清楚的需求直接写入开干，不确定的关键方向通过 ask_user_question 工具生成可点选的交互式提问卡（支持单选/多选、推荐标记、自定义补充、「跳过，按你推荐方案」），点选提交后自动回填创作定位并自动开启新一轮继续创作（重复提交幂等保护，不会重复扣费开轮）。③ 内置 Skill 扩充 7 篇专业规范：builtin.creative-brief（创作定位共创）与漫剧、真人短剧、企业宣传片、软件/App 宣传片（强调真实 UI 截图做首帧、严禁 AI 假 UI 冒充）、电商带货广告、MV/概念预告专属规范，共 11 篇 Harness 规范可通过 read_skill_doc 与文档抽屉读取。④ 视频抽帧折叠进工具调用条：capture_video_frame 与其他工具一样默认收在对话中间的「工具调用」折叠条内，不再铺大卡片撑开消息流，历史遗留的抽帧大卡片也一并收拢；点开折叠条即可查看抽帧预览图与时间点。⑤ 对话滚动不再乱跳：向上翻阅历史时新消息、流式输出、工具卡片或图片加载完成都不会再把页面强拽到底部，右下角提供「回到底部查看最新回复」悬浮按钮，一键回到最新进度。',
     '- **preview.12 修复「设置了 16:9 却生成竖屏视频」的画幅参数传递问题**：① 根因：整条视频生成链路此前完全没有向视频上游传递结构化画幅参数 ratio，只在提示词里写了「16:9」文字，而 H3 等上游模型只识别结构化 ratio 字段、忽略提示词里的比例文字；不传 ratio 时上游默认 adaptive（自适应），因此多次出现 16:9 首帧生成出 4:7 竖屏（768×1344）的情况。② 现在画幅 ratio 贯通全链路：Agent generate_video 工具新增 ratio 枚举参数并在系统提示词与工具目录中明确「画幅必须传 ratio 参数，写在提示词里无效」；「视频制作」右侧生成面板在「时长」旁新增「画幅」下拉框（16:9 横屏 / 9:16 竖屏 / 4:3 / 3:4 / 1:1 / 21:9 / adaptive），默认自动跟随项目画幅 project.aspect；确认卡标题和摘要明确显示画幅，点「确认生成」前即可核对。③ 取值优先级：显式指定 ratio（兼容别名 aspectRatio）> 项目画幅 project.aspect > 16:9；非法画幅值在本地直接拒绝、不会发起付费上游调用。④ 视频适配器对 xai_video（Grok/TokenFree 兼容接口）发送顶层 ratio（绝不同时发送 aspect_ratio 以免触发上游比例冲突报错），并在准备请求参数时为所有旧格式任务兜底补齐 ratio；火山方舟 Ark 适配器按官方 --ratio 语法附带比例。⑤ 旧任务点击「重新生成/重试」时若原任务参数中缺少 ratio，会自动从关联卡片参数或项目画幅回填，重跑不会再变回竖屏。',
     '- **preview.11 旧任务取消/删除彻底打通 + Agent 批量读写文件、视频剪辑与视频某帧截图**：① 修复「旧任务无法取消、无法删除、切页面后正在跑的后台任务被显示成已取消」——根因是重试后的新 jobId 只存在卡片内存里、切页重挂载退回旧任务，以及取消的对话轮次未落盘生成卡片导致后台任务隐身；现在卡片 ID 实时持久化回服务端，对话轮被取消/失败时已提交的生成卡片也会立即保留在对话中，并明确提示「本轮对话回复已停止（已提交的后台任务仍在下方继续运行）」；所有确认单在 pending/executing 状态均可取消，取消已提交任务的确认单会同步取消底层真实后台任务，删除记录会先自动取消仍在运行的后台任务再隐藏卡片（不破坏账务审计、不删除已生成的媒体文件）；「视频制作」页取消也统一走强制取消，任何状态都能立即停。② 新增 read_project_files / write_project_files 批量读写文件工具（单次最多 32 个文件、总字节限额、逐项错误隔离、严格目录越界与符号链接防护）。③ 新增纯本地 FFmpeg 视频处理能力（不消耗任何模型生成额度）：capture_video_frame 在指定秒数截取视频画面入媒体库并直接显示在对话卡片中，返回的 mediaObjectId 可立即作为参考图或视频首帧继续生成；edit_video 支持裁剪时间段、多段保留去废片、调速（声音同步变速）、消音、改画幅与字幕烧录；concat_videos 支持把 2~30 段视频片段按顺序拼接成一个 MP4；剪辑与拼接均为后台任务，卡片实时显示进度、完成自动播放、可随时取消；同时修复了粗剪导出 MP4 未读取内置 ffmpeg 路径的问题。',
     '- **preview.10 对话落底、后台生成可视可控、附件粘贴与目录/网页工具大升级**：① 对话切换页面或会话后默认直接定位到最新消息底部，向上翻阅历史不被强制拽回；② 后台生图/生视频拆分为独立轮询通道与并发提交通道（上游画好秒级加载，慢生图提交不再阻塞已出图轮询），对话卡片实时显示协议、进度、错误码与上游真实报错原因，并提供立即生效的「取消生成」与「重新生成」（覆盖视频与 acceptance_unknown 提交异常，后者不再伪装成运行中）；Agent 也可通过 list_generations / check_generation_status / cancel_generation 查看真实报错与取消；③ 修复「火山方舟·视频」等 TokenFree 渠道被误配为 ark_video 打到 /api/v3 返回 403「当前服务拥挤」的问题——添加渠道支持手动选择接口类型、添加模型支持手动选用途类型，自动迁移把非火山官方域名配错渠道自愈为 xai_video 并停用 h3/seedance 上误开的文本对话能力；④ 输入框支持直接粘贴图片和文件（或点回形针选择），输入框上方显示缩略图预览，随消息发送并在对话气泡展示；视觉模型直接看图，纯文本模型自动获得 mediaObjectId 作为参考图/视频首帧；⑤ 项目支持绑定本地授权目录（新建项目须先选目录路径），Agent 可在授权目录内列目录、读文件、写文件、搜文件（严防越界与符号链接逃逸），新增免费免配置 Bing 网页搜索 web_search 与网页查看 web_fetch 工具。',
@@ -102,7 +103,7 @@ if (process.argv[1] && process.argv[1].endsWith('write-release-notes.mjs')) {
     process.exit(1);
   }
   const appJson = JSON.parse(readFileSync(join(dirname(dirname(fileURLToPath(import.meta.url))), 'mobile', 'app.json'), 'utf8'));
-  const versionCode = Number(appJson.expo?.android?.versionCode ?? 17);
+  const versionCode = Number(appJson.expo?.android?.versionCode ?? 18);
   const notes = buildReleaseNotes({ version, tag, repo, versionCode });
   writeFileSync(join(dirname(outDir), 'release-notes.md'), notes, 'utf8');
   writeSha256Sums(outDir, join(outDir, 'SHA256SUMS.txt'));

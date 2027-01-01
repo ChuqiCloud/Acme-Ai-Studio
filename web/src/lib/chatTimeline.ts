@@ -7,6 +7,8 @@ export interface ToolTraceItem {
   isError: boolean;
   summary: string;
   running: boolean;
+  /** Optional structured result attached to tool_result (e.g. capture_video_frame fileId for inline thumb inside fold). */
+  detail?: Record<string, unknown>;
 }
 
 export interface TurnTrace {
@@ -97,6 +99,15 @@ export function buildTurnTraceFromEvents(
         target.running = false;
         target.isError = Boolean(e.payload.isError);
         target.summary = String(e.payload.summary ?? '').slice(0, 600);
+        if (e.payload.detail && typeof e.payload.detail === 'object' && !Array.isArray(e.payload.detail)) {
+          target.detail = e.payload.detail as Record<string, unknown>;
+        } else if (target.toolName === 'capture_video_frame') {
+          // Fallback: extract fileId from tool result summary JSON string when backend didn't send detail.
+          try {
+            const p = JSON.parse(target.summary) as Record<string, unknown>;
+            if (typeof p.fileId === 'string') target.detail = { fileId: p.fileId, timestampSeconds: p.timestampSeconds };
+          } catch { /* ignore */ }
+        }
       }
       // After a tool result, model will think again before next action.
       lastPhase = 'thinking';
@@ -129,14 +140,29 @@ export function buildTurnTraceFromMessage(message: Message, turn: Turn | undefin
   const reasoning = typeof cj.reasoning === 'string' ? cj.reasoning : '';
   const reasoningMs = typeof cj.reasoningMs === 'number' && Number.isFinite(cj.reasoningMs) ? cj.reasoningMs : null;
   const rawTools = Array.isArray(cj.toolTrace) ? cj.toolTrace as Array<Record<string, unknown>> : [];
-  const tools: ToolTraceItem[] = rawTools.map((t, i) => ({
-    id: String(t.id ?? message.id + '-t-' + i),
-    toolName: String(t.toolName ?? 'tool'),
-    label: String(t.label ?? t.toolName ?? '工具'),
-    isError: Boolean(t.isError),
-    summary: String(t.summary ?? '').slice(0, 600),
-    running: false,
-  }));
+  const tools: ToolTraceItem[] = rawTools.map((t, i) => {
+    const toolName = String(t.toolName ?? 'tool');
+    let detail: Record<string, unknown> | undefined = (t.detail && typeof t.detail === 'object' && !Array.isArray(t.detail)) ? t.detail as Record<string, unknown> : undefined;
+    if (!detail && toolName === 'capture_video_frame' && typeof t.summary === 'string') {
+      try {
+        const p = JSON.parse(t.summary) as Record<string, unknown>;
+        if (typeof p.fileId === 'string') detail = { fileId: p.fileId, timestampSeconds: p.timestampSeconds };
+      } catch { /* summary is truncated at 600 chars — extract fileId via regex */ }
+      if (!detail) {
+        const m = String(t.summary).match(/"fileId"\s*:\s*"([0-9a-f-]{36})"/i);
+        if (m && m[1]) detail = { fileId: m[1] };
+      }
+    }
+    return {
+      id: String(t.id ?? message.id + '-t-' + i),
+      toolName,
+      label: String(t.label ?? t.toolName ?? '工具'),
+      isError: Boolean(t.isError),
+      summary: String(t.summary ?? '').slice(0, 900),
+      running: false,
+      ...(detail ? { detail } : {}),
+    };
+  });
   const createdMs = Date.parse(message.createdAt) || null;
   const startMs = turn?.startedAt ? Date.parse(turn.startedAt) : (turn?.createdAt ? Date.parse(turn.createdAt) : createdMs);
   const endMs = turn?.finishedAt ? Date.parse(turn.finishedAt) : createdMs;

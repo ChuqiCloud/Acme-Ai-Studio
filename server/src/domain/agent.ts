@@ -74,6 +74,10 @@ import {
 } from './agent-actions.js';
 import { getPlanningConfig } from './conversations.js';
 import { VIDEO_RATIOS } from './video-ratio.js';
+import {
+  getProjectCreativeBrief, saveProjectCreativeBrief, createQuestionCard, normalizeQuestionsInput,
+  computeBriefCompleteness, describeBriefForPrompt,
+} from './project-brief.js';
 import type { SecretBox } from '../secrets.js';
 import {
   readAgentSelfConfig, describeSelfIdentityForPrompt, buildHarnessCapabilitySummary,
@@ -149,6 +153,9 @@ export const PLANNING_TOOL_NAMES = [
   'concat_videos',
   'create_project',
   'list_generations',
+  'get_project_brief',
+  'update_project_brief',
+  'ask_user_question',
   'cancel_generation',
   'delete_generation_records',
 ] as const;
@@ -520,7 +527,18 @@ export function buildPlanningSystemPrompt(
 ): string {
   const contextJson = JSON.stringify(snapshot).slice(0, Math.max(256, limits.maxContextChars));
   const autoApprove = options.autoApprovePaid === true;
+  const briefRec = (snapshot && typeof snapshot === 'object' && snapshot.projectBrief && typeof snapshot.projectBrief === 'object' && !Array.isArray(snapshot.projectBrief))
+    ? snapshot.projectBrief as Record<string, unknown>
+    : null;
+  const briefObj = briefRec ? briefRec as unknown as import('./project-brief.js').ProjectCreativeBrief : null;
+  const briefExplicit = briefRec ? briefRec.explicit !== false : false;
+  const projectAspect = (snapshot && typeof snapshot.aspect === 'string' && snapshot.aspect) ? snapshot.aspect : '16:9';
+  const briefPrompt = describeBriefForPrompt(briefObj, projectAspect, briefExplicit);
   return [
+    briefPrompt,
+    '- 需求共创与提问卡规则：当你需要向用户确认方向/风格/受众/平台/时长等选择时，优先调用 ask_user_question 生成可点选的选项提问卡（2~6 个具体选项，推荐项标 recommended:true，尽量设 field 映射到定位字段），提问后用一两句话温和地请用户点选选项，本轮回复即可结束等待用户选择，绝不要自己替用户回答刚提出的问题！用户提交选项卡后系统会自动带着答案开启新一轮并回填定位。用户说「按你推荐方案」时直接用专业默认推进。',
+    '- 定位与 Skill 联动：开始写剧本/拆镜/出图前，如果项目定位已明确（或未明确的已用提问卡确认过），先 read_skill_doc 读对应片种规范（漫剧 builtin.genre-comic-drama、真人短剧 builtin.genre-live-drama、企业宣传片 builtin.genre-corporate-film、软件宣传片 builtin.genre-product-promo、电商广告 builtin.genre-ecommerce-ad、MV/预告 builtin.genre-mv-trailer、定位共创 builtin.creative-brief）。',
+
     ...(options.selfIdentity ? [options.selfIdentity] : []),
     ...(options.capabilitySummary ? [options.capabilitySummary] : []),
     '你是 Acme AI Studio 的全流程创作导演 Agent，帮助用户在一个项目里完成「创意/剧本 → 拆镜分镜 → 角色与场景设定 → 生图/生视频 → 审片与进度追踪」的全流程工作。',
@@ -539,6 +557,13 @@ export function buildPlanningSystemPrompt(
     '  8. builtin.screenplay-flow（专业影视剧本全流程）：标准剧本段落格式（场次头/角色名：对白/△动作）、短剧节奏、拆镜检查清单、粗剪与导出衔接。',
     '  9. builtin.prompt-craft（图像与视频提示词工程）：文生图五段式、首帧生视频注意事项、镜头语言中英词典。',
     '  10. builtin.pipeline-director（多模型协作导演）：什么时候用 call_text_model 委派其他文本模型当审稿人/翻译/结构化助手，以及多模型媒体分工。',
+    '  11. builtin.creative-brief（创作定位与需求共创）：如何用提问卡（ask_user_question）高效确认片种/受众/画风/画幅并维护项目创作定位。',
+    '  12. builtin.genre-comic-drama（漫剧 / 动态漫创作规范）：立绘锁定、微动效、分格与竖屏钩子节奏。',
+    '  13. builtin.genre-live-drama（真人短剧创作规范）：真人表演、场次调度、付费卡点与投流节奏。',
+    '  14. builtin.genre-corporate-film（企业宣传片创作规范）：品牌叙事结构、实力背书、大气镜头语言与画幅规范。',
+    '  15. builtin.genre-product-promo（软件/App 产品宣传片创作规范）：痛点-功能-价值结构、真实 UI 截图做首帧（严禁假 UI 冒充）与动效包装。',
+    '  16. builtin.genre-ecommerce-ad（电商带货广告规范）：黄金前 3 秒卖点钩子、痛点种草与转化引导。',
+    '  17. builtin.genre-mv-trailer（音乐 MV / 概念预告规范）：节拍卡点、视觉母题与悬念混剪。',
     '  先读规范再按规范写提示词与参数，会比盲目调用效果好得多。遗忘工具用法时可调 list_studio_tools；首次配置渠道或做专业剧本流程前，建议先 read_skill_doc 读取上述 Harness 规范。',
     'Agent Harness 能力（类似 DeepSeek Harness 的自主扩展）：',
     '- 自我认知：你知道自己当前的大脑模型/渠道/协议/限额（见上方「当前大脑身份」），用户问起要如实回答；可调 get_agent_self_config 获取最新状态。',
@@ -1702,6 +1727,90 @@ function buildActionTools(ctx: ToolTurnContext): RawTool[] {
       }),
     },
     {
+      name: 'get_project_brief',
+      label: '读取项目创作定位与完善度',
+      description: 'Read the project creative positioning brief (片种/目的/受众/平台/画风/画幅/时长/卖点/禁忌) and completeness score plus recommended genre Skill docs. Call before planning a new creative direction.',
+      parameters: obj({}),
+      run: async () => {
+        const { brief, explicit } = await getProjectCreativeBrief(db, projectId);
+        const completeness = computeBriefCompleteness(brief);
+        return { result: { brief, explicit, completeness, recommendedSkillDocs: completeness.recommendedSkillDocs }, objectId: projectId };
+      },
+    },
+    {
+      name: 'update_project_brief',
+      label: '更新项目创作定位',
+      description: 'Write or update the project creative brief (漫剧/真人短剧/企业宣传片/软件宣传片 etc.). Use whenever user states or changes genre, purpose, audience, platform, style, aspect ratio, duration or brand requirements. Merges into existing fields by default. Syncs project aspect ratio automatically when aspect is set.',
+      parameters: obj({
+        category: opt(str({ maxLength: 40, description: 'comic_drama 漫剧 | live_drama 真人短剧 | corporate_film 企业宣传片 | product_promo 软件宣传片 | ecommerce_ad 电商广告 | mv_trailer MV/预告 | other' })),
+        subGenre: opt(str({ maxLength: 120 })), purpose: opt(str({ maxLength: 400 })),
+        targetAudience: opt(str({ maxLength: 400 })), platform: opt(str({ maxLength: 300 })),
+        visualStyle: opt(str({ maxLength: 600 })), tone: opt(str({ maxLength: 200 })),
+        aspect: opt(str({ maxLength: 20, description: '16:9 | 9:16 | 1:1 | 4:3 | 3:4 | 21:9' })),
+        durationTarget: opt(str({ maxLength: 120 })), pacing: opt(str({ maxLength: 300 })),
+        coreContent: opt(str({ maxLength: 2000 })), keyElements: opt(str({ maxLength: 1200 })),
+        constraints: opt(str({ maxLength: 1200 })), referencesNote: opt(str({ maxLength: 800 })),
+        startStage: opt(str({ maxLength: 120 })),
+      }, { open: true }),
+      run: async (args) => {
+        const { brief, completeness } = await saveProjectCreativeBrief(db, ctx.actor, projectId, args, { merge: true });
+        return { result: { updated: true, brief, completeness, message: '项目创作定位已更新（画幅 ' + brief.aspect + '，完善度 ' + completeness.score + '%），后续创作将严格对齐此定位。' }, objectId: projectId };
+      },
+    },
+    {
+      name: 'ask_user_question',
+      label: '向用户提出可点选的选项提问卡',
+      description: 'Ask the user 1-4 structured questions rendered as an interactive option card in chat (single/multi choice + optional custom text). Use this to clarify genre positioning, visual style, target audience, platform/aspect ratio, duration, or creative choices instead of plain-text questionnaires. After calling, do NOT answer your own questions: briefly tell the user to tap their choices on the card and end the turn so they can answer.',
+      parameters: obj({
+        title: opt(str({ maxLength: 200 })),
+        contextText: opt(str({ maxLength: 1000, description: 'Brief context or your preliminary analysis/recommendation shown above the questions.' })),
+        category: opt(str({ maxLength: 40 })),
+        purpose: opt(str({ maxLength: 400 })),
+        visualStyle: opt(str({ maxLength: 600 })),
+        aspect: opt(str({ maxLength: 20 })),
+        briefPatch: opt(obj({}, { open: true, description: 'Optional brief fields already decided by you that get merged into project brief immediately.' })),
+        questions: arr(obj({
+          id: opt(str({ maxLength: 40 })), question: str({ minLength: 1, maxLength: 300 }),
+          field: opt(str({ maxLength: 40, description: 'Brief field auto-filled on answer: category / purpose / targetAudience / platform / visualStyle / aspect / tone / durationTarget / pacing / startStage' })),
+          multi: opt(bool()), allowCustom: opt(bool()),
+          options: arr(obj({
+            id: opt(str({ maxLength: 40 })), label: str({ minLength: 1, maxLength: 80 }),
+            description: opt(str({ maxLength: 160 })), recommended: opt(bool()),
+          }), { minItems: 0, maxItems: 8 }),
+        }), { minItems: 1, maxItems: 4 }),
+      }),
+      run: async (args) => {
+        const questions = normalizeQuestionsInput(args.questions);
+        const rawPatch = (args.briefPatch && typeof args.briefPatch === 'object' && !Array.isArray(args.briefPatch)) ? args.briefPatch as Record<string, unknown> : {};
+        const { briefPatch: _drop, ...briefTop } = args as Record<string, unknown>;
+        void _drop;
+        // Merge briefPatch + top-level optional brief fields passed by model
+        const mergedPatch = { ...briefTop, ...rawPatch };
+        delete mergedPatch.title; delete mergedPatch.contextText; delete mergedPatch.questions;
+        if (Object.keys(mergedPatch).length > 0) {
+          await saveProjectCreativeBrief(db, ctx.actor, projectId, mergedPatch, { merge: true });
+        }
+        const card = await createQuestionCard(db, {
+          projectId, conversationId: convId, turnId: ctx.turn.id,
+          ...(typeof args.title === 'string' ? { title: args.title } : {}),
+          ...(typeof args.contextText === 'string' ? { contextText: args.contextText } : {}),
+          ...(Object.keys(rawPatch).length > 0 ? { briefPatch: rawPatch } : {}),
+          questions,
+        });
+        // createQuestionCard already appends the question_requested event to the conversation event log.
+        // Question card is stored in agent_question_card (queried by turnId) so it renders live immediately
+        // under this turn's reply and never disappears even if the rest of the turn is cancelled.
+        return {
+          result: {
+            questionId: card.id, asked: true, questionCount: card.questions.length,
+            questions: card.questions.map((q) => ({ question: q.question, options: q.options.map((o) => o.label) })),
+            message: '选项提问卡已展示在对话中（卡片也支持「跳过，按你推荐方案」）。请用一两句话告诉用户点选卡片上的选项（或跳过）并结束本轮回复，不要替用户作答；用户提交后系统会自动开启下一轮继续执行。',
+          },
+          objectId: card.id,
+        };
+      },
+    },
+    {
       name: 'get_project_workspace',
       label: '查看项目目录权限',
       description: 'Read the local workspace directory bound to this project. If null, ask the user to pick a directory on the project home / chat composer or tell you an absolute folder path.',
@@ -1819,7 +1928,7 @@ function buildActionTools(ctx: ToolTurnContext): RawTool[] {
     {
       name: 'capture_video_frame',
       label: '截取视频指定时间点的画面',
-      description: 'Capture a single frame from a video in this project at a specific timestamp (seconds, e.g. 2.5) using local ffmpeg. Saves a PNG/JPG image into the project media library and shows it directly in chat. Returns mediaObjectId and fileId that can be immediately reused as referenceMediaIds (generate_image) or firstFrameMediaId (generate_video). Free and local (no model quota used).',
+      description: 'Capture a single frame from a video in this project at a specific timestamp (seconds, e.g. 2.5) using local ffmpeg. Saves a PNG/JPG image into the project media library and shows it collapsed inside the tool-trace fold in chat (expandable by user).  Returns mediaObjectId and fileId that can be immediately reused as referenceMediaIds (generate_image) or firstFrameMediaId (generate_video). Free and local (no model quota used).',
       parameters: obj({
         mediaObjectId: opt(str({ maxLength: 120 })),
         fileId: opt(str({ maxLength: 120 })),
@@ -1837,14 +1946,14 @@ function buildActionTools(ctx: ToolTurnContext): RawTool[] {
           ...(typeof args.format === 'string' ? { format: args.format } : {}),
           ...(typeof args.name === 'string' ? { name: args.name } : {}),
         }, { ...(ctx.mediaStore ? { mediaStore: ctx.mediaStore } : {}) });
-        // Persist a completed card row so the captured image renders inline via GenerationResultView/MediaView.
-        const resObj = result as { fileId: string; timestampSeconds: number; message: string };
+        // Frame capture renders INSIDE the collapsible tool-trace row (like other tools), NOT as a
+        // standalone full-width generation card that makes the transcript jump. We still persist a
+        // record for audit/history reference, but do not push it into message cards.
         const req = await createActionRequest(db, {
           conversationId: convId, projectId, turnId: ctx.turn.id, actorUserId: ctx.actor.userId,
           toolName: 'capture_video_frame', args: { ...args },
         });
         await db.query("UPDATE agent_action_request SET status = 'executed', result_json = ?, updated_at = ? WHERE id = ?", [JSON.stringify(result), new Date().toISOString(), req.id]);
-        pushCard({ type: 'action_card', actionId: req.id, toolName: 'capture_video_frame' });
         return { result: { ...result, actionId: req.id }, objectId: req.id };
       },
     },
@@ -2332,8 +2441,8 @@ export async function runPlanningTurn(input: RunPlanningTurnInput): Promise<RunP
   let reasoningBuf = '';
   let reasoningFirstAt: number | null = null;
   let reasoningLastAt: number | null = null;
-  const toolTrace: Array<{ id: string; toolName: string; label: string; isError: boolean; summary: string }> = [];
-  const toolTraceById = new Map<string, { id: string; toolName: string; label: string; isError: boolean; summary: string }>();
+  const toolTrace: Array<{ id: string; toolName: string; label: string; isError: boolean; summary: string; detail?: Record<string, unknown> }> = [];
+  const toolTraceById = new Map<string, { id: string; toolName: string; label: string; isError: boolean; summary: string; detail?: Record<string, unknown> }>();
   const flushReasoning = async (): Promise<void> => {
     if (!reasoningBuf) return;
     const delta = reasoningBuf;
@@ -2389,8 +2498,17 @@ export async function runPlanningTurn(input: RunPlanningTurnInput): Promise<RunP
       const rawResult = (event.result as { content?: Array<{ text?: string }> } | undefined)?.content?.[0]?.text ?? '';
       const label = TOOL_NAME_LABELS[event.toolName] ?? event.toolName;
       const rec = toolTraceById.get(event.toolCallId);
-      if (rec) { rec.isError = event.isError; rec.summary = rawResult.slice(0, 600); }
-      await emit('tool_result', { turnId: turn.id, toolCallId: event.toolCallId, toolName: event.toolName, label, isError: event.isError, summary: rawResult.slice(0, 600) });
+      let detail: Record<string, unknown> | undefined;
+      if (event.toolName === 'capture_video_frame') {
+        try {
+          const parsed = JSON.parse(rawResult) as Record<string, unknown>;
+          const fid = typeof parsed.fileId === 'string' ? parsed.fileId : '';
+          const ts = typeof parsed.timestampSeconds === 'number' ? parsed.timestampSeconds : 0;
+          if (fid) detail = { fileId: fid, timestampSeconds: ts, width: parsed.width ?? null, height: parsed.height ?? null, mediaObjectId: parsed.mediaObjectId ?? null };
+        } catch { /* ignore */ }
+      }
+      if (rec) { rec.isError = event.isError; rec.summary = rawResult.slice(0, 900); if (detail) rec.detail = detail; }
+      await emit('tool_result', { turnId: turn.id, toolCallId: event.toolCallId, toolName: event.toolName, label, isError: event.isError, summary: rawResult.slice(0, 600), ...(detail ? { detail } : {}) });
       return;
     }
     if (event.type === 'message_end' && event.message.role === 'assistant') {

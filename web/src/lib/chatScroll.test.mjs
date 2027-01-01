@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { distanceFromBottom, isNearBottom, bottomScrollTop, createInitialScrollState, applyUserScroll, shouldStickToBottom } from './chatScroll.ts';
+import { distanceFromBottom, isNearBottom, bottomScrollTop, createInitialScrollState, applyUserScroll, shouldStickToBottom, shouldAutoScrollForNewMessage } from './chatScroll.ts';
 
 test('distanceFromBottom, isNearBottom and bottomScrollTop compute exact pixel positions', () => {
   assert.equal(distanceFromBottom(0, 600, 5000), 4400);
@@ -28,3 +28,23 @@ test('after settling: stays pinned when near bottom, unpins when user scrolls up
   s = applyUserScroll(s, 20);
   assert.equal(shouldStickToBottom(s, 20, 700), true);
 });
+
+test('user reading history is never yanked down by new messages, tool completions, or image expansion; re-pins only within 40px', () => {
+  let s = createInitialScrollState(1000, 5000); // even during initial settle window
+  s = applyUserScroll(s, 1500, { fromUserIntent: true });
+  assert.equal(s.pinnedToBottom, false);
+  assert.equal(s.settlingInitial, false);
+  assert.equal(shouldStickToBottom(s, 1500, 1200), false);
+  assert.equal(shouldStickToBottom(s, 1500, 9000), false, 'settle expiry irrelevant when unpinned');
+  assert.equal(shouldAutoScrollForNewMessage(s, false, 1500), false, 'incoming assistant message must not pull reader down');
+  // Hovering at 60px without explicit re-pin should not flip pinnedToBottom if unpinned and >40px
+  s = applyUserScroll(s, 60, { fromUserIntent: true });
+  assert.equal(s.pinnedToBottom, false);
+  // Scrolling back to <=40px re-engages follow
+  s = applyUserScroll(s, 25, { fromUserIntent: true });
+  assert.equal(s.pinnedToBottom, true);
+  assert.equal(shouldStickToBottom(s, 60, 9500), true);
+  // Own message sends scroll to bottom intentionally
+  assert.equal(shouldAutoScrollForNewMessage({ pinnedToBottom: false, settlingInitial: false, settleUntilMs: 0 }, true, 2000), true);
+});
+

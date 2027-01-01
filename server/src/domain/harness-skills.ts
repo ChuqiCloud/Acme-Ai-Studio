@@ -4,7 +4,7 @@
  * Why a separate in-code registry instead of skill_release rows?
  * - skill_release rows are executable batch-compilation packages: they participate in
  *   listProjectSkills / discoverSkills / compileSkillPlan and admin package lifecycle tests.
- * - These four packages are *operating manuals* for the Agent loop itself (self-configuration,
+ * - These packages (core operating manuals + genre creative positioning guides) are *operating manuals* for the Agent loop itself (self-configuration,
  *   professional screenplay pipeline, prompt craft, multi-model directing). They are read on
  *   demand via read_skill_doc and surfaced in the chat documentation drawer, and never enter
  *   batch compilation or grant tables.
@@ -26,7 +26,9 @@ export interface HarnessSkillDoc {
   instructions: string;
 }
 
-export const HARNESS_SKILLS: HarnessSkillDoc[] = [
+import { GENRE_HARNESS_SKILLS } from './genre-skills.js';
+
+const CORE_HARNESS_SKILLS: HarnessSkillDoc[] = [
   {
     packageId: 'builtin.model-ops',
     version: '1.0.0',
@@ -201,6 +203,8 @@ export const HARNESS_SKILLS: HarnessSkillDoc[] = [
     ].join('\n'),
   },
 ];
+
+export const HARNESS_SKILLS: HarnessSkillDoc[] = [...CORE_HARNESS_SKILLS, ...GENRE_HARNESS_SKILLS];
 
 export function listHarnessSkills(): HarnessSkillDoc[] {
   return HARNESS_SKILLS.map((s) => ({ ...s, tools: [...s.tools], requires: [...s.requires], provides: [...s.provides], manifest: { ...s.manifest } }));
