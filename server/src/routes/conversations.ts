@@ -154,6 +154,8 @@ function parseConfigBody(body: Record<string, unknown>): {
 export interface ConversationRouteOptions {
   /** Test hook: replaces the Pi provider stream for planning turns. */
   planningStreamFn?: import('@earendil-works/pi-agent-core').StreamFn;
+  /** Test hook: replaces the Pi provider stream for continuity QC vision calls. */
+  visionStreamFn?: (model: unknown, context: unknown, options?: unknown) => unknown;
   mediaStore?: import('../media/store.js').MediaStore;
 }
 
@@ -222,6 +224,7 @@ export async function startConversationTurnInBackground(
           ...(options.planningStreamFn === undefined ? {} : { streamFn: options.planningStreamFn }),
           secretBox: box,
           ...(options.mediaStore === undefined ? {} : { mediaStore: options.mediaStore }),
+          ...(options.visionStreamFn === undefined ? {} : { visionStreamFn: options.visionStreamFn }),
           registerAbort: (abort) => {
             activeTurnAborts.set(turn.id, abort);
             if (cancelledTurns.has(turn.id)) abort();

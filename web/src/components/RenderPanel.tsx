@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../lib/api';
 import { cutSeconds } from '../lib/timeline';
 import { renderFormatLabel, renderKindLabel, renderOutputLabel, renderReportLabel, renderReportTone, renderTimeLabel } from '../lib/render';
+import { PreExportCheckCard } from './PreExportCheckCard';
 import type { CutRevisionSummary, Render, RenderOutput, RenderSummary } from '../lib/types';
 
 /**
@@ -40,9 +41,11 @@ export interface RenderPanelProps {
   latestRevisionNo: number | null;
   /** Revision history, used to pick an older snapshot to re-export. */
   revisions: CutRevisionSummary[];
+  /** Optional cut revision currently displayed (pre-export check follows it). */
+  activeRevisionId?: string | null;
 }
 
-export function RenderPanel({ projectId, latestRevisionNo, revisions }: RenderPanelProps): JSX.Element {
+export function RenderPanel({ projectId, latestRevisionNo, revisions, activeRevisionId }: RenderPanelProps): JSX.Element {
   const queryClient = useQueryClient();
   const renders = useQuery({ queryKey: ['renders', projectId], queryFn: async () => api.renders(projectId) });
   const [format, setFormat] = useState<'mp4' | 'package'>('mp4');
@@ -155,6 +158,7 @@ export function RenderPanel({ projectId, latestRevisionNo, revisions }: RenderPa
   return (
     <section className="renderpanel" aria-label="渲染与导出">
       <header className="problockhead"><b>渲染与导出</b><small>{latestRevisionNo === null ? '尚无粗剪修订' : '当前 R' + latestRevisionNo}</small></header>
+      {latestRevisionNo !== null ? <PreExportCheckCard projectId={projectId} revisionId={activeRevisionId || revisionId || undefined} /> : null}
       <div className="renderform">
         <div className="renderrow">
           <label>格式

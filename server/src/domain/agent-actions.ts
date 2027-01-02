@@ -133,7 +133,14 @@ const EXTRA_MEMORY_CATALOG: StudioToolDoc[] = [
   { name: 'save_project_memory', title: '写入项目长期记忆', group: 'content_write', billing: 'none', description: '保存或更新项目长期记忆；用户未确认的推断标 inferred，用户拍板确认的才标 confirmed；被用户锁定的记忆不会被覆盖。', usage: '用户明确说“以后都按这个风格/记住这个设定”或确认关键世界观规则时写入。', example: '{"category":"character","key":"阿遥·服装","content":"橙色风衣是定稿标志","status":"confirmed"}' },
   { name: 'forget_project_memory', title: '删除项目记忆', group: 'content_write', billing: 'none', description: '按分类与标题删除项目记忆；锁定或已定稿的记忆默认拒绝删除。', usage: '用户明确要求遗忘某条设定时调用。', example: '{"category":"plot","key":"临时伏笔"}' },
 ];
-STUDIO_TOOL_CATALOG.push(...EXTRA_BOOKS_VOICE_CATALOG, ...EXTRA_MEMORY_CATALOG);
+const EXTRA_QC_CATALOG: StudioToolDoc[] = [
+  { name: 'inspect_shot_continuity', title: '穿帮检查：相邻镜头对比', group: 'project_read', billing: 'token', description: '对某个镜头及前后相邻镜头做穿帮检查（视觉对比 + 本地规则）：人物服装、发型、场景时间、光线、道具、画幅与剧情连续性。会消耗视觉模型 token 费用（按对话 token 预算计费）。', usage: '用户想看穿帮/连续性、或制作完成后主动质检时调用；返回 findings 列表及每条严重度与修复建议。', example: '{"shotId":"<shotId>"}' },
+  { name: 'inspect_timeline_continuity', title: '穿帮检查：整条时间线', group: 'project_read', billing: 'token', description: '对最新粗剪时间线或指定 revisionId 按顺序逐对镜头做穿帮检查。', usage: '粗剪完成后、审片前做整条时间线的连续性复查。', example: '{}' },
+  { name: 'list_continuity_findings', title: '查看穿帮问题列表', group: 'project_read', billing: 'none', description: '列出现有穿帮发现（可按 open/story_intent/ignored/repairing/resolved 与 shotId 筛选）。', usage: '查看已发现的问题、确认哪些还没处理。', example: '{"status":"open"}' },
+  { name: 'resolve_continuity_finding', title: '处理穿帮发现', group: 'content_write', billing: 'none', description: '处理一条穿帮发现：ignore 忽略 / story_intent 标记为剧情需要（写入项目剧情记忆） / resolve 已处理 / reopen 重开 / repair 生成图片修复确认卡（需用户确认费用后执行）。', usage: '用户说忽略/这是剧情需要/修复第 N 镜时调用；repair 只生成待确认卡，绝不要口头承诺已自动执行。', example: '{"findingId":"<findingId>","action":"repair"}' },
+  { name: 'pre_export_check', title: '导出前本地预检', group: 'project_read', billing: 'none', description: '对粗剪版本做导出前本地检查：缺失片段、画幅、字幕、音轨、未完成任务、阻断批注、高分穿帮、ffmpeg 可用性。', usage: '导出前或用户问“能不能导出了”时调用。', example: '{}' },
+];
+STUDIO_TOOL_CATALOG.push(...EXTRA_BOOKS_VOICE_CATALOG, ...EXTRA_MEMORY_CATALOG, ...EXTRA_QC_CATALOG);
 
 export const TOOL_NAME_LABELS: Record<string, string> = Object.fromEntries(
   STUDIO_TOOL_CATALOG.map((t) => [t.name, t.title]),

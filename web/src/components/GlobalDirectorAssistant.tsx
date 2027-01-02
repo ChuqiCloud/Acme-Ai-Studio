@@ -67,17 +67,20 @@ export function GlobalDirectorAssistant({ projectId }: { projectId: string }): J
   const conversations = useQuery({
     queryKey: ['conversations', projectId],
     queryFn: async () => api.conversations(projectId),
-    enabled: assistantOpen,
+    enabled: assistantOpen || Boolean(activeConversationId),
   });
   const convList = conversations.data?.conversations ?? [];
-  const effectiveConvId = activeConversationId && convList.some((c) => c.id === activeConversationId)
+  const convListLoaded = conversations.data !== undefined;
+  // Respect an explicitly chosen conversationId (e.g. "open QC repair card" navigation) before
+  // convList finishes loading; never clobber it with convList[0] just because the list is empty.
+  const activeInList = activeConversationId !== null && convList.some((c) => c.id === activeConversationId);
+  const effectiveConvId = activeConversationId && (!convListLoaded || activeInList)
     ? activeConversationId
     : (convList[0]?.id ?? null);
 
   useEffect(() => {
-    if (assistantOpen && effectiveConvId && effectiveConvId !== activeConversationId) {
-      setConversation(effectiveConvId);
-    }
+    if (!assistantOpen || activeConversationId !== null) return;
+    if (effectiveConvId) setConversation(effectiveConvId);
   }, [assistantOpen, effectiveConvId, activeConversationId, setConversation]);
 
   const planning = useQuery({

@@ -41,14 +41,14 @@ export function EmbeddedChat({ projectId }: { projectId: string }): JSX.Element 
   });
 
   const convList = conversations.data?.conversations ?? [];
-  const effectiveConvId = (activeConversationId && convList.some((c) => c.id === activeConversationId))
+  const convListLoaded = conversations.data !== undefined;
+  const effectiveConvId = activeConversationId && (!convListLoaded || convList.some((c) => c.id === activeConversationId))
     ? activeConversationId
     : (convList[0]?.id ?? null);
 
   useEffect(() => {
-    if (open && effectiveConvId && effectiveConvId !== activeConversationId) {
-      setConversation(effectiveConvId);
-    }
+    if (!open || activeConversationId !== null) return;
+    if (effectiveConvId) setConversation(effectiveConvId);
   }, [open, effectiveConvId, activeConversationId, setConversation]);
 
   const planning = useQuery({

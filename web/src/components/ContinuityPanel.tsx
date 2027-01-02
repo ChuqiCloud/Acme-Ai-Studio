@@ -8,6 +8,7 @@ import {
   planSummary, repairActionLabel, selectableNodeKeys, shotBindingLabel, slotLabel, versionLabel,
 } from '../lib/continuity';
 import { useStudio } from '../state/store';
+import { ContinuityQcPanel } from './ContinuityQcPanel';
 import type { Asset, ContinuitySettingCard, ImpactPreview, RepairPlan } from '../lib/types';
 
 /**
@@ -216,6 +217,8 @@ export function ContinuityPanel({ projectId }: { projectId: string }): JSX.Eleme
           <p className="muted">换造型前先看影响范围：绑定了该资产的镜头才会重做，空镜保持不变；锁定到某个造型后，改绑其他造型会被拒绝；返修只重做勾选的节点，旧剪辑照常回放。</p>
         </div>
       </header>
+
+      <ContinuityQcPanel projectId={projectId} />
 
       {notice === null ? null : (
         <p className="notice" role="status">

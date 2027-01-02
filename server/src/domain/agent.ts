@@ -4,6 +4,7 @@ import { Agent, type AgentEvent, type AgentTool, type StreamFn } from '@earendil
 import { arr, bool, int, num, obj, oneOf, opt, str } from '@earendil-works/pi-schema';
 import { buildBooksVoiceTools, runBooksVoiceTool, type BooksVoiceToolName } from './agent-books-voice-tools.js';
 import { MEMORY_TOOL_NAMES, MEMORY_TOOL_SPECS, runMemoryTool } from './agent-memory-tools.js';
+import { QC_TOOL_NAMES, QC_TOOL_SPECS, runQcTool, type QcToolName } from './agent-qc-tools.js';
 import { describeProjectMemoryForPrompt, describeWorkspaceFocusForPrompt, listProjectMemory, type WorkspaceFocus } from './project-memory.js';
 import {
   MAX_RAW_DRAFT_LENGTH,
@@ -173,6 +174,7 @@ export const PLANNING_TOOL_NAMES = [
   'bind_character_voice',
   'list_project_voices',
   ...MEMORY_TOOL_NAMES,
+  ...QC_TOOL_NAMES,
 ] as const;
 export type PlanningToolName = (typeof PLANNING_TOOL_NAMES)[number];
 
@@ -629,6 +631,8 @@ export interface ToolTurnContext {
   screenplayCard?: Record<string, unknown> | null;
   /** Media store for render exports when configured. */
   mediaStore?: import('../media/store.js').MediaStore;
+  /** Test hook: replaces the provider stream for continuity vision calls. */
+  visionStreamFn?: (model: unknown, context: unknown, options?: unknown) => unknown;
 }
 
 interface RawToolOutcome {
@@ -1391,7 +1395,20 @@ function buildExtraAgentTools(ctx: ToolTurnContext): RawTool[] {
     parameters: spec.parameters,
     run: (args: Record<string, unknown>) => runMemoryTool(spec.name, { db, actor: ctx.actor, projectId }, args),
   }));
-  return [...bookVoiceTools, ...memoryTools];
+  const qcTools: RawTool[] = QC_TOOL_SPECS.map((spec) => ({
+    name: spec.name as PlanningToolName,
+    label: spec.label,
+    description: spec.description,
+    parameters: spec.parameters,
+    run: (args: Record<string, unknown>) => runQcTool(spec.name as QcToolName, {
+      db, actor: ctx.actor, projectId,
+      focusShotId: (() => { const f = (ctx.turn.workspaceFocus ?? ctx.conversation.workspaceFocus ?? null) as { shotIds?: unknown } | null; return f && Array.isArray(f.shotIds) && typeof f.shotIds[0] === 'string' ? f.shotIds[0] : null; })(),
+      ...(ctx.secretBox ? { secretBox: ctx.secretBox } : {}),
+      ...(ctx.mediaStore ? { mediaStore: ctx.mediaStore } : {}),
+      ...(ctx.visionStreamFn ? { visionStreamFn: ctx.visionStreamFn } : {}),
+    }, args),
+  }));
+  return [...bookVoiceTools, ...memoryTools, ...qcTools];
 }
 
 function buildActionTools(ctx: ToolTurnContext): RawTool[] {
@@ -2268,6 +2285,8 @@ export interface RunPlanningTurnInput {
   secretBox?: SecretBox;
   /** Media store used for render exports when configured. */
   mediaStore?: import('../media/store.js').MediaStore;
+  /** Test hook: replaces the provider stream for continuity vision calls. */
+  visionStreamFn?: (model: unknown, context: unknown, options?: unknown) => unknown;
 }
 
 export interface RunPlanningTurnResult {
@@ -2384,6 +2403,7 @@ export async function runPlanningTurn(input: RunPlanningTurnInput): Promise<RunP
     cards: [],
     ...(input.secretBox ? { secretBox: input.secretBox } : {}),
     ...(input.mediaStore ? { mediaStore: input.mediaStore } : {}),
+    ...(input.visionStreamFn ? { visionStreamFn: input.visionStreamFn } : {}),
   };
   const tools = buildPlanningTools(toolCtx);
 

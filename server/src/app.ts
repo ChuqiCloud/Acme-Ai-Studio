@@ -9,7 +9,7 @@ import { ApiError, errorBody, statusFor } from './errors.js';
 import { DomainError } from './domain/errors.js';
 import { REDACT_PATHS, scrub, scrubText } from './logging.js';
 import { buildOpenApi } from './openapi.js';
-import { registerAssetGovernanceRoutes, registerBudgetRoutes, registerChannelRoutes, registerContentRoutes, registerContinuityRoutes, registerConversationRoutes, registerEgressRoutes, registerIdentityRoutes, registerImageGenerationRoutes, registerJobRoutes, registerVideoWorkspaceRoutes, registerPairingRoutes, registerVendorContractRoutes, registerVideoRoutes, registerMediaRoutes, registerProjectRoutes, registerProjectBriefRoutes, registerSkillRoutes, registerBookLibraryRoutes, registerWorkspaceMemoryRoutes, registerShotAdoptionRoutes, registerCutTimelineRoutes, registerRenderRoutes, registerReviewRoutes, registerSyncOverviewRoutes, registerOperationsRoutes, type OperationsRouteOptions } from './routes/index.js';
+import { registerAssetGovernanceRoutes, registerBudgetRoutes, registerChannelRoutes, registerContentRoutes, registerContinuityRoutes, registerContinuityQcRoutes, registerReviewCollabRoutes, registerConversationRoutes, registerEgressRoutes, registerIdentityRoutes, registerImageGenerationRoutes, registerJobRoutes, registerVideoWorkspaceRoutes, registerPairingRoutes, registerVendorContractRoutes, registerVideoRoutes, registerMediaRoutes, registerProjectRoutes, registerProjectBriefRoutes, registerSkillRoutes, registerBookLibraryRoutes, registerWorkspaceMemoryRoutes, registerShotAdoptionRoutes, registerCutTimelineRoutes, registerRenderRoutes, registerReviewRoutes, registerSyncOverviewRoutes, registerOperationsRoutes, type OperationsRouteOptions } from './routes/index.js';
 import { registerAuthHook } from './auth.js';
 import { registerDesktopCors } from './desktop-cors.js';
 import type { StreamFn } from '@earendil-works/pi-agent-core';
@@ -32,6 +32,8 @@ export interface AppOptions {
   logger?: boolean;
   /** Test hook: replaces the Pi provider stream for planning turns (no network). */
   planningStreamFn?: StreamFn;
+  /** Test hook: replaces the Pi provider stream for continuity QC vision calls (no network). */
+  visionStreamFn?: (model: unknown, context: unknown, options?: unknown) => unknown;
   /** P4-03 test hook: clock used by pairing code issue/claim (defaults to the wall clock). */
   clock?: () => Date;
   /** Test hook: receives every already-scrubbed log line written by the logger. */
@@ -173,11 +175,19 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     registerBookLibraryRoutes(app, options.database, options.mediaStore);
     registerWorkspaceMemoryRoutes(app, options.database);
     registerContinuityRoutes(app, options.database);
+    registerContinuityQcRoutes(app, options.database, {
+      ...(secretBox === undefined ? {} : { secretBox }),
+      ...(options.mediaStore === undefined ? {} : { mediaStore: options.mediaStore }),
+      ...(options.planningStreamFn === undefined ? {} : { planningStreamFn: options.planningStreamFn }),
+      ...(options.visionStreamFn === undefined ? {} : { visionStreamFn: options.visionStreamFn }),
+    });
+    registerReviewCollabRoutes(app, options.database);
     registerSyncOverviewRoutes(app, options.database, options.mediaStore);
     const opsMediaDir = options.ops?.mediaStorageDir ?? (typeof (options.mediaStore as unknown as { rootDir?: unknown } | undefined)?.rootDir === 'string' ? (options.mediaStore as unknown as { rootDir: string }).rootDir : null);
     registerOperationsRoutes(app, options.database, { ...(options.ops ?? {}), mediaStorageDir: opsMediaDir });
     registerConversationRoutes(app, options.database, secretBox, {
       ...(options.planningStreamFn === undefined ? {} : { planningStreamFn: options.planningStreamFn }),
+      ...(options.visionStreamFn === undefined ? {} : { visionStreamFn: options.visionStreamFn }),
       ...(options.mediaStore === undefined ? {} : { mediaStore: options.mediaStore }),
     });
     registerProjectBriefRoutes(app, options.database, secretBox, {

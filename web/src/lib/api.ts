@@ -11,6 +11,8 @@ import type {
   AgentModelCandidate, AgentActionRequest, StudioToolDoc, SkillDocItem,
   BookMeta, BookChapterMeta, BookSearchResponse, BookCharacterMiningResponse,
   VoiceProfileInfo, VoiceAnalysisResult,
+  ContinuityRun, ContinuityRunList, ContinuityFindingList, FindingActionInput, FindingActionResult, PreExportCheckReport,
+  ReviewCollabState, AnnotationResolutionRecord, AnnotationReply, RepairRequestRecord, VideoReviewPayload, CutVersionCompare,
 } from './types';
 import type { HealthLive } from './appVersion';
 
@@ -939,6 +941,64 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
     return request<MarkAllNotificationsReadResult>('/v1/notifications/read-all', { method: 'POST' });
   },
 
+  // ---------- Continuity QC (穿帮检查) ----------
+  async runContinuityCheck(projectId: string, input: Record<string, unknown>): Promise<ContinuityRun> {
+    return request<ContinuityRun>('/v1/projects/' + projectId + '/continuity/checks', { method: 'POST', body: input });
+  },
+
+  async continuityRuns(projectId: string, limit = 10): Promise<ContinuityRunList> {
+    return request<ContinuityRunList>('/v1/projects/' + projectId + '/continuity/checks' + query({ limit }));
+  },
+
+  async continuityFindings(projectId: string, filters?: { status?: string; shotId?: string; limit?: number }): Promise<ContinuityFindingList> {
+    return request<ContinuityFindingList>('/v1/projects/' + projectId + '/continuity/findings' + query({ status: filters?.status, shotId: filters?.shotId, limit: filters?.limit }));
+  },
+
+  async actOnFinding(projectId: string, findingId: string, input: FindingActionInput): Promise<FindingActionResult> {
+    return request<FindingActionResult>('/v1/projects/' + projectId + '/continuity/findings/' + findingId + '/actions', { method: 'POST', body: input });
+  },
+
+  async preExportCheck(projectId: string, revisionId?: string): Promise<PreExportCheckReport> {
+    return request<PreExportCheckReport>('/v1/projects/' + projectId + '/pre-export-check' + query({ revisionId }));
+  },
+
+  // ---------- Review collaboration ----------
+  async reviewCollabState(projectId: string): Promise<ReviewCollabState> {
+    return request<ReviewCollabState>('/v1/projects/' + projectId + '/review/collab');
+  },
+
+  async setAnnotationResolution(projectId: string, annotationId: string, input: { status: string; note?: string }): Promise<{ annotationId: string; resolution: AnnotationResolutionRecord }> {
+    return request<{ annotationId: string; resolution: AnnotationResolutionRecord }>('/v1/projects/' + projectId + '/review/annotations/' + annotationId + '/resolution', { method: 'POST', body: input });
+  },
+
+  async listAnnotationReplies(projectId: string, annotationId: string): Promise<{ replies: AnnotationReply[] }> {
+    return request<{ replies: AnnotationReply[] }>('/v1/projects/' + projectId + '/review/annotations/' + annotationId + '/replies');
+  },
+
+  async addAnnotationReply(projectId: string, annotationId: string, input: { body: string; clientReplyId?: string }): Promise<{ reply: AnnotationReply }> {
+    return request<{ reply: AnnotationReply }>('/v1/projects/' + projectId + '/review/annotations/' + annotationId + '/replies', { method: 'POST', body: input });
+  },
+
+  async listRepairRequests(projectId: string, shotId?: string): Promise<{ repairRequests: RepairRequestRecord[] }> {
+    return request<{ repairRequests: RepairRequestRecord[] }>('/v1/projects/' + projectId + '/review/repair-requests' + query({ shotId }));
+  },
+
+  async createRepairRequest(projectId: string, input: Record<string, unknown>): Promise<{ repairRequest: RepairRequestRecord }> {
+    return request<{ repairRequest: RepairRequestRecord }>('/v1/projects/' + projectId + '/review/repair-requests', { method: 'POST', body: input });
+  },
+
+  async updateRepairRequest(projectId: string, repairId: string, input: Record<string, unknown>): Promise<{ repairRequest: RepairRequestRecord }> {
+    return request<{ repairRequest: RepairRequestRecord }>('/v1/projects/' + projectId + '/review/repair-requests/' + repairId, { method: 'PATCH', body: input });
+  },
+
+  async videoReviewView(projectId: string, revisionId?: string): Promise<VideoReviewPayload> {
+    return request<VideoReviewPayload>('/v1/projects/' + projectId + '/review/video-view' + query({ revisionId }));
+  },
+
+  async compareCutVersions(projectId: string, baseRevisionId: string, targetRevisionId: string): Promise<CutVersionCompare> {
+    return request<CutVersionCompare>('/v1/projects/' + projectId + '/review/compare' + query({ baseRevisionId, targetRevisionId }));
+  },
+
 
   async settingCard(projectId: string, assetId: string): Promise<ContinuitySettingCard> {
     return request<ContinuitySettingCard>('/v1/projects/' + projectId + '/assets/' + assetId + '/setting-card');
@@ -1008,6 +1068,20 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
     if (!response.ok) {
       notifyUnauthorized(response.status, tokenUsed);
       throw new ApiError(response.status, 'FILE_FETCH_FAILED', '无法读取图片（' + response.status + '）', '', null);
+    }
+    return response.blob();
+  },
+
+  /** P4-03 single-shot review preview: image candidate bytes for a reviewer (read permission). */
+  async reviewCandidatePreview(projectId: string, candidateId: string, signal?: AbortSignal): Promise<Blob> {
+    const tokenUsed = token;
+    const response = await fetch(resolveApiUrl('/v1/projects/' + projectId + '/review/candidates/' + candidateId + '/preview'), {
+      headers: tokenUsed === null ? {} : { authorization: 'Bearer ' + tokenUsed },
+      ...(signal === undefined ? {} : { signal }),
+    });
+    if (!response.ok) {
+      notifyUnauthorized(response.status, tokenUsed);
+      throw new ApiError(response.status, 'CANDIDATE_PREVIEW_FAILED', '无法读取候选预览（' + response.status + '）', '', null);
     }
     return response.blob();
   },

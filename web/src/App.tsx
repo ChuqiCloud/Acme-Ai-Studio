@@ -265,13 +265,18 @@ export function App(): JSX.Element {
 
   const conversation: Conversation | undefined = useMemo(() => {
     const list = conversations.data?.conversations ?? [];
-    if (conversationId !== null) return list.find((item) => item.id === conversationId) ?? list[0];
+    if (conversationId !== null) return list.find((item) => item.id === conversationId);
     return list[0];
   }, [conversations.data, conversationId]);
 
+  // Never clobber an explicitly selected conversationId (e.g. the freshly created QC repair
+  // conversation not yet present in the cached list); only pick a default when none is chosen.
   useEffect(() => {
-    if (conversation !== undefined && conversation.id !== conversationId) setConversation(conversation.id);
-  }, [conversation, conversationId, setConversation]);
+    if (conversationId === null && conversations.data !== undefined) {
+      const list = conversations.data.conversations ?? [];
+      if (list[0]) setConversation(list[0].id);
+    }
+  }, [conversations.data, conversationId, setConversation]);
 
   const planning = useQuery({
     queryKey: ['planning', conversation?.id],

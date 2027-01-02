@@ -2153,3 +2153,215 @@ export interface VoiceAnalysisResult {
   recommendedSegment?: { startMs: number; durationMs: number }; warnings?: string[];
 }
 
+// ---------- Continuity QC (穿帮检查) ----------
+export type ContinuityCategory = 'wardrobe' | 'hairstyle' | 'scene_time' | 'lighting' | 'prop' | 'voice' | 'aspect' | 'plot' | 'character' | 'other';
+export type ContinuitySeverity = 'high' | 'medium' | 'low';
+export type ContinuityFindingStatus = 'open' | 'story_intent' | 'ignored' | 'repairing' | 'resolved';
+
+export interface ContinuityFinding {
+  id: string;
+  projectId: string;
+  runId: string;
+  category: ContinuityCategory;
+  severity: ContinuitySeverity;
+  status: ContinuityFindingStatus;
+  scope: 'shot_pair' | 'timeline';
+  episodeId: string | null;
+  shotAId: string | null;
+  shotANo: number | null;
+  shotBId: string | null;
+  shotBNo: number | null;
+  cutRevisionId: string | null;
+  sequenceFrame: number | null;
+  timecodeSeconds: number | null;
+  title: string;
+  detail: string;
+  suggestion: string;
+  scriptJustification: string | null;
+  source: 'ai' | 'rule';
+  evidence: Record<string, unknown>;
+  actionNote: string;
+  actionBy: string | null;
+  actionAt: string | null;
+  annotationId: string | null;
+  actionRequestId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ContinuityRun {
+  id: string;
+  projectId: string;
+  episodeId: string | null;
+  scope: 'shot_pair' | 'episode' | 'timeline';
+  mode: 'auto' | 'rule_only';
+  status: 'queued' | 'running' | 'completed' | 'failed';
+  anchorShotId: string | null;
+  cutRevisionId: string | null;
+  cutRevisionNo: number | null;
+  modelId: string | null;
+  channelId: string | null;
+  visionUsed: boolean;
+  checkedPairs: number;
+  findingCount: number;
+  highCount: number;
+  mediumCount: number;
+  tokensIn: number;
+  tokensOut: number;
+  costMinor: number;
+  errorCode: string | null;
+  errorMessage: string | null;
+  summary: Record<string, unknown>;
+  requestedBy: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  createdAt: string;
+  findings: ContinuityFinding[];
+}
+
+export interface ContinuityRunList {
+  runs: ContinuityRun[];
+  categories: string[];
+  categoryLabels: Record<string, string>;
+  statuses: string[];
+}
+
+export interface ContinuityFindingList {
+  findings: ContinuityFinding[];
+  categoryLabels: Record<string, string>;
+}
+
+export interface FindingActionInput {
+  action: 'repair' | 'story_intent' | 'ignore' | 'resolve' | 'reopen';
+  note?: string;
+  instruction?: string;
+  targetShotId?: string;
+  conversationId?: string;
+}
+
+export interface FindingActionResult {
+  finding: ContinuityFinding;
+  actionRequestId: string | null;
+  conversationId: string | null;
+  memoryKey: string | null;
+}
+
+export interface PreExportCheckItem {
+  id: string;
+  label: string;
+  status: 'pass' | 'warn' | 'fail';
+  detail: string;
+}
+
+export interface PreExportCheckReport {
+  revisionId: string;
+  revisionNo: number;
+  ready: boolean;
+  items: PreExportCheckItem[];
+  generatedAt: string;
+}
+
+// ---------- Review collaboration (审片协作增强) ----------
+export interface ReviewAnnotationWithResolution extends ReviewAnnotation {
+  resolution: 'open' | 'in_progress' | 'resolved' | 'wont_fix';
+  resolutionNote: string;
+  replyCount: number;
+}
+
+export interface AnnotationResolutionRecord {
+  annotationId: string;
+  status: 'open' | 'in_progress' | 'resolved' | 'wont_fix';
+  note: string;
+  updatedBy: string | null;
+  updatedAt: string;
+}
+
+export interface AnnotationReply {
+  id: string;
+  projectId: string;
+  annotationId: string;
+  body: string;
+  authorUserId: string | null;
+  authorUsername: string;
+  authorDisplayName: string;
+  createdAt: string;
+}
+
+export interface RepairRequestRecord {
+  id: string;
+  projectId: string;
+  shotId: string;
+  shotNo: number | null;
+  shotTitle: string;
+  annotationId: string | null;
+  findingId: string | null;
+  cutRevisionId: string | null;
+  sequenceFrame: number | null;
+  body: string;
+  status: 'draft' | 'quoted' | 'dispatched' | 'done' | 'cancelled';
+  actionRequestId: string | null;
+  conversationId: string | null;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ReviewCollabState {
+  shots: ShotReviewSummary[];
+  candidates: CandidateReviewSummary[];
+  annotations: ReviewAnnotationWithResolution[];
+  decisions: ReviewDecision[];
+  counts: { assignments: number; annotations: number; blockingAnnotations: number; decisions: number; needsRecheck: number; openBlocking: number; resolved: number };
+  resolutions: Record<string, 'open' | 'in_progress' | 'resolved' | 'wont_fix'>;
+  repairRequests: RepairRequestRecord[];
+}
+
+export interface ReviewViewerClip {
+  clipOrder: number;
+  shotId: string;
+  shotNo: number;
+  title: string;
+  clipId: string;
+  targetInFrame: number;
+  targetOutFrame: number;
+  durationFrames: number;
+  sourceInFrame: number;
+  sourceOutFrame: number;
+  holdFrames: number;
+  mediaObjectId: string | null;
+  fileId: string | null;
+  sourceKind: string | null;
+  status: 'ready' | 'missing' | 'placeholder';
+  versions: Array<{ candidateId: string; version: number; fileId: string; mediaObjectId: string; adopted: boolean; width: number | null; height: number | null }>;
+  adoptedCandidateId: string | null;
+  adoptedVersion: number | null;
+  reviewStatus: 'unreviewed' | 'approved' | 'rejected' | 'needs_recheck';
+  assignee: { userId: string; displayName: string } | null;
+  annotations: Array<{ id: string; body: string; blocking: boolean; sequenceFrame: number | null; sourceFrame: number | null; candidateId: string | null; candidateVersion: number | null; authorDisplayName: string; resolution: string; replyCount: number; stale: boolean; createdAt: string }>;
+  findings: Array<{ id: string; title: string; severity: string; status: string; category: string }>;
+}
+
+export interface VideoReviewPayload {
+  projectId: string;
+  revisionId: string;
+  revisionNo: number;
+  fpsNum: number;
+  fpsDen: number;
+  totalFrames: number;
+  durationMs: number;
+  clips: ReviewViewerClip[];
+  counts: { clips: number; missing: number; annotations: number; openBlocking: number; approved: number; rejected: number; needsRecheck: number; findings: number };
+  markers: Array<{ id: string; kind: 'annotation' | 'finding' | 'decision'; timecodeFrame: number; timecodeSeconds: number; clipOrder: number | null; clipTitle: string; label: string; severity: 'high' | 'medium' | 'low' | 'info'; blocking: boolean; resolution: string | null }>;
+}
+
+export interface CutVersionCompare {
+  baseRevisionNo: number;
+  targetRevisionNo: number;
+  baseRevisionId: string;
+  targetRevisionId: string;
+  sameTotalFrames: boolean;
+  baseTotalFrames: number;
+  targetTotalFrames: number;
+  changedClips: Array<{ shotId: string; shotNo: number; title: string; baseClip: { order: number; mediaObjectId: string | null; durationFrames: number; candidateId: string | null } | null; targetClip: { order: number; mediaObjectId: string | null; durationFrames: number; candidateId: string | null } | null; change: 'added' | 'removed' | 'replaced_media' | 'timing_changed' | 'moved' | 'unchanged' }>;
+  cueDelta: { base: number; target: number; changed: number };
+}

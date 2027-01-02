@@ -9,6 +9,7 @@ import {
 } from '../lib/timeline';
 import { RenderPanel } from './RenderPanel';
 import { ReviewPanel } from './ReviewPanel';
+import { VideoReviewCenter } from './VideoReviewCenter';
 import { useBlobUrl } from './MediaView';
 import { MediaThumb } from './MediaThumb';
 import { hasActiveVideoJobs } from '../lib/videoStudio';
@@ -685,6 +686,13 @@ export function CutWorkspace({ projectId }: { projectId: string }): JSX.Element 
           <RenderPanel
             projectId={projectId}
             latestRevisionNo={displayedRevision?.revisionNo ?? null}
+            revisions={cut.data?.revisions ?? []}
+            activeRevisionId={displayedRevision?.id ?? null}
+          />
+
+          <VideoReviewCenter
+            projectId={projectId}
+            revisionId={displayedRevision?.id ?? null}
             revisions={cut.data?.revisions ?? []}
           />
 
