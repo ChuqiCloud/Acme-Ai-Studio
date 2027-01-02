@@ -150,7 +150,12 @@ export function App(): JSX.Element {
     try { return window.localStorage.getItem('acme.ui.railCollapsed') === '1'; } catch { return false; }
   });
   const [sideCollapsed, setSideCollapsed] = useState<boolean>(() => {
-    try { return window.localStorage.getItem('acme.ui.sideCollapsed') === '1'; } catch { return false; }
+    try {
+      const saved = window.localStorage.getItem('acme.ui.sideCollapsed');
+      if (saved === '1') return true;
+      if (saved === '0') return false;
+      return window.innerWidth <= 980;
+    } catch { return window.innerWidth <= 980; }
   });
   const [moreOpen, setMoreOpen] = useState<boolean>(false);
   useEffect(() => {
@@ -719,6 +724,41 @@ export function App(): JSX.Element {
             </div>
           ) : (
             <>
+              <div className="mobile-conv-bar" data-testid="mobile-conv-bar">
+                <label className="mobile-conv-select">
+                  <span>当前对话</span>
+                  <select
+                    aria-label="切换当前对话"
+                    data-testid="mobile-conv-select"
+                    value={conversation.id}
+                    onChange={(e) => {
+                      if (!e.target.value || e.target.value === conversation.id) return;
+                      setConversation(e.target.value);
+                      useStudio.getState().resetQuote();
+                    }}
+                  >
+                    {!(conversations.data?.conversations ?? []).some((c) => c.id === conversation.id) ? (
+                      <option value={conversation.id}>{conversation.title || '当前对话'}</option>
+                    ) : null}
+                    {(conversations.data?.conversations ?? []).map((c) => (
+                      <option key={c.id} value={c.id}>{c.title || '未命名对话'}</option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  className="flat"
+                  data-testid="mobile-new-conv-btn"
+                  disabled={project === undefined}
+                  onClick={() => {
+                    if (project === undefined) return;
+                    void api.createConversation(project.id, { title: '新对话' }).then((created) => {
+                      setConversation(created.id);
+                      void queryClient.invalidateQueries({ queryKey: ['conversations', project.id] });
+                    });
+                  }}
+                >+ 新建</button>
+              </div>
               <ChatPanel
                 conversationId={conversation.id}
                 planning={planningData}
@@ -730,7 +770,7 @@ export function App(): JSX.Element {
                 <div className="side-collapsed-rail">
                   <button type="button" className="side-expand-handle" data-testid="expand-side-btn" title="展开右侧计划与报价面板" onClick={() => setSideCollapsed(false)}>
                     <span className="side-handle-icon" aria-hidden="true">‹</span>
-                    <span className="side-handle-text">计划与报价</span>
+                    <span className="side-handle-text">计划与报价 ▴</span>
                   </button>
                 </div>
               ) : (

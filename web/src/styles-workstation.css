@@ -653,20 +653,30 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   .vrc-ab-grid { grid-template-columns: 1fr; }
   .vrc-marker { font-size: 9px; padding: 0 3px; }
 }
+
 /* ==========================================================================
  * Narrow-viewport layout fixes (post-preview.17):
- * 1) On <=980px, chat workspace keeps an exact viewport-bounded shell above the
- *    fixed 32px task-statusbar so .cp-transcript scrolls internally and the chat
- *    composer stays pinned directly above the status bar (never pushed to y>2000).
- * 2) The right-hand Plan & Quote panel becomes a bounded bottom sheet (max 26dvh)
- *    with its own internal scroll — never colliding with the composer.
- * 3) Non-chat panels keep natural document flow, with bottom padding equal to the
- *    task-statusbar height so fixed bar never covers trailing action buttons.
- * 4) Provider grids align items to the top when one channel editor is expanded.
+ * 1) On <=980px, chat workspace is a bounded flex column above the 32px task bar:
+ *    messages scroll internally, composer is pinned directly above the compact
+ *    "计划与报价" bottom panel — BOTH composer and Skill/shot-range panel stay
+ *    visible and reachable simultaneously without page-level scrolling.
+ * 2) Non-chat panels keep natural document flow with bottom padding for the bar.
+ * 3) Top-bar tab strip scrolls horizontally with touch pan-x and trailing padding.
+ * 4) Model and provider grids align items to start when one editor is expanded.
  * ========================================================================== */
 .mh-provider-grid { align-items: start; }
+.mobile-conv-bar { display: none; }
 
 @media (max-width: 980px) {
+  .topbar .modeswitch {
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-x;
+    scrollbar-width: none;
+  }
+  .topbar .modeswitch::-webkit-scrollbar { display: none; }
+  .topbar .modeswitch button:last-child { margin-right: 8px; }
+
   .shell:not(.homeshell) {
     min-height: calc(100dvh - var(--tsb-h)) !important;
     padding-bottom: var(--tsb-h) !important;
@@ -676,25 +686,69 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
     min-height: 0 !important;
     max-height: calc(100dvh - var(--tsb-h)) !important;
     padding-bottom: 0 !important;
-    grid-template-rows: auto minmax(0, 1fr) !important;
-    grid-template-columns: minmax(0, 1fr) !important;
-    grid-template-areas: "top" "work" !important;
-    overflow: hidden;
+    display: flex !important;
+    flex-direction: column !important;
+    overflow: hidden !important;
   }
+  .shell[data-panel="chat"]:not(.homeshell) > .topbar { flex: 0 0 auto; }
   .shell[data-panel="chat"]:not(.homeshell) .rail { display: none !important; }
   .shell[data-panel="chat"]:not(.homeshell) > .workspace:not(.fullscript) {
-    height: 100% !important;
-    max-height: 100% !important;
+    display: flex !important;
+    flex-direction: column !important;
+    flex: 1 1 auto !important;
+    height: auto !important;
+    max-height: none !important;
     min-height: 0 !important;
-    grid-template-columns: minmax(0, 1fr) !important;
-    grid-template-rows: minmax(0, 1fr) auto !important;
     overflow: hidden !important;
+    gap: 0;
+  }
+  .shell[data-panel="chat"]:not(.homeshell) .mobile-conv-bar {
+    display: flex !important;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 12px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--line);
+  }
+  .mobile-conv-bar .mobile-conv-select {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .mobile-conv-bar select {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    min-height: 32px;
+    padding: 3px 8px;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: var(--field);
+    color: var(--ink);
+    font-size: 12.5px;
+  }
+  .mobile-conv-bar > button.flat {
+    flex: none;
+    min-height: 32px;
+    padding: 3px 10px;
+    font-size: 12px;
+    border-radius: 8px;
+    border: 1px solid var(--line);
   }
   .shell[data-panel="chat"]:not(.homeshell) .workspace > .chat {
-    height: 100% !important;
-    max-height: 100% !important;
+    flex: 1 1 auto !important;
+    height: auto !important;
+    max-height: none !important;
     min-height: 0 !important;
     overflow: hidden !important;
+    border-right: none !important;
+    border-bottom: 1px solid var(--line);
   }
   .shell[data-panel="chat"]:not(.homeshell) .workspace > .chat .cp-transcript,
   .shell[data-panel="chat"]:not(.homeshell) .workspace > .chat .chatlog {
@@ -709,31 +763,47 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   }
   .shell[data-panel="chat"]:not(.homeshell) .workspace > .side {
     display: flex !important;
-    max-height: min(24dvh, 230px) !important;
-    min-height: 0 !important;
+    flex: 0 0 auto !important;
+    max-height: min(22dvh, 210px) !important;
+    min-height: 64px !important;
+    height: auto !important;
     overflow-y: auto !important;
     overflow-x: hidden;
-    border-top: 1px solid var(--line);
     border-left: none !important;
-    padding: 8px 12px 12px !important;
+    padding: 8px 12px 10px !important;
     gap: 8px !important;
   }
-  .shell[data-panel="chat"]:not(.homeshell) .workspace.side-is-collapsed {
-    grid-template-rows: minmax(0, 1fr) 32px !important;
+  .shell[data-panel="chat"]:not(.homeshell) .workspace > .side .side-topbar {
+    position: sticky;
+    top: -8px;
+    z-index: 8;
+    background: var(--rail);
+    padding: 4px 0 6px;
   }
   .shell[data-panel="chat"]:not(.homeshell) .side-collapsed-rail {
+    flex: 0 0 38px !important;
     flex-direction: row !important;
     align-items: center;
     justify-content: center;
-    min-height: 32px !important;
-    height: 32px;
+    width: 100%;
+    min-height: 38px !important;
+    height: 38px;
+    border-left: none !important;
+    border-top: 1px solid var(--line);
   }
   .shell[data-panel="chat"]:not(.homeshell) .side-collapsed-rail .side-expand-handle {
     flex-direction: row !important;
-    writing-mode: horizontal-tb;
-    min-height: 32px !important;
-    padding: 4px 10px !important;
+    align-items: center;
+    justify-content: center;
+    min-height: 36px !important;
+    width: auto !important;
+    padding: 4px 14px !important;
     gap: 6px;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--accent);
+    font-size: 12.5px;
   }
   .shell[data-panel="chat"]:not(.homeshell) .side-handle-text { writing-mode: horizontal-tb !important; }
 }
