@@ -308,7 +308,7 @@ const CORE_HARNESS_SKILLS: HarnessSkillDoc[] = [
       '',
       '## 5. 启用、停用与权限边界',
       '- list_agent_skills：查看当前项目所有自建 Skill 的版本、状态、启用状态与当前生效版本。',
-      '- set_skill_project_access({ slug 或 packageId, enabled: true|false })：在当前项目启用或停用自建 Skill，与 Skill Studio 卡片上的「启用开关」操作的是同一个开关。停用保留项目授权与 pin、不删包、不影响其他项目（因此用户也能在 Skill Studio 里看到这张卡并一键重新开启）；停用后 list_skills、read_skill_doc、compile_skill_plan 和报价确认都会立即拒绝使用它。',
+      '- set_skill_project_access({ slug 或 packageId, enabled: true|false })：在当前项目启用或停用自建 Skill，与 Skill Studio 卡片上的「启用开关」操作的是同一个开关。停用保留项目授权与 pin、不删包、不影响其他项目（因此用户也能在 Skill Studio 里看到这张卡并一键重新开启）；停用后 list_skills、read_skill_doc、compile_skill_plan、冻结报价确认以及已确认批次尚未提交的节点都会立即拒绝执行。给已停用的包发布新版本不会自动重新启用它，必须由你显式调用 enabled:true 或用户在 Skill Studio 打开开关。',
       '- 你无法用 Agent 工具操作 builtin.* 或 admin 导入的他人团队包，也不能跨项目授权；需要跨项目共享给其他项目时，告诉用户可由实例管理员在「Skill 管理」中导入授权。',
     ].join('\n'),
   },

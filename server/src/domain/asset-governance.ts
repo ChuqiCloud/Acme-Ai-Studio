@@ -377,8 +377,8 @@ export async function guardNodeSubmit(
   // revoked project grant must stop unsubmitted nodes (P2-12).
   for (const item of items.rows) {
     if (item.skill_release_id === null) continue;
-    const releaseRows = await db.query<{ version: string; status: string; origin: string }>(
-      'SELECT version, status, origin FROM skill_release WHERE id = ?', [item.skill_release_id],
+    const releaseRows = await db.query<{ version: string; status: string; origin: string; package_id: string }>(
+      'SELECT version, status, origin, package_id FROM skill_release WHERE id = ?', [item.skill_release_id],
     );
     const release = releaseRows.rows[0];
     if (release === undefined || release.status !== 'published') {
@@ -403,6 +403,18 @@ export async function guardNodeSubmit(
         return {
           code: 'SKILL_NOT_GRANTED', field: 'grant', frozen: 'granted', live: 'revoked',
           remedy: '项目已失去该 Skill 的授权，未提交节点已停止；恢复授权后重新报价',
+        };
+      }
+      // Fail closed on project-level enable/disable: a team Skill turned off in this project
+      // (via Skill Studio toggle or set_skill_project_access) stops unsubmitted nodes immediately.
+      const settingRows = await db.query<{ enabled: boolean | number }>(
+        'SELECT enabled FROM skill_project_setting WHERE project_id = ? AND package_id = ?',
+        [input.projectId, release.package_id],
+      );
+      if (settingRows.rows.some((s) => !(s.enabled === true || Number(s.enabled) === 1))) {
+        return {
+          code: 'SKILL_NOT_GRANTED', field: 'projectEnabled', frozen: 'enabled', live: 'disabled_in_project',
+          remedy: '该团队 Skill 已在当前项目停用，未提交节点已停止；重新启用后或重新报价后再提交',
         };
       }
     }

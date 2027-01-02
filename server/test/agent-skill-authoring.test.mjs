@@ -237,11 +237,26 @@ test('agent skill authoring: project namespace isolation, permissions, versionin
     assert.equal(listB.packages[0].enabledInProject, true);
     assert.equal(listB.packages[0].slug, 'rain-noir');
 
-    // Re-enable in project A restores access.
+    // Disabled package must NOT leak instructions through listAgentSkills even when querying its slug.
+    const listDisabled = await listAgentSkills(ctx.db, editorActor, pA.id, { slug: 'rain-noir' });
+    assert.equal(listDisabled.packages[0].enabledInProject, false);
+    assert.ok(listDisabled.packages[0].instructions === undefined || String(listDisabled.packages[0].instructions) === '', 'disabled package never exposes instructions via list_agent_skills');
+    assert.equal(listDisabled.packages[0].instructionsIncluded, false);
+
+    // Publishing a new version of a disabled package (even with grantToProject true) must NOT silently re-enable it.
+    const vNextWhileOff = await createOrUpdateAgentSkill(ctx.db, editorActor, pA.id, {
+      slug: 'rain-noir', title: '雨夜霓虹调色规范', kind: 'image', scope: 'shot', operation: 'image.reference',
+      instructionsMarkdown: '# 雨夜霓虹调色规范 vNext\n\nNEW_DIRECTIVE_WHILE_OFF 不应自动启用',
+    });
+    assert.equal(vNextWhileOff.version, '1.0.2');
+    await assert.rejects(readSkillDocuments(ctx.db, editorActor, { projectId: pA.id, packageId: pkgA }), (e) => e.code === 'NOT_FOUND');
+    assert.equal((await listAgentSkills(ctx.db, editorActor, pA.id, { slug: 'rain-noir' })).packages[0].enabledInProject, false);
+
+    // Re-enable in project A restores access (effective becomes 1.0.2).
     const on = await setAgentSkillProjectAccess(ctx.db, editorActor, pA.id, { slug: 'rain-noir', enabled: true });
     assert.equal(on.enabled, true);
     const docBack = await readSkillDocuments(ctx.db, editorActor, { projectId: pA.id, packageId: pkgA });
-    assert.equal(docBack.skills[0].version, '1.0.1');
+    assert.equal(docBack.skills[0].version, '1.0.2');
     void shotA; void shotB;
 
     // HTTP GET /v1/projects/:projectId/skills exposes granted self-built package for project member.
@@ -365,6 +380,81 @@ test('agent skill execution never bypasses paid confirmation: promptDirective re
     const submittedPrompts = mock.core.jobsSnapshot().map((j) => String(j.request.prompt || ''));
     assert.ok(submittedPrompts.some((p) => p.includes('AMBER_GRAIN_DIRECTIVE_42') && p.includes('琥珀暖调胶片颗粒')), 'batch vendor prompt must include the self-skill promptDirective: ' + JSON.stringify(submittedPrompts.slice(0, 3)));
     void executeWriteTool;
+  } finally {
+    await mock.app.close().catch(() => undefined);
+    await ctx.cleanup();
+  }
+});
+
+
+test('agent skill authoring: isTeamSkillProjectEnabled fails closed on database errors (never fail-open)', async () => {
+  const { isTeamSkillProjectEnabled } = await import('../dist/domain/skills.js');
+  const brokenDb = { query: async () => { throw new Error('simulated database outage'); } };
+  await assert.rejects(isTeamSkillProjectEnabled(brokenDb, 'proj-x', ['team.agent.pfoo.bar']), /simulated database outage/);
+});
+
+test('agent skill authoring: disabled self-built skill blocks frozen quote confirmation and stops unsubmitted batch nodes before vendor call', async () => {
+  const ctx = await setupAuthedApp();
+  const mock = await createMockVendorApp({ port: 0, host: '127.0.0.1' });
+  await mock.app.listen({ port: 0, host: '127.0.0.1' });
+  const address = mock.app.server.address();
+  const baseUrl = 'http://127.0.0.1:' + String(address.port);
+  mock.core.publicBaseUrl = baseUrl;
+  mock.core.setBehavior({ mode: 'accept', pollsUntilDone: 1, resultTtlMs: 60_000 });
+  try {
+    const { app, inject, db, mediaStore, secretBox } = ctx;
+    const proj = (await inject({ method: 'POST', url: '/v1/projects', payload: { name: '停用与报价门禁验证', template: 'brand_film', aspect: '16:9', budgetLimit: 100000 } })).json();
+    const projectId = proj.id;
+    const editorAuth = await loginViaApi(app, 'admin', 'admin-password-123');
+    const adminRows = await db.query("SELECT id, username, display_name FROM app_user WHERE instance_role = 'admin' LIMIT 1");
+    const adminRow = adminRows.rows[0];
+    const actor = { userId: adminRow.id, username: adminRow.username, displayName: adminRow.display_name, instanceRole: 'admin', sessionId: 's', csrfToken: 'c', sessionExpiresAt: '2099-01-01T00:00:00Z' };
+    void editorAuth;
+    await seedShotsAndCharacter(ctx, projectId, 'guard');
+    await addRoute(inject, db, baseUrl, 'image.generate', 5, { modelId: 'm-skill-guard-gen', region: 'us' });
+    await addRoute(inject, db, baseUrl, 'derive.local', 0, { modelId: 'm-skill-guard-derive', region: 'cn', zone: 'internal' });
+    await db.query('UPDATE provider_channel SET base_url = ?', [baseUrl]);
+
+    const made = await createOrUpdateAgentSkill(db, actor, projectId, {
+      slug: 'quote-guard', title: '报价门禁色调', kind: 'image', operation: 'image.generate',
+      inputs: ['shots'], provides: ['guardFrame'], promptDirective: 'GUARD_DIRECTIVE_MUST_NOT_SUBMIT',
+      instructions: '# 报价门禁色调\n\n测试规范。',
+    });
+    assert.equal(made.published, true);
+
+    // Scenario 1: open frozen quote -> disable via Skill Studio HTTP toggle -> confirm must be 409 REQUOTE_REQUIRED and vendor gets 0 submits.
+    const q1 = await freezeSkillQuote(db, actor, { projectId, packageIds: [made.packageId] });
+    const tok = (await loginViaApi(app, 'admin', 'admin-password-123')).token;
+    const offHttp = await app.inject({ method: 'PUT', url: '/v1/projects/' + projectId + '/skill-studio/settings', headers: { authorization: 'Bearer ' + tok }, payload: { packageId: made.packageId, enabled: false } });
+    assert.equal(offHttp.statusCode, 200);
+    const confirmOff = await app.inject({ method: 'POST', url: '/v1/projects/' + projectId + '/skill-quotes/' + q1.id + '/confirm', headers: { authorization: 'Bearer ' + tok, 'idempotency-key': 'idem-guard-off-1' }, payload: {} });
+    assert.equal(confirmOff.statusCode, 409, confirmOff.body);
+    assert.equal(confirmOff.json().error.code, 'REQUOTE_REQUIRED', confirmOff.body);
+    assert.equal(mock.core.log().filter((e) => e.op === 'submit').length, 0, 'no vendor submit from refused quote confirmation');
+
+    // Scenario 2: enable -> freeze & confirm & dispatch batch WITHOUT running worker -> disable -> run worker -> 0 vendor submits & zero spend.
+    await setAgentSkillProjectAccess(db, actor, projectId, { slug: 'quote-guard', enabled: true });
+    const q2 = await freezeSkillQuote(db, actor, { projectId, packageIds: [made.packageId] });
+    const confirmOn = await app.inject({ method: 'POST', url: '/v1/projects/' + projectId + '/skill-quotes/' + q2.id + '/confirm', headers: { authorization: 'Bearer ' + tok, 'idempotency-key': 'idem-guard-on-1' }, payload: {} });
+    assert.equal(confirmOn.statusCode, 201, confirmOn.body);
+    const batchOn = await app.inject({ method: 'POST', url: '/v1/projects/' + projectId + '/skill-quotes/' + q2.id + '/batch', headers: { authorization: 'Bearer ' + tok }, payload: {} });
+    assert.equal(batchOn.statusCode, 201, batchOn.body);
+    assert.equal(mock.core.log().filter((e) => e.op === 'submit').length, 0, 'batch created but worker has not submitted anything yet');
+
+    // Disable BEFORE worker runs unsubmitted nodes.
+    await setAgentSkillProjectAccess(db, actor, projectId, { slug: 'quote-guard', enabled: false });
+    const loop = createWorkerLoop({ database: db, mediaStore, secretBox, config: { enabled: true, vendorBaseUrl: baseUrl, vendorTimeoutMs: 3000, tickMs: 0, maxTicksPerCycle: 80, leaseMs: 10_000 } });
+    for (let i = 0; i < 25; i += 1) { await loop.runOnce(); }
+    await loop.stop();
+
+    assert.equal(mock.core.log().filter((e) => e.op === 'submit').length, 0, 'disabled package unsubmitted batch nodes NEVER reach vendor');
+    const jobs = await db.query("SELECT id, state, error_code FROM job WHERE project_id = ? AND payload LIKE ?", [projectId, '%' + q2.id + '%']);
+    const rejectedByGuard = jobs.rows.filter((r) => r.state === 'rejected' && String(r.error_code) === 'SKILL_NOT_GRANTED');
+    assert.ok(rejectedByGuard.length > 0, 'unsubmitted batch jobs rejected locally by guardNodeSubmit: ' + JSON.stringify(jobs.rows));
+    for (const j of rejectedByGuard) {
+      const ch = await db.query('SELECT COALESCE(SUM(amount), 0) AS total FROM job_charge WHERE job_id = ?', [j.id]);
+      assert.equal(Number(ch.rows[0].total), 0, 'rejected unsubmitted job charged 0 minor units');
+    }
   } finally {
     await mock.app.close().catch(() => undefined);
     await ctx.cleanup();

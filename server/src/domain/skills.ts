@@ -139,10 +139,11 @@ export async function isTeamSkillProjectEnabled(
   if (!projectId || packageIds.length === 0) return enabled;
   const unique = [...new Set(packageIds)];
   const placeholders = unique.map(() => '?').join(', ');
+  // Fail closed: DB errors propagate to the caller instead of silently treating disabled skills as enabled.
   const rows = await db.query<{ package_id: string; enabled: boolean | number }>(
     'SELECT package_id, enabled FROM skill_project_setting WHERE project_id = ? AND package_id IN (' + placeholders + ')',
     [projectId, ...unique],
-  ).catch(() => ({ rows: [] as Array<{ package_id: string; enabled: boolean | number }> }));
+  );
   const disabled = new Set(rows.rows.filter((r) => !(r.enabled === true || Number(r.enabled) === 1)).map((r) => r.package_id));
   for (const id of unique) if (!disabled.has(id)) enabled.add(id);
   return enabled;

@@ -101,7 +101,7 @@ export interface DispatchVerification {
   checkedAt: string;
 }
 
-interface ReleaseRow { package_id: string; version: string; status: string; origin: string; granted: number | string | null; }
+interface ReleaseRow { package_id: string; version: string; status: string; origin: string; granted: number | string | null; setting_enabled: number | string | null; }
 
 function toNumber(value: number | string | null | undefined): number {
   const n = typeof value === 'number' ? value : Number(value ?? 0);
@@ -111,9 +111,10 @@ function toNumber(value: number | string | null | undefined): number {
 async function liveRelease(db: DbExecutor, projectId: string, releaseId: string): Promise<ReleaseRow | null> {
   const rows = await db.query<ReleaseRow>(
     'SELECT r.package_id, r.version, r.status, r.origin, ' +
-      "(SELECT COUNT(*) FROM skill_grant g WHERE g.release_id = r.id AND g.project_id = ? AND g.status = 'active') AS granted " +
+      "(SELECT COUNT(*) FROM skill_grant g WHERE g.release_id = r.id AND g.project_id = ? AND g.status = 'active') AS granted, " +
+      '(SELECT s.enabled FROM skill_project_setting s WHERE s.project_id = ? AND s.package_id = r.package_id LIMIT 1) AS setting_enabled ' +
       'FROM skill_release r WHERE r.id = ?',
-    [projectId, releaseId],
+    [projectId, projectId, releaseId],
   );
   return rows.rows[0] ?? null;
 }
@@ -201,6 +202,13 @@ export async function verifyFrozenQuoteDispatch(
       block(node, {
         code: 'SKILL_NOT_GRANTED', field: 'grant', frozen: 'granted', live: 'revoked',
         remedy: '该项目已失去此 Skill 的授权，恢复授权或改用其他组合',
+      });
+      continue;
+    }
+    if (live.origin !== 'builtin' && live.setting_enabled !== null && live.setting_enabled !== undefined && toNumber(live.setting_enabled) !== 1) {
+      block(node, {
+        code: 'SKILL_NOT_GRANTED', field: 'projectEnabled', frozen: 'enabled', live: 'disabled_in_project',
+        remedy: '该团队 Skill 已在当前项目停用，请重新启用或改用其他组合',
       });
       continue;
     }

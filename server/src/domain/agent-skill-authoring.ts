@@ -493,12 +493,16 @@ export async function createOrUpdateAgentSkill(
 
     if (publish) {
       await tx.query("UPDATE skill_release SET status = 'published', published_at = ?, updated_at = ? WHERE id = ?", [nowIso, nowIso, releaseId]);
-      // Publishing an explicit new version also re-enables the package for this project if it was disabled.
-      await writeTeamSkillProjectEnabled(tx, {
-        projectId, packageId, enabled: true, category: kind === 'video' ? 'video' : kind === 'image' ? 'storyboard' : 'other',
-        releaseId, actorUserId: actor.userId, nowIso, sourceLabel: 'Agent create_skill 发布',
-        note: (existing.length > 0 ? '发布新版本并在当前项目启用「' : '创建并启用「') + title + '」v' + version,
-      });
+      // Only the FIRST creation with grantToProject writes an explicit enabled=1 setting (preserving any
+      // prior category). Publishing a new version of an already-disabled package NEVER silently re-enables it;
+      // re-enabling must go through set_skill_project_access({enabled:true}) or the Skill Studio toggle.
+      if (existing.length === 0 && grantToProject) {
+        await writeTeamSkillProjectEnabled(tx, {
+          projectId, packageId, enabled: true, category: kind === 'video' ? 'video' : kind === 'image' ? 'storyboard' : 'other',
+          releaseId, actorUserId: actor.userId, nowIso, sourceLabel: 'Agent create_skill 首次创建',
+          note: '创建并启用「' + title + '」v' + version,
+        });
+      }
       await insertAudit(tx, {
         releaseId, projectId: null, action: 'status_changed', actorUserId: actor.userId,
         note: 'agent published ' + packageId + '@' + version,
@@ -544,7 +548,7 @@ export async function createOrUpdateAgentSkill(
     checksum: normalized.checksum,
     warnings,
     nextSteps: [
-      publish ? '已发布并' + (grantToProject ? '授权到当前项目，立即可用：read_skill_doc({packageId:"' + packageId + '"}) 读取完整规范，list_skills 也能检索到。' : '发布（尚未授权当前项目，可用 set_skill_project_access({slug:"' + slug + '", enabled:true}) 启用）。') : '已保存为草稿（draft），不会出现在可用列表；确认无误后可再次调用 create_skill 传相同 slug 并 publish:true 发布。',
+      publish ? (existing.length > 0 ? '已发布新版本 v' + version + '（当前项目启用状态保持不变；若此前处于停用，需用 set_skill_project_access({slug:"' + slug + '", enabled:true}) 显式启用后才会生效）。' : ('已发布并' + (grantToProject ? '授权到当前项目，立即可用：read_skill_doc({packageId:"' + packageId + '"}) 读取完整规范，list_skills 也能检索到。' : '发布（尚未授权当前项目，可用 set_skill_project_access({slug:"' + slug + '", enabled:true}) 启用）。'))) : '已保存为草稿（draft），不会出现在可用列表；确认无误后可再次调用 create_skill 传相同 slug 并 publish:true 发布。',
       '用 compile_skill_plan({packageIds:["' + packageId + '"' + '], externalInputs:{...}}) 自检编译图（项目至少需有 1 个分镜）。',
       '执行付费生成仍必须走 propose_skill_plan / 冻结报价确认，或 generate_image / generate_video 确认卡，绝不绕过用户确认扣费。',
     ],
@@ -661,7 +665,9 @@ export async function listAgentSkills(
       promptDirective: typeof head.manifest.promptDirective === 'string' ? head.manifest.promptDirective : '',
       tools: head.tools,
       versions: sorted.map((v) => ({ id: v.id, version: v.version, status: v.status, granted: activeGrantSet.has(v.id), pinned: pinId === v.id })),
-      ...(showInstr ? { instructions: (effective ?? head).instructions } : {}),
+      // Only expose full manual text for a package that is currently enabled & granted in this project;
+      // disabled packages expose metadata only (latestStatus/effectiveVersion) so bodies never leak after disable.
+      ...(showInstr && effective ? { instructions: effective.instructions } : { instructionsIncluded: false }),
     });
   }
   if (wantedPkg && packages.length === 0) {
