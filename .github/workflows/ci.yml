@@ -71,10 +71,10 @@ jobs:
       - name: Build web (Vite)
         working-directory: web
         run: npm run build
-      - name: Install ffmpeg for real render pipeline tests
+      - name: Install ffmpeg and CJK fonts for real render & local layout tests
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg
+          sudo apt-get install -y -qq ffmpeg fonts-noto-cjk
           ffmpeg -version | head -n 1
       - name: Run web unit tests (quote narrowing arithmetic)
         working-directory: web
@@ -141,6 +141,20 @@ jobs:
           # Prove ffmpeg in the image can render a real video with audio + subtitles filter libraries.
           docker exec "$cid" ffmpeg -v error -f lavfi -i color=c=black:s=320x180:d=1 -f lavfi -i sine=frequency=440:d=1 -c:v libx264 -c:a aac -shortest -y /tmp/clip.mp4
           docker exec "$cid" ffprobe -v error -show_entries stream=codec_type -of csv=p=0 /tmp/clip.mp4 | tr '\r' '\n' | grep -q audio
+          # Prove the CJK font installed in the image lets local dossier layout draw Chinese text.
+          docker exec "$cid" sh -c 'ls /usr/share/fonts/noto/NotoSansCJK-*.ttc >/dev/null'
+          # Prove real local dossier layout (drawtext + geq + overlay) renders 2560x1440 Chinese PNG in Alpine.
+          docker exec "$cid" node --input-type=module -e '
+            import { execFileSync } from "node:child_process";
+            import { writeFileSync } from "node:fs";
+            import { renderCharacterDossierPng, normalizeDossierInput } from "./dist/domain/character-dossier-layout.js";
+            execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=0x1e3a5f:s=400x600:d=1", "-frames:v", "1", "/tmp/hero.png"]);
+            const png = await renderCharacterDossierPng(normalizeDossierInput({ theme: "light", slots: { hero: "local" }, profile: { name: "林知夏", code: "C-09" } }), { hero: "/tmp/hero.png" });
+            writeFileSync("/tmp/dossier-ci.png", png);
+            const b = Buffer.from(png);
+            if (b[0] !== 0x89 || b.readUInt32BE(16) !== 2560 || b.readUInt32BE(20) !== 1440) throw new Error("unexpected dossier PNG header");
+            console.log("DOCKER_DOSSIER_LAYOUT_OK", b.length);
+          '
 
   mobile:
     name: Mobile app (Expo, typecheck + unit tests)

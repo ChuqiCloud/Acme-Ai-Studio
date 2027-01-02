@@ -6,6 +6,7 @@ import type {
   Asset, AssetKind, CreateImageGenerationRequest, ImageCandidate, ImageGeneration, MediaObjectItem, Shot, VideoModelRouteOption,
 } from '../../lib/types';
 import { MediaThumb } from '../MediaThumb';
+import { CharacterDossierPanel } from './CharacterDossierPanel';
 import './studio-pages.css';
 
 type ImageRoute = Awaited<ReturnType<typeof studio17Api.imageCapabilities>>['routes'][number];
@@ -31,7 +32,7 @@ interface VideoTarget {
 
 const MASK_CANVAS_W = 640;
 const MASK_CANVAS_H = 360;
-const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
+const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
 const RATIO_OPTIONS = ['16:9', '9:16', '4:3', '3:4', '1:1', '21:9'];
 const GEN_STATUS_LABEL: Record<ImageGeneration['status'], string> = {
   pending: '排队中', running: '生成中', succeeded: '已完成', partial: '部分完成', failed: '失败',
@@ -166,6 +167,7 @@ export function ImageStudioPanel({ projectId, initialShotId, initialWorkflow, on
   const maskDrawingRef = useRef(false);
   const maskStrokesRef = useRef<Array<{ brush: number; points: Array<{ x: number; y: number }> }>>([]);
 
+  const isDossierMode = workflow.key === 'character_dossier';
   const matchingRoutes = useMemo(
     () => routes.filter((route) => route.operation === workflow.operation && route.parameters.usable),
     [routes, workflow.operation],
@@ -241,6 +243,13 @@ export function ImageStudioPanel({ projectId, initialShotId, initialWorkflow, on
       if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
     } catch { /* ignore */ }
     computeMaskCoverage();
+  }
+
+  async function reloadAssetsList(): Promise<void> {
+    try {
+      const res = await studio17Api.listAssets(projectId);
+      setAssets(res.assets);
+    } catch { /* best-effort */ }
   }
 
   async function refreshLibrary(): Promise<void> {
@@ -323,6 +332,7 @@ export function ImageStudioPanel({ projectId, initialShotId, initialWorkflow, on
   async function handleFiles(fileList: FileList | File[]): Promise<void> {
     const files = Array.from(fileList);
     if (files.length === 0) return;
+    if (isDossierMode) return;
     if (workflow.minReferences === 0) {
       setError('当前工作流不使用参考图，请切换到图生图/多参考图等工作流');
       return;
@@ -344,7 +354,7 @@ export function ImageStudioPanel({ projectId, initialShotId, initialWorkflow, on
         continue;
       }
       if (file.size > MAX_UPLOAD_BYTES) {
-        errors.push('单张图片不能超过 8MB：' + file.name);
+        errors.push('单张图片不能超过 4MB：' + file.name);
         continue;
       }
       try {
@@ -411,6 +421,7 @@ export function ImageStudioPanel({ projectId, initialShotId, initialWorkflow, on
   }
 
   async function handleGenerate(): Promise<void> {
+    if (isDossierMode) return;
     setNotice(null);
     setError(null);
     if (!selectedRoute) {
@@ -454,6 +465,7 @@ export function ImageStudioPanel({ projectId, initialShotId, initialWorkflow, on
     const params: { size?: string; aspect?: string } = {};
     if (selectedRoute.parameters.supported.includes('size') && size && sizes.includes(size)) params.size = size;
     if (selectedRoute.parameters.supported.includes('aspect') && aspect && aspects.includes(aspect)) params.aspect = aspect;
+    if (workflow.operation !== 'image.generate' && workflow.operation !== 'image.reference') return;
     const input: CreateImageGenerationRequest = {
       operation: workflow.operation,
       prompt: fullPrompt,
@@ -698,6 +710,7 @@ export function ImageStudioPanel({ projectId, initialShotId, initialWorkflow, on
 
   useEffect(() => {
     let alive = true;
+    if (isDossierMode) { setCapsLoading(false); return undefined; }
     setCapsLoading(true);
     setCapsError(null);
     studio17Api.imageCapabilities(projectId)
@@ -705,7 +718,7 @@ export function ImageStudioPanel({ projectId, initialShotId, initialWorkflow, on
       .catch((caught) => { if (alive) setCapsError(errText(caught)); })
       .finally(() => { if (alive) setCapsLoading(false); });
     return () => { alive = false; };
-  }, [projectId]);
+  }, [projectId, isDossierMode]);
 
   useEffect(() => {
     let alive = true;
@@ -763,12 +776,12 @@ export function ImageStudioPanel({ projectId, initialShotId, initialWorkflow, on
     <div className="imgw-root" data-testid="image-studio-panel">
       <header className="imgw-head">
         <div className="imgw-head-text">
-          <h2>图片生成工作区</h2>
-          <p>选择工作流与已验证路由生成图片；候选图可直接转存为角色/场景/道具资产、分镜首尾帧、参考图库，或继续图生视频，无需下载后重新上传。</p>
+          <h2>{isDossierMode ? '人物设定档案 · 本地排版工作区' : '图片生成工作区'}</h2>
+          <p>{isDossierMode ? '用项目已有或上传的子图按设定集结构本地合成 2560×1440 高清档案 PNG，可一键绑定角色资产版本，全程不调用图像模型。' : '选择工作流与已验证路由生成图片；候选图可直接转存为角色/场景/道具资产、分镜首尾帧、参考图库，或继续图生视频，无需下载后重新上传。'}</p>
         </div>
         <div className="imgw-head-badges">
-          <span className="imgw-chip imgw-chip-warn">真实模型任务 · 按路由计费</span>
-          <span className="imgw-chip">不点击不提交</span>
+          <span className={'imgw-chip ' + (isDossierMode ? 'imgw-chip-ok' : 'imgw-chip-warn')} data-testid="imgw-billing-badge">{isDossierMode ? '纯本地排版 · 零模型额度' : '真实模型任务 · 按路由计费'}</span>
+          <span className="imgw-chip">{isDossierMode ? '点击排版才合成' : '不点击不提交'}</span>
         </div>
       </header>
 
@@ -788,7 +801,16 @@ export function ImageStudioPanel({ projectId, initialShotId, initialWorkflow, on
         ))}
       </section>
 
-      <div className="imgw-layout">
+      {isDossierMode ? (
+        <CharacterDossierPanel
+          projectId={projectId}
+          assets={assets}
+          onAssetsChanged={reloadAssetsList}
+          {...(onOpenAssistant ? { onOpenAssistant } : {})}
+        />
+      ) : null}
+
+      <div className="imgw-layout" style={isDossierMode ? { display: 'none' } : undefined} hidden={isDossierMode} aria-hidden={isDossierMode}>
         <section className="imgw-panel imgw-params" aria-label="生成参数">
           <header className="imgw-panel-head">
             <div>
@@ -925,7 +947,7 @@ export function ImageStudioPanel({ projectId, initialShotId, initialWorkflow, on
               ) : null}
               <div className="imgw-refdrop" onDragOver={(event) => event.preventDefault()} onDrop={handleDrop}>
                 <div className="imgw-refdrop-text">
-                  <b>拖拽图片到此处上传（单张 ≤ 8MB）</b>
+                  <b>拖拽图片到此处上传（单张 ≤ 4MB）</b>
                   <span>也可以从参考图库或项目媒体库直接选择，无需下载再上传。</span>
                 </div>
                 <div className="imgw-refdrop-actions">

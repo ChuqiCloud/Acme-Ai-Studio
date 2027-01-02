@@ -438,8 +438,8 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
     return request('/v1/agent/tool-docs');
   },
 
-  async studioSkillDocs(packageId?: string): Promise<{ skills: SkillDocItem[] }> {
-    return request('/v1/agent/skill-docs' + query({ packageId, includeInstructions: 'true' }));
+  async studioSkillDocs(packageId?: string, projectId?: string): Promise<{ skills: SkillDocItem[] }> {
+    return request('/v1/agent/skill-docs' + query({ packageId, projectId, includeInstructions: 'true' }));
   },
 
   async planningConversationConfig(): Promise<{ config: { channelId: string | null; modelId: string | null; modelVersion: string | null; autoApprovePaid?: boolean; limits?: { contextWindow?: number; maxOutputTokens?: number; autoCompactThreshold?: number; autoCompactEnabled?: boolean; turnTimeoutMs?: number; maxContextChars?: number } } }> {

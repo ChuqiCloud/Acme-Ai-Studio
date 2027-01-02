@@ -120,6 +120,65 @@ export interface VisibleSkillRecord {
   versions: Array<{ id: string; version: string; status: SkillStatus; pinned: boolean; granted: boolean; disabledReason: string | null }>;
   pinnedReleaseId: string | null;
   permissions: string[];
+  /** For team.* packages: whether the package is enabled in this project (skill_project_setting). Always true for builtin. */
+  projectEnabled?: boolean;
+}
+
+/**
+ * Project-level enable switch for team.* packages (including agent-authored team.agent.*).
+ * Missing setting row means enabled (grants still govern team packages). Built-in packages
+ * intentionally do NOT consult this flag here: for built-ins, skill_project_setting.enabled is
+ * Skill Studio's default-selection toggle and never hides built-in skills from chat.
+ */
+export async function isTeamSkillProjectEnabled(
+  db: DbExecutor,
+  projectId: string,
+  packageIds: string[],
+): Promise<Set<string>> {
+  const enabled = new Set<string>();
+  if (!projectId || packageIds.length === 0) return enabled;
+  const unique = [...new Set(packageIds)];
+  const placeholders = unique.map(() => '?').join(', ');
+  const rows = await db.query<{ package_id: string; enabled: boolean | number }>(
+    'SELECT package_id, enabled FROM skill_project_setting WHERE project_id = ? AND package_id IN (' + placeholders + ')',
+    [projectId, ...unique],
+  ).catch(() => ({ rows: [] as Array<{ package_id: string; enabled: boolean | number }> }));
+  const disabled = new Set(rows.rows.filter((r) => !(r.enabled === true || Number(r.enabled) === 1)).map((r) => r.package_id));
+  for (const id of unique) if (!disabled.has(id)) enabled.add(id);
+  return enabled;
+}
+
+/**
+ * Writes skill_project_setting.enabled and appends skill_audit + project_event so a project-level
+ * enable/disable is visible in the immutable audit trail (skill_audit.action is a fixed enum:
+ * enable uses 'granted' with detail.projectEnabled=true, disable uses 'revoked' with
+ * detail.projectEnabled=false; neither touches skill_grant rows).
+ */
+export async function writeTeamSkillProjectEnabled(
+  tx: DbExecutor,
+  input: {
+    projectId: string; packageId: string; enabled: boolean; category?: string;
+    releaseId?: string | null; actorUserId: string; nowIso: string; sourceLabel?: string; note?: string;
+  },
+): Promise<void> {
+  const category = (input.category ?? 'storyboard').trim() || 'other';
+  await tx.query(
+    'INSERT INTO skill_project_setting (project_id, package_id, enabled, category, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?) ' +
+      'ON CONFLICT (project_id, package_id) DO UPDATE SET enabled = excluded.enabled, category = excluded.category, updated_by = excluded.updated_by, updated_at = excluded.updated_at',
+    [input.projectId, input.packageId, input.enabled ? 1 : 0, category, input.actorUserId, input.nowIso],
+  );
+  const note = input.note ?? ((input.enabled ? '在当前项目启用团队 Skill ' : '在当前项目停用团队 Skill ') + input.packageId + (input.sourceLabel ? '（' + input.sourceLabel + '）' : ''));
+  await tx.query(
+    'INSERT INTO skill_audit (id, release_id, project_id, action, actor_user_id, note, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    [
+      randomUUID(), input.releaseId ?? null, input.projectId, input.enabled ? 'granted' : 'revoked', input.actorUserId,
+      note.slice(0, 500), JSON.stringify({ packageId: input.packageId, projectEnabled: input.enabled, settingOnly: true, source: input.sourceLabel ?? 'project' }), input.nowIso,
+    ],
+  );
+  await appendProjectEvent(tx, {
+    projectId: input.projectId, type: input.enabled ? 'skill.enabled_in_project' : 'skill.disabled_in_project', actorUserId: input.actorUserId,
+    payload: { packageId: input.packageId, enabled: input.enabled, source: input.sourceLabel ?? 'project' }, now: new Date(input.nowIso),
+  });
 }
 
 export interface ImportSkillInput {
@@ -895,6 +954,8 @@ export async function listProjectSkills(
   const pins = await db.query<PinRow>('SELECT * FROM skill_pin WHERE project_id = ?', [projectId]);
   const activeGrants = new Map(grants.rows.filter((g) => g.status === 'active').map((g) => [g.release_id, g]));
   const pinByPackage = new Map(pins.rows.map((p) => [p.package_id, p]));
+  const teamPkgIds = [...new Set(releases.rows.filter((r) => r.origin !== 'builtin').map((r) => r.package_id))];
+  const teamEnabledSet = await isTeamSkillProjectEnabled(db, projectId, teamPkgIds);
   const packages = new Map<string, ReleaseRow[]>();
   for (const row of releases.rows) {
     const list = packages.get(row.package_id) ?? [];
@@ -932,6 +993,7 @@ export async function listProjectSkills(
       }),
       pinnedReleaseId: pin?.release_id ?? null,
       permissions: effective.permissions,
+      projectEnabled: isBuiltin ? true : teamEnabledSet.has(packageId),
     });
   }
   return { skills, pins: pins.rows.map(mapPin) };
@@ -962,6 +1024,14 @@ export async function resolveEffectiveSkill(
     throw new DomainError('FORBIDDEN', 'skill package is not available to this project', {
       code: 'SKILL_NOT_GRANTED', packageId: input.packageId, projectId: input.projectId,
     });
+  }
+  if (origin !== 'builtin') {
+    const enabledSet = await isTeamSkillProjectEnabled(db, input.projectId, [input.packageId]);
+    if (!enabledSet.has(input.packageId)) {
+      throw new DomainError('FORBIDDEN', '该 Skill 已在当前项目停用，重新启用后方可使用', {
+        code: 'SKILL_DISABLED_IN_PROJECT', packageId: input.packageId, projectId: input.projectId,
+      });
+    }
   }
   if (input.version !== undefined) {
     if (!nonEmpty(input.version)) throw new DomainError('VALIDATION_FAILED', 'version must be a non-empty string');

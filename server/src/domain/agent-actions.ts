@@ -16,6 +16,7 @@ import type { Database, DbExecutor } from '../db/database.js';
 import type { Actor } from './identity.js';
 import { DomainError } from './errors.js';
 import { requireProjectPermission } from './projects.js';
+import { isTeamSkillProjectEnabled } from './skills.js';
 import {
   createEpisode, listEpisodes, createScene, listScenes,
   createScriptRevision, listScriptRevisions, getScriptRevision,
@@ -27,7 +28,7 @@ import { createImageGeneration, listImageGenerations, getImageGeneration } from 
 import { enqueueJob, listJobs, getJobRecord } from './jobs.js';
 import { getBudgetSummary } from './budget.js';
 import { resolveRouteCapability, getChannel } from './channels.js';
-import { listProjectSkills } from './skills.js';
+import { listProjectSkills, resolveEffectiveSkill } from './skills.js';
 import { scopeAllows } from './shot-scope.js';
 import { readShotScope } from './shot-scope.js';
 import { listLockedSpansInternal, listLockedFactsInternal, locksAsInput } from './plan-drafts.js';
@@ -150,7 +151,13 @@ const EXTRA_NLE_CATALOG: StudioToolDoc[] = [
   { name: 'compare_models_batch', title: '多模型并排对比生成（2–4 模型）', group: 'content_write', billing: 'none', description: '选 2–4 个已启用图像或视频模型，用同一段提示词同时生成对比，返回一张整批确认卡与预估总价；用户一次确认后并行提交，结果在「多模型对比」面板并排展示。', usage: '先用 list_compare_models 查看可选模型，再让用户选定 2–4 个模型后调用。', example: '{"kind":"image","prompt":"雨夜霓虹下的少女","models":[{"modelId":"...","channelId":"..."}]}' },
   { name: 'list_compare_models', title: '列出可用于多模型对比的模型', group: 'project_read', billing: 'none', description: '列出当前项目可用于多模型并排对比的图像/视频模型路由、单价与能力。', usage: '做模型对比前调用，按费用与定位向用户推荐 2–4 个。', example: '{"kind":"image"}' },
 ];
-STUDIO_TOOL_CATALOG.push(...EXTRA_BOOKS_VOICE_CATALOG, ...EXTRA_MEMORY_CATALOG, ...EXTRA_QC_CATALOG, ...EXTRA_NLE_CATALOG);
+const EXTRA_DOSSIER_AND_AUTHORING_CATALOG: StudioToolDoc[] = [
+  { name: 'compose_character_dossier', title: '本地排版人物设定档案', group: 'content_write', billing: 'none', description: '纯本地 ffmpeg 排版：把项目已有的主肖像、三视图、6 张表情与服装/配饰/材质子图（传入 mediaObjectId 或 fileId）排版成 2560×1440 高清《人物设定档案》PNG，文字本地渲染清晰无错别字，圆盘细节可从子图裁切。立即执行，不花任何模型额度，结果在工具轨迹中展示。传 assetId 或 createAsset:true 时可把档案字段与精选独立参考子图写进同一角色资产版本。', usage: '先用 read_skill_doc 读 builtin.character-dossier 了解槽位规范；分槽生成子图（付费生图仍需确认卡）后，把 mediaObjectId 填入 slots 调用本工具；空槽留空会画占位卡，不报错。', example: '{"slots":{"hero":"<主肖像mediaObjectId>","viewFront":"<正面>","viewSide":"<侧面>","viewBack":"<背面>","expr1":"<微笑>","expr2":"<惊讶>"},"profile":{"name":"阿遥","ageIdentity":"22岁 · 信使","temperament":"外冷内热","keywords":["利落","雨衣"]},"expressionLabels":["平静","微笑","惊讶","愤怒","悲伤","坚定"],"theme":"light","createAsset":true}' },
+  { name: 'create_skill', title: '创建/迭代自建 Skill 包', group: 'content_write', billing: 'none', description: '把一套创作方法、提示词规范或流程沉淀成真正的团队 Skill 包（命名空间强制为当前项目专属 team.agent.p<项目>.<slug>，其他项目不可见也改不到）。内部走完整 manifest 静态校验并写入 skill_release、skill_audit 与项目事件；内容不可变，修改同 slug 会自动递增版本（1.0.0→1.0.1）。publish 默认 true、grantToProject 默认 true，发布后当前项目立即可用（list_skills / read_skill_doc / compile_skill_plan 均可见）。', usage: '用户要求「把这个方法做成 Skill」或你总结出一套可复用方法时使用。参数 instructionsMarkdown 写完整 Markdown 规范（目标/输入槽/提示词模板/负面约束/验收标准，单次建议 3000~8000 字符，长文可先用 write_project_file 写入项目目录再传 instructionsPath，或用 instructionsAppend 追加到上一版）。scope 只能 batch 或 shot；inputs 支持末尾加 ? 表示可选槽；promptDirective 会作为「创作规范」直接进入正式编译节点的冻结提示词。创建本身免费且绝不扣费，付费生成仍需确认卡。', example: '{"slug":"rain-noir","title":"雨夜黑色电影画风","kind":"image","scope":"shot","operation":"image.reference","inputs":["shots","styleGuide?"],"provides":["noirFrame"],"output":"noirFrame","promptDirective":"冷青蓝夜色基调，霓虹湿地反光，高反差低调光，胶片颗粒，禁止过曝与正午阳光","instructionsMarkdown":"# 雨夜黑色电影画风\n\n## 目标...","publish":true,"grantToProject":true}' },
+  { name: 'list_agent_skills', title: '列出当前项目自建 Skill', group: 'project_read', billing: 'none', description: '列出当前项目命名空间下的全部自建 Skill 及其版本、状态、当前项目是否启用、pin 的版本、输入输出槽与 promptDirective；传 slug/packageId 时默认附带完整 instructions。', usage: '在给某个自建 Skill 发新版本前，先调它查看当前生效版本与槽位声明，避免误改槽位或输出名。', example: '{"slug":"rain-noir"}' },
+  { name: 'set_skill_project_access', title: '在当前项目启用/停用自建 Skill', group: 'content_write', billing: 'none', description: '在当前项目启用或停用某个自建 Skill（仅操作 team.agent.p<当前项目> 命名空间）。停用写入项目级启用开关（skill_project_setting.enabled=0）并保留项目授权与 pin，不删除包、不影响其他项目，与 Skill Studio 开关完全同步；停用后 list_skills、read_skill_doc、discoverSkills 与 compile_skill_plan / 报价确认立刻不能使用它。', usage: '用户说「先别用 XX 这个 Skill 了」传 enabled:false；说「重新启用 XX Skill」传 enabled:true。', example: '{"slug":"rain-noir","enabled":false}' },
+];
+STUDIO_TOOL_CATALOG.push(...EXTRA_BOOKS_VOICE_CATALOG, ...EXTRA_MEMORY_CATALOG, ...EXTRA_QC_CATALOG, ...EXTRA_NLE_CATALOG, ...EXTRA_DOSSIER_AND_AUTHORING_CATALOG);
 
 export const TOOL_NAME_LABELS: Record<string, string> = Object.fromEntries(
   STUDIO_TOOL_CATALOG.map((t) => [t.name, t.title]),
@@ -181,13 +188,65 @@ export async function readSkillDocuments(
         [pkg],
       )
     : await db.query<SkillReleaseDocRow>(
-        "SELECT package_id, version, title, description, kind, scope, tools, requires, provides, manifest, instructions, status FROM skill_release WHERE status = 'published' ORDER BY CASE WHEN package_id LIKE 'builtin.%' THEN 0 ELSE 1 END, package_id ASC, version DESC LIMIT ?",
+        "SELECT package_id, version, title, description, kind, scope, tools, requires, provides, manifest, instructions, status FROM skill_release WHERE status = 'published' AND package_id LIKE 'builtin.%' ORDER BY package_id ASC, version DESC LIMIT ?",
         [limit],
       );
   const seen = new Set<string>();
   const out: Array<Record<string, unknown>> = [];
+  // team.* packages (including agent-authored team.agent.p<project>.*) are project-scoped:
+  // a project may read a release's instructions ONLY when it is published AND granted (or
+  // visible via listProjectSkills) for the given projectId. Never expose ungranted packages
+  // by guessing their packageId, and respect pin / effective-version resolution.
+  const visibleTeamEffective = new Map<string, { version: string; release: Awaited<ReturnType<typeof resolveEffectiveSkill>> }>();
+  if (!pkg || !pkg.startsWith('builtin.')) {
+    if (input.projectId) {
+      await requireProjectPermission(db, actor, input.projectId, 'read');
+      const { skills: visibleList } = await listProjectSkills(db, actor, input.projectId);
+      const teamIds = visibleList.filter((item) => item.origin !== 'builtin').map((item) => item.packageId);
+      const enabledTeamSet = await isTeamSkillProjectEnabled(db, input.projectId, teamIds);
+      for (const item of visibleList) {
+        if (item.origin !== 'builtin' && enabledTeamSet.has(item.packageId)) {
+          visibleTeamEffective.set(item.packageId, { version: item.effective.version, release: item.effective });
+        }
+      }
+    } else if (!pkg || pkg.startsWith('team.')) {
+      // Without projectId (legacy caller without project context), only built-in packages are listed.
+      if (pkg && pkg.startsWith('team.')) throw new DomainError('FORBIDDEN', '读取团队 Skill 文档必须指定 projectId 且该项目已获授权', { code: 'SKILL_NOT_GRANTED', packageId: pkg });
+    }
+  }
   for (const r of rows.rows) {
     if (seen.has(r.package_id)) continue;
+    if (r.package_id.startsWith('team.')) {
+      const allowed = visibleTeamEffective.get(r.package_id);
+      if (!allowed) continue;
+      // Only expose the project's effective release (or the explicitly requested version if it is granted).
+      if (pkg) {
+        const exactRows = rows.rows.filter((x) => x.package_id === r.package_id);
+        const grantedRow = exactRows.find((x) => x.version === allowed.version) ?? null;
+        if (!grantedRow) continue;
+        seen.add(r.package_id);
+        const base: Record<string, unknown> = {
+          packageId: grantedRow.package_id, version: grantedRow.version, title: grantedRow.title,
+          description: grantedRow.description, kind: grantedRow.kind, scope: grantedRow.scope,
+          tools: parseJsonSafe(grantedRow.tools, []), requires: parseJsonSafe(grantedRow.requires, []),
+          provides: parseJsonSafe(grantedRow.provides, []), manifest: parseJsonSafe(grantedRow.manifest, {}),
+          origin: 'team', grantedToProject: input.projectId ?? null,
+        };
+        if (input.includeInstructions !== false) base.instructions = grantedRow.instructions;
+        out.push(base);
+      } else {
+        seen.add(r.package_id);
+        const rel = allowed.release;
+        const base: Record<string, unknown> = {
+          packageId: rel.packageId, version: rel.version, title: rel.title, description: rel.description,
+          kind: rel.kind, scope: rel.scope, tools: rel.tools, requires: rel.requires, provides: rel.provides,
+          manifest: rel.manifest, origin: 'team', grantedToProject: input.projectId ?? null,
+        };
+        if (input.includeInstructions !== false) base.instructions = rel.instructions;
+        out.push(base);
+      }
+      continue;
+    }
     seen.add(r.package_id);
     const base: Record<string, unknown> = {
       packageId: r.package_id,
@@ -220,7 +279,12 @@ export async function readSkillDocuments(
       if (input.includeInstructions !== false) base.instructions = h.instructions;
       out.push(base);
     }
-    if (out.length === 0) throw new DomainError('NOT_FOUND', '未找到 Skill 包 ' + pkg, { code: 'SKILL_NOT_FOUND', packageId: pkg });
+    if (out.length === 0) {
+      if (pkg.startsWith('team.')) {
+        throw new DomainError('NOT_FOUND', '未找到当前项目可用的团队 Skill 包 ' + pkg + '（未授权、已停用或尚未发布；可在 Skill Studio 或 set_skill_project_access 重新启用）', { code: 'SKILL_NOT_GRANTED', packageId: pkg });
+      }
+      throw new DomainError('NOT_FOUND', '未找到 Skill 包 ' + pkg, { code: 'SKILL_NOT_FOUND', packageId: pkg });
+    }
     return { skills: out };
   }
   for (const h of HARNESS_SKILLS) {
@@ -234,6 +298,20 @@ export async function readSkillDocuments(
     };
     if (input.includeInstructions !== false) base.instructions = h.instructions;
     out.push(base);
+  }
+  if (!pkg) {
+    for (const [packageId, info] of visibleTeamEffective) {
+      if (seen.has(packageId)) continue;
+      seen.add(packageId);
+      const rel = info.release;
+      const base: Record<string, unknown> = {
+        packageId: rel.packageId, version: rel.version, title: rel.title, description: rel.description,
+        kind: rel.kind, scope: rel.scope, tools: rel.tools, requires: rel.requires, provides: rel.provides,
+        manifest: rel.manifest, origin: 'team', grantedToProject: input.projectId ?? null,
+      };
+      if (input.includeInstructions !== false) base.instructions = rel.instructions;
+      out.push(base);
+    }
   }
   return { skills: out };
 }

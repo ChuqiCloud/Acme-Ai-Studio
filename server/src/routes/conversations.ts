@@ -763,6 +763,7 @@ export function registerConversationRoutes(app: FastifyInstance, database: Datab
     const query = request.query as Record<string, unknown>;
     return readSkillDocuments(database, actor, {
       ...(typeof query.packageId === 'string' && query.packageId ? { packageId: query.packageId } : {}),
+      ...(typeof query.projectId === 'string' && query.projectId ? { projectId: query.projectId } : {}),
       includeInstructions: query.includeInstructions !== 'false',
       limit: typeof query.limit === 'string' ? Number.parseInt(query.limit, 10) || 30 : 30,
     });

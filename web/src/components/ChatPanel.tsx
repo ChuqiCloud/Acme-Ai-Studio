@@ -626,16 +626,20 @@ function TurnTraceDisclosure({ trace, turn, compact, projectId }: { trace: TurnT
                         <b>{t.label}</b>
                         <small>{t.running ? '执行中' : t.isError ? '失败' : '已完成'}</small>
                       </div>
-                      {t.summary && t.toolName !== 'capture_video_frame' ? <pre className="cp-trace-tool-summary">{formatToolSummary(t.summary)}</pre> : null}
-                      {t.toolName === 'capture_video_frame' && projectId && (t.detail?.fileId as string | undefined) ? (
-                        <div className="cp-trace-frame-thumb" data-testid="trace-frame-thumb">
+                      {t.summary && !isInlineTraceTool(t.toolName) ? <pre className="cp-trace-tool-summary">{formatToolSummary(t.summary)}</pre> : null}
+                      {isInlineTraceTool(t.toolName) && projectId && (t.detail?.fileId as string | undefined) ? (
+                        <div className="cp-trace-frame-thumb" data-testid={t.toolName === 'compose_character_dossier' ? 'trace-dossier-thumb' : 'trace-frame-thumb'}>
                           <MediaView
                             projectId={projectId}
                             fileId={String(t.detail?.fileId)}
                             kind="image"
                             alt={t.label + (typeof t.detail?.timestampSeconds === 'number' ? ' ' + Number(t.detail.timestampSeconds).toFixed(2) + 's' : '')}
                           />
-                          <div className="cp-trace-frame-meta">抽帧时间点 {typeof t.detail?.timestampSeconds === 'number' ? Number(t.detail.timestampSeconds).toFixed(2) + 's' : '默认'} · 已存入项目媒体库，可作参考图或首帧</div>
+                          <div className="cp-trace-frame-meta">
+                            {t.toolName === 'compose_character_dossier'
+                              ? '本地排版《人物设定档案》' + (t.detail?.characterName ? ' · ' + String(t.detail.characterName) : '') + ' · 2560×1440 · 零模型额度 · 已存入项目媒体库'
+                              : '抽帧时间点 ' + (typeof t.detail?.timestampSeconds === 'number' ? Number(t.detail.timestampSeconds).toFixed(2) + 's' : '默认') + ' · 已存入项目媒体库，可作参考图或首帧'}
+                          </div>
                         </div>
                       ) : null}
                     </div>
@@ -857,7 +861,7 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
     refetchInterval: activeTurn ? 1200 : 6000,
   });
   const toolDocs = useQuery({ queryKey: ['studio-tool-docs'], queryFn: async () => api.studioToolDocs(), enabled: openDocTab !== null });
-  const skillDocs = useQuery({ queryKey: ['studio-skill-docs'], queryFn: async () => api.studioSkillDocs(), enabled: openDocTab === 'skills' });
+  const skillDocs = useQuery({ queryKey: ['studio-skill-docs', projectId], queryFn: async () => api.studioSkillDocs(undefined, projectId), enabled: openDocTab === 'skills' });
 
   const actions = useMemo(() => actionsQuery.data?.actions ?? [], [actionsQuery.data]);
   const actionsById = useMemo(() => new Map(actions.map((a) => [a.id, a])), [actions]);
@@ -1055,7 +1059,13 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
         const uploaded = await api.uploadFile(projectId, { name: info.name, contentType: info.contentType, contentBase64 });
         setAttachments((prev) => prev.map((it) => it.localId === localId ? { ...it, uploading: false, fileId: uploaded.id, byteSize: uploaded.byteSize } : it));
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
+        let msg = err instanceof Error ? err.message : String(err);
+        const statusCode = (err as { statusCode?: unknown; status?: unknown } | null)?.statusCode ?? (err as { status?: unknown } | null)?.status;
+        if (statusCode === 413 || (err && typeof err === 'object' && 'code' in err && String((err as { code?: unknown }).code) === 'PAYLOAD_TOO_LARGE') || /request body is too large/i.test(msg)) {
+          msg = '图片超过服务端单次上传上限（解码后 ≤ 4MB），请先压缩为 JPG 或缩小分辨率后再粘贴/上传';
+        } else if (msg === 'Failed to fetch' || /fetch failed/i.test(msg)) {
+          msg = '连接本地服务时被中断（若图片体积较大请先压到 1MB 以内再试；若持续出现请检查本地服务是否仍在运行）';
+        }
         setAttachments((prev) => prev.map((it) => it.localId === localId ? { ...it, uploading: false, error: msg } : it));
         setAttachError('「' + info.name + '」上传失败：' + msg);
       }

@@ -104,7 +104,7 @@ export function buildTurnTraceFromEvents(
         target.summary = String(e.payload.summary ?? '').slice(0, 600);
         if (e.payload.detail && typeof e.payload.detail === 'object' && !Array.isArray(e.payload.detail)) {
           target.detail = e.payload.detail as Record<string, unknown>;
-        } else if (target.toolName === 'capture_video_frame') {
+        } else if (target.toolName === 'capture_video_frame' || target.toolName === 'compose_character_dossier') {
           // Fallback: extract fileId from tool result summary JSON string when backend didn't send detail.
           try {
             const p = JSON.parse(target.summary) as Record<string, unknown>;
@@ -153,7 +153,7 @@ export function buildTurnTraceFromMessage(message: Message, turn: Turn | undefin
   const tools: ToolTraceItem[] = rawTools.map((t, i) => {
     const toolName = String(t.toolName ?? 'tool');
     let detail: Record<string, unknown> | undefined = (t.detail && typeof t.detail === 'object' && !Array.isArray(t.detail)) ? t.detail as Record<string, unknown> : undefined;
-    if (!detail && toolName === 'capture_video_frame' && typeof t.summary === 'string') {
+    if (!detail && (toolName === 'capture_video_frame' || toolName === 'compose_character_dossier') && typeof t.summary === 'string') {
       try {
         const p = JSON.parse(t.summary) as Record<string, unknown>;
         if (typeof p.fileId === 'string') detail = { fileId: p.fileId, timestampSeconds: p.timestampSeconds };

@@ -171,9 +171,9 @@ export interface ImageRefList { refs: ShotImageRef[]; library: ReferenceLibraryI
 
 export type ImageWorkflowKey =
   | 'text_to_image' | 'image_to_image' | 'multi_reference' | 'inpaint' | 'outpaint'
-  | 'background_replace' | 'style_transfer' | 'character_consistency' | 'upscale' | 'batch';
+  | 'background_replace' | 'style_transfer' | 'character_consistency' | 'upscale' | 'batch' | 'character_dossier';
 
-export interface ImageWorkflowDef { key: ImageWorkflowKey; label: string; hint: string; operation: 'image.generate' | 'image.reference'; minReferences: number; maxReferences: number; defaultCandidates: number; needsMask?: boolean; promptPrefix?: string; };
+export interface ImageWorkflowDef { key: ImageWorkflowKey; label: string; hint: string; operation: 'image.generate' | 'image.reference' | 'local.compose'; minReferences: number; maxReferences: number; defaultCandidates: number; needsMask?: boolean; promptPrefix?: string; };
 
 export const IMAGE_WORKFLOWS: ImageWorkflowDef[] = [
   { key: 'text_to_image', label: '文生图', hint: '只用提示词生成画面', operation: 'image.generate', minReferences: 0, maxReferences: 0, defaultCandidates: 1 },
@@ -186,6 +186,7 @@ export const IMAGE_WORKFLOWS: ImageWorkflowDef[] = [
   { key: 'character_consistency', label: '角色一致性', hint: '跨镜头保持角色外观一致', operation: 'image.reference', minReferences: 1, maxReferences: 4, defaultCandidates: 2, promptPrefix: '严格保持角色脸型、发型、服装与配色一致，仅改变动作与场景：' },
   { key: 'upscale', label: '高清修复', hint: '补充细节与清晰度', operation: 'image.reference', minReferences: 1, maxReferences: 1, defaultCandidates: 1, promptPrefix: '对画面做高清修复：增强细节、纹理与边缘清晰度，修正噪点与模糊，不改变构图：' },
   { key: 'batch', label: '批量生成', hint: '一次生成多张候选', operation: 'image.generate', minReferences: 0, maxReferences: 0, defaultCandidates: 4 },
+  { key: 'character_dossier', label: '人物设定档案', hint: '纯本地排版：主肖像+档案、三视图、6表情、服装配饰材质高清合成', operation: 'local.compose', minReferences: 1, maxReferences: 13, defaultCandidates: 1 },
 ];
 
 // ---------- storyboard ----------

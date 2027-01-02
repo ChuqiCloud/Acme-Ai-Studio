@@ -32,3 +32,4 @@ export { registerSkillStudioRoutes } from './skill-studio.js';
 export { registerStoryboardRoutes } from './storyboard.js';
 export { registerScriptVersionRoutes } from './script-versions.js';
 export { registerImageRefRoutes } from './image-refs.js';
+export { registerCharacterDossierRoutes, type CharacterDossierRouteOptions } from './character-dossier.js';

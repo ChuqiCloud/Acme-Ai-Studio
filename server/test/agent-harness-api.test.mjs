@@ -55,7 +55,7 @@ test('HTTP harness flow: system prompt self-identity, model self-config tool, co
 
     const docs = await app.inject({ method: 'GET', url: '/v1/agent/skill-docs', headers });
     assert.equal(docs.statusCode, 200, docs.body);
-    assert.equal(docs.json().skills.filter((s) => s.harnessBuiltin === true).length, 11);
+    assert.equal(docs.json().skills.filter((s) => s.harnessBuiltin === true).length, 13);
     const oneSkill = await app.inject({ method: 'GET', url: '/v1/agent/skill-docs?packageId=builtin.pipeline-director', headers });
     assert.equal(oneSkill.statusCode, 200);
     assert.equal(oneSkill.json().skills.length, 1);

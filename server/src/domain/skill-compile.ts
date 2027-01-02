@@ -324,16 +324,23 @@ async function readShotFacts(
   const revisionById = new Map<string, PromptAssetFact>();
   if (revisionIds.length > 0) {
     const revisionRows = await db.query<{
-      id: string; asset_id: string; label: string; description: string; kind: string; name: string; asset_description: string;
+      id: string; asset_id: string; label: string; description: string; kind: string; name: string; asset_description: string; attributes: unknown;
     }>(
-      'SELECT r.id AS id, r.asset_id AS asset_id, r.label AS label, r.description AS description, a.kind AS kind, a.name AS name, a.description AS asset_description ' +
+      'SELECT r.id AS id, r.asset_id AS asset_id, r.label AS label, r.description AS description, a.kind AS kind, a.name AS name, a.description AS asset_description, r.attributes AS attributes ' +
         'FROM asset_revision r JOIN asset a ON a.id = r.asset_id WHERE r.project_id = ? AND r.id IN (' + revisionIds.map(() => '?').join(', ') + ')',
       [input.projectId, ...revisionIds],
     );
     for (const rev of revisionRows.rows) {
+      let parsedAttrs: Record<string, unknown> | undefined;
+      if (typeof rev.attributes === 'string') {
+        try { const p = JSON.parse(rev.attributes) as unknown; if (p && typeof p === 'object' && !Array.isArray(p)) parsedAttrs = p as Record<string, unknown>; } catch { /* ignore */ }
+      } else if (rev.attributes && typeof rev.attributes === 'object' && !Array.isArray(rev.attributes)) {
+        parsedAttrs = rev.attributes as Record<string, unknown>;
+      }
       revisionById.set(rev.id, {
         role: '', assetId: rev.asset_id, assetName: rev.name, assetDescription: rev.asset_description,
         revisionId: rev.id, revisionLabel: rev.label, revisionDescription: rev.description,
+        ...(parsedAttrs ? { attributes: parsedAttrs } : {}),
       });
     }
   }
@@ -905,6 +912,8 @@ export async function compileSkillPlan(
       skill: {
         packageId: node.shape.release.packageId, title: node.shape.release.title,
         description: node.shape.release.description, outputSlot: node.shape.output, scope: node.shape.scope,
+        ...(typeof node.shape.release.manifest.promptDirective === 'string' && node.shape.release.manifest.promptDirective.trim()
+          ? { promptDirective: node.shape.release.manifest.promptDirective } : {}),
       },
       shot: node.shot === null ? null : (shotByKey.get(node.shot.shotId)?.prompt ?? null),
       range: shots.map((s) => s.prompt),

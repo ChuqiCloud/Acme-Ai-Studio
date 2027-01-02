@@ -67,8 +67,8 @@ test('catalog, PLANNING_TOOL_NAMES and buildPlanningTools expose all 12 harness 
     const admin = await makeUser(db, 'admin', 'h-admin');
     const proj = await createProject(db, admin, { name: '目录校验', template: 'comic_drama', aspect: '16:9' });
     const conv = await createConversation(db, admin, { projectId: proj.id, title: 'harness' });
-    assert.equal(HARNESS_SKILLS.length, 11);
-    assert.equal(listHarnessSkills().length, 11);
+    assert.equal(HARNESS_SKILLS.length, 13);
+    assert.equal(listHarnessSkills().length, 13);
     assert.equal(findHarnessSkill('builtin.model-ops')?.packageId, 'builtin.model-ops');
     assert.equal(findHarnessSkill('builtin.no-such'), undefined);
     assert.ok(STUDIO_TOOL_CATALOG.length >= 36);
@@ -109,8 +109,8 @@ test('catalog, PLANNING_TOOL_NAMES and buildPlanningTools expose all 12 harness 
     assert.ok(sys.includes('【实例渠道摘要】'));
 
     const listed = await readSkillDocuments(db, admin, {});
-    assert.equal(listed.skills.length, 17);
-    assert.equal(listed.skills.filter((s) => s.harnessBuiltin === true).length, 11);
+    assert.equal(listed.skills.length, 19);
+    assert.equal(listed.skills.filter((s) => s.harnessBuiltin === true).length, 13);
     const doc = await readSkillDocuments(db, admin, { packageId: 'builtin.model-ops' });
     assert.equal(doc.skills.length, 1);
     assert.equal(doc.skills[0].harnessBuiltin, true);

@@ -1902,6 +1902,30 @@ export function buildOpenApi(version: string) {
           },
         },
       },
+      '/v1/projects/{projectId}/character-dossier/slots': {
+        get: {
+          operationId: 'getCharacterDossierSlots',
+          summary: 'List character dossier slot definitions, default expression labels, output dimensions and themes. Local layout only (zero model quota).',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'Slot catalog', content: { 'application/json': { schema: { type: 'object' } } } },
+            '403': { description: 'Not a project member', content: json('ErrorEnvelope') },
+          },
+        },
+      },
+      '/v1/projects/{projectId}/character-dossier': {
+        post: {
+          operationId: 'composeCharacterDossier',
+          summary: 'Compose a 2560x1440 Character Dossier PNG locally with ffmpeg from project-owned slot images and profile fields. Free and local (no vendor model calls); optionally writes attributes.dossier and curated reference images into one asset revision.',
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/CharacterDossierRequest' } } } },
+          responses: {
+            '200': { description: 'Composed dossier PNG metadata', content: { 'application/json': { schema: { $ref: '#/components/schemas/CharacterDossierResult' } } } },
+            '400': { description: 'Validation failed (e.g. missing hero or non-image slot)', content: json('ErrorEnvelope') },
+            '403': { description: 'Missing content_write on project', content: json('ErrorEnvelope') },
+          },
+        },
+      },
       '/v1/projects/{projectId}/skill-plans': {
         post: {
           operationId: 'compileSkillPlan',
@@ -5427,6 +5451,39 @@ export function buildOpenApi(version: string) {
             shared: { type: 'array', items: { $ref: '#/components/schemas/CompiledSkillShared' } },
             externalInputs: { type: 'object', additionalProperties: { type: 'string' } },
             shotOverrides: { type: 'object', additionalProperties: { $ref: '#/components/schemas/ShotOverride' } },
+          },
+        },
+        CharacterDossierRequest: {
+          type: 'object',
+          properties: {
+            title: { type: 'string' },
+            theme: { type: 'string', enum: ['light', 'dark'] },
+            accentColor: { type: 'string' },
+            styleTag: { type: 'string' },
+            slots: { type: 'object', additionalProperties: { type: 'string' } },
+            profile: { type: 'object', additionalProperties: true },
+            expressionLabels: { type: 'array', items: { type: 'string' } },
+            swatches: { type: 'object', additionalProperties: true },
+            assetId: { type: 'string' },
+            createAsset: { type: 'boolean' },
+            bindToAsset: { type: 'boolean' },
+            label: { type: 'string' },
+          },
+        },
+        CharacterDossierResult: {
+          type: 'object',
+          required: ['fileId', 'mediaObjectId', 'width', 'height', 'status'],
+          properties: {
+            kind: { type: 'string' },
+            status: { type: 'string' },
+            fileId: { type: 'string' },
+            mediaObjectId: { type: 'string' },
+            width: { type: 'integer' },
+            height: { type: 'integer' },
+            byteSize: { type: 'integer' },
+            assetId: { type: 'string' },
+            assetRevisionId: { type: 'string' },
+            message: { type: 'string' },
           },
         },
         CompileSkillPlanRequest: {

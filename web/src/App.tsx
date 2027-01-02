@@ -1,5 +1,6 @@
 import { Component, useEffect, useMemo, useState, type ErrorInfo, type ReactNode, type JSX } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import type { ImageWorkflowKey } from './lib/studio17';
 import { api, ApiError, currentToken, setToken, setUnauthorizedHandler } from './lib/api';
 import { useStudio } from './state/store';
 import { Login } from './components/Login';
@@ -98,7 +99,7 @@ export function App(): JSX.Element {
   const setView = useStudio((state) => state.setView);
   const panel = useStudio((state) => state.panel);
   const setPanel = useStudio((state) => state.setPanel);
-  const [panelContext, setPanelContext] = useState<{ shotId?: string | null; workflow?: 'text_to_image' | 'image_to_image' | 'multi_reference' | 'inpaint' | 'outpaint' | 'background_replace' | 'style_transfer' | 'character_consistency' | 'upscale' | 'batch'; prompt?: string; compareKind?: 'image' | 'video' }>({});
+  const [panelContext, setPanelContext] = useState<{ shotId?: string | null; workflow?: ImageWorkflowKey; prompt?: string; compareKind?: 'image' | 'video' }>({});
   const openAssistantDraft = (prompt: string): void => {
     setAssistantOpen(true);
     // GDA mounts ChatPanel with dockId="global-assistant"; deliver once its ChatPanel has subscribed.

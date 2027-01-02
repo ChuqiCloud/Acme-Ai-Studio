@@ -1,5 +1,5 @@
 import type { DbExecutor } from '../db/database.js';
-import { listProjectSkills, type VisibleSkillRecord } from './skills.js';
+import { isTeamSkillProjectEnabled, listProjectSkills, type VisibleSkillRecord } from './skills.js';
 
 export const MAX_RECOMMENDATIONS = 6;
 export const MAX_DESCRIPTION_CHARS = 160;
@@ -182,7 +182,9 @@ export async function discoverSkills(
   actor: Parameters<typeof listProjectSkills>[1],
   input: { projectId: string; intent?: string; requestedPackageIds?: string[]; shotIds?: string[] },
 ): Promise<SkillDiscovery> {
-  const { skills } = await listProjectSkills(db, actor, input.projectId);
+  const { skills: rawSkills } = await listProjectSkills(db, actor, input.projectId);
+  const teamEnabledSet = await isTeamSkillProjectEnabled(db, input.projectId, rawSkills.filter((s) => s.origin !== 'builtin').map((s) => s.packageId));
+  const skills = rawSkills.filter((s) => s.origin === 'builtin' || teamEnabledSet.has(s.packageId));
   const candidates = skills.map(toCandidate).sort((a, b) => a.packageId.localeCompare(b.packageId));
   const truncated = candidates.length > MAX_SKILLS_IN_CONTEXT;
   const visible = candidates.slice(0, MAX_SKILLS_IN_CONTEXT);

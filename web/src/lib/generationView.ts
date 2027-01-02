@@ -12,7 +12,7 @@ export const GENERATION_TRACKING_TOOLS: ReadonlySet<string> = new Set([
  * collapsible tool-trace row (like other tools), never as a standalone full-width card in the chat flow.
  */
 export function isInlineTraceTool(toolName: string): boolean {
-  return toolName === 'capture_video_frame';
+  return toolName === 'capture_video_frame' || toolName === 'compose_character_dossier';
 }
 
 export interface ActionCardLike {

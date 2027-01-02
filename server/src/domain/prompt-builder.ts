@@ -21,6 +21,8 @@ export interface PromptAssetFact {
   revisionId: string;
   revisionLabel: string;
   revisionDescription: string;
+  /** Structured asset revision attributes; only dossier facts are surfaced, when present. */
+  attributes?: Record<string, unknown>;
 }
 
 export interface PromptSceneFact {
@@ -48,6 +50,8 @@ export interface PromptSkillFact {
   description: string;
   outputSlot: string;
   scope: string;
+  /** Explicit manifest promptDirective (agent-authored skills); absent for built-ins. */
+  promptDirective?: string;
 }
 
 export interface BuildNodePromptInput {
@@ -81,12 +85,29 @@ function clean(value: string | null | undefined, max: number): string {
   return text.slice(0, Math.max(0, max - 1)) + '…';
 }
 
+export function dossierFactText(attributes: Record<string, unknown> | undefined): string {
+  if (!attributes || typeof attributes !== 'object') return '';
+  const d = attributes.dossier;
+  if (!d || typeof d !== 'object' || Array.isArray(d)) return '';
+  const profile = (d as Record<string, unknown>).profile;
+  if (!profile || typeof profile !== 'object' || Array.isArray(profile)) return '';
+  const p = profile as Record<string, unknown>;
+  const pick = (k: string, max: number): string => clean(typeof p[k] === 'string' ? p[k] as string : '', max);
+  const parts = [
+    pick('ageIdentity', 60), pick('temperament', 50), pick('bodyType', 50),
+    pick('skinHair', 50), pick('keywords', 80), pick('outfitNotes', 80), pick('accessoryNotes', 80),
+  ].filter((s) => s.length > 0);
+  return parts.join('；');
+}
+
 function assetLine(asset: PromptAssetFact): string {
   const roleLabel = asset.role === 'character' ? '角色' : asset.role === 'costume' ? '造型' : asset.role === 'scene' ? '场景' : '道具';
   const label = clean(asset.revisionLabel, 80);
   const detail = clean(asset.revisionDescription || asset.assetDescription, 200);
   const name = clean(asset.assetName, 80);
-  return '- ' + roleLabel + '：' + name + '（' + label + '）' + (detail.length > 0 ? ' — ' + detail : '');
+  const base = '- ' + roleLabel + '：' + name + '（' + label + '）' + (detail.length > 0 ? ' — ' + detail : '');
+  const dossier = dossierFactText(asset.attributes);
+  return dossier.length > 0 ? base + '\n  档案要点：' + dossier : base;
 }
 
 function sceneLine(scene: PromptSceneFact): string {
@@ -125,6 +146,8 @@ export function buildNodePrompt(input: BuildNodePromptInput): string {
   lines.push(input.skill.title + '（' + input.skill.packageId + ' · ' + input.skill.outputSlot + (input.units > 1 && input.unitsUnit !== '' ? ' · ' + String(input.units) + ' ' + input.unitsUnit : '') + '）');
   const directive = clean(input.skill.description, 200);
   if (directive.length > 0) lines.push('要求：' + directive);
+  const spec = clean(input.skill.promptDirective, 1500);
+  if (spec.length > 0) lines.push('创作规范：' + spec);
 
   const referenceSlot = input.skill.scope === 'batch' && (input.skill.outputSlot === 'characterSheet' || input.skill.outputSlot === 'sceneRefs');
   if (input.shot !== null && referenceSlot) {
@@ -168,6 +191,26 @@ export function buildNodePrompt(input: BuildNodePromptInput): string {
   if (input.durationSeconds !== null) lines.push('指定时长：' + String(input.durationSeconds) + ' 秒');
   if (input.overrideReason !== null && input.overrideReason.trim().length > 0) lines.push('按镜覆盖原因：' + clean(input.overrideReason, 200));
   return lines.join('\n');
+}
+
+/**
+ * Derives a bounded promptDirective from an agent skill's Markdown instructions when the author
+ * does not supply one explicitly. Skips frontmatter, headings and blank lines.
+ */
+export function derivePromptDirectiveFromInstructions(instructions: string, maxChars = 900): string {
+  let body = instructions.replace(/\r\n/g, '\n');
+  if (body.startsWith('---')) {
+    const end = body.indexOf('\n---', 3);
+    if (end > 0) body = body.slice(end + 4);
+  }
+  const lines: string[] = [];
+  for (const raw of body.split('\n')) {
+    const t = raw.trim();
+    if (!t || t.startsWith('#')) continue;
+    const cleaned = t.replace(/^[-*]\s+/, '').replace(/^\d+[.)]\s+/, '').trim();
+    if (cleaned) lines.push(cleaned);
+  }
+  return clean(lines.join('；'), maxChars);
 }
 
 /** The per-unit text actually submitted: the frozen prompt plus the deterministic view suffix. */

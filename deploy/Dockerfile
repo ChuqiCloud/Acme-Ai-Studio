@@ -10,8 +10,9 @@ COPY server/src ./src
 RUN npm run build && npm prune --omit=dev
 
 FROM node:24-alpine AS runtime
-# ffmpeg + ffprobe are required by the server render engine (timeline rough cut & audio mux).
-RUN apk add --no-cache ffmpeg
+# ffmpeg + ffprobe are required by the server render engine (timeline rough cut & audio mux);
+# Noto CJK fonts are required for local Chinese character-dossier drawtext rendering.
+RUN apk add --no-cache ffmpeg font-noto-cjk fontconfig
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     PORT=8787 \

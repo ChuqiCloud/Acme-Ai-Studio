@@ -133,9 +133,9 @@ test('creative brief: presets, merge persistence, aspect sync, validation & perm
   assert.ok(describeBriefForPrompt(presetBriefForTemplate('brand_film', '16:9'), '16:9', false).includes('尚未与用户确认'));
 });
 
-test('genre skills: 11 harness docs registered, 7 new positioning/genre manuals readable via read_skill_doc', async (t) => {
+test('genre skills: 13 harness docs registered, positioning/genre/dossier/authoring manuals readable via read_skill_doc', async (t) => {
   const { db } = await setupApp(t);
-  assert.equal(HARNESS_SKILLS.length, 11);
+  assert.equal(HARNESS_SKILLS.length, 13);
   const expected = [
     'builtin.creative-brief', 'builtin.genre-comic-drama', 'builtin.genre-live-drama',
     'builtin.genre-corporate-film', 'builtin.genre-product-promo', 'builtin.genre-ecommerce-ad', 'builtin.genre-mv-trailer',
@@ -147,7 +147,7 @@ test('genre skills: 11 harness docs registered, 7 new positioning/genre manuals 
   }
   assert.ok(findHarnessSkill('builtin.genre-product-promo').instructions.includes('真实'));
   const listed = await readSkillDocuments(db, { userId: 'u', username: 'u', displayName: 'U', instanceRole: 'admin' }, { limit: 30 });
-  assert.equal(listed.skills.filter((s) => s.harnessBuiltin === true).length, 11);
+  assert.equal(listed.skills.filter((s) => s.harnessBuiltin === true).length, 13);
   const single = await readSkillDocuments(db, { userId: 'u', username: 'u', displayName: 'U', instanceRole: 'admin' }, { packageId: 'builtin.genre-product-promo' });
   assert.equal(single.skills.length, 1);
   assert.match(String(single.skills[0].instructions), /UI|界面/);

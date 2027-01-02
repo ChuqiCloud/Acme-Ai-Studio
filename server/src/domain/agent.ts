@@ -39,7 +39,7 @@ import type { Actor } from './identity.js';
 import { DomainError } from './errors.js';
 import { requireProjectPermission } from './projects.js';
 import { listAllowedRoutes, getProjectPolicy } from './egress.js';
-import { listProjectSkills, type VisibleSkillRecord } from './skills.js';
+import { isTeamSkillProjectEnabled, listProjectSkills, type VisibleSkillRecord } from './skills.js';
 import { compileSkillPlan } from './skill-compile.js';
 import { discoverSkills } from './skill-discovery.js';
 import { getRateVersion, type ChannelProtocol } from './channels.js';
@@ -47,6 +47,8 @@ import { listJobs, forceCancelJobLocal, nudgeJobsDueNow, notifyWorkerWake } from
 import { webSearch, webFetchPage } from './web-tools.js';
 import { listWorkspaceDirectory, readWorkspaceFile, writeWorkspaceFile, searchWorkspaceFiles, readWorkspaceFilesBatch, writeWorkspaceFilesBatch } from './project-fs.js';
 import { captureVideoFrame, startVideoEditJob } from './video-edit.js';
+import { composeCharacterDossier } from './character-dossier-layout.js';
+import { createOrUpdateAgentSkill, listAgentSkills, setAgentSkillProjectAccess } from './agent-skill-authoring.js';
 import { attachActionCardToTranscript } from './agent-actions.js';
 import { readProjectWorkspaceRoot, updateProjectWorkspaceRoot, createProject } from './projects.js';
 import { listImageGenerations } from './image-generation.js';
@@ -157,6 +159,10 @@ export const PLANNING_TOOL_NAMES = [
   'write_project_files',
   'search_project_files',
   'capture_video_frame',
+  'compose_character_dossier',
+  'create_skill',
+  'list_agent_skills',
+  'set_skill_project_access',
   'edit_video',
   'concat_videos',
   'create_project',
@@ -657,6 +663,8 @@ export function buildPlanningSystemPrompt(
     '  15. builtin.genre-product-promo（软件/App 产品宣传片创作规范）：痛点-功能-价值结构、真实 UI 截图做首帧（严禁假 UI 冒充）与动效包装。',
     '  16. builtin.genre-ecommerce-ad（电商带货广告规范）：黄金前 3 秒卖点钩子、痛点种草与转化引导。',
     '  17. builtin.genre-mv-trailer（音乐 MV / 概念预告规范）：节拍卡点、视觉母题与悬念混剪。',
+    '  18. builtin.character-dossier（人物设定档案）：主肖像+档案字段、三视图、6 表情、服装/配饰/材质细节的分槽提示词规范与本地零额度高清排版 compose_character_dossier。',
+    '  19. builtin.skill-authoring（Skill 自主创作与管理）：如何把创作方法/用户流程创建成真正的自建 Skill 包（create_skill / list_agent_skills / set_skill_project_access），自动校验、发布、授权当前项目并自检编译。',
     '  先读规范再按规范写提示词与参数，会比盲目调用效果好得多。遗忘工具用法时可调 list_studio_tools；首次配置渠道或做专业剧本流程前，建议先 read_skill_doc 读取上述 Harness 规范。',
     '上下文智能压缩与自我控制：上下文由模型元数据（models.dev）自动匹配窗口大小（也可被管理员在模型设置中显式覆盖）。当对话历史变长接近预算时会自动把较早历史整理成结构化摘要（原始记录保留不删除）。在单轮工具调用较多、读文件/网页/子模型结果堆积导致上下文膨胀时，你可以主动调用 compact_context 进行选择性压缩：mode:"tool_results" 折叠较早的工具返回结果（保留 tool_call_id 配对与最近 N 条原文）、mode:"range" 压缩指定消息索引区间、mode:"all" 压缩当前上下文中较早的对话、mode:"history" 把跨轮持久历史中较早部分沉淀为长期摘要。永远不要用 compact_context 删除最新用户指令或当前正在处理的输入。',
     'Agent Harness 能力（类似 DeepSeek Harness 的自主扩展）：',
@@ -672,6 +680,8 @@ export function buildPlanningSystemPrompt(
     '- 图片与文件附件：用户可在输入框上方粘贴图片或文件。支持视觉的模型会直接看到图片像素；纯文本大脑模型会收到图片的 fileId / mediaObjectId，你可以直接把 mediaObjectId 传给 generate_image 的 referenceMediaIds 或 generate_video 的 firstFrameMediaId 来使用这张图。',
     '- 专业剧本流程：保存剧本或创建分镜后，可用 render_screenplay_flow 在对话中渲染专业剧本流程看板（阶段进度、剧本排版、分镜卡、首帧/视频预览、一键下一步），再用 create_rough_cut 与 start_render_export 串成粗剪和导出。',
     '- 原著小说阅读与高级检索（纯本地全文索引，百万字毫秒级检索，免费不花额度）：用户提到原著、小说、原书第几章、书里人物设定或让你改编某本小说时，先用 list_books 查已导入书籍；未导入则用 import_book（支持 .txt 自动识别 GBK/UTF-8/.epub/.docx/.zip 或粘贴文本，传 sourceWorkspaceRelPath / filePath / contentText，自动分卷分章）。读章节用 list_book_chapters 看目录、read_book_chapters 按章节序号/区间/标题关键字随意读取（如 chapterSelectors:["第三章"]）；查剧情伏笔、人物关系、台词出处用 search_book（支持多词 AND/OR、布尔 "+必须 -排除 OR 短语"、正则、跨标点匹配 ignorePunctuation、按说话人检索台词 speaker 参数、章节范围过滤、排除词 excludeTerms）。用 analyze_book_characters 可全书挖掘角色提及/台词归属/性别线索/代表台词与声线建议，辅助选角与声音绑定。改编原著时先读相关章节原文再写剧本，锁定台词不得篡改。',
+    '- 人物设定档案（本地零额度排版 compose_character_dossier）：当用户要「人物设定档案 / 角色设定集 / 三视图+表情+服配材质档案 / Character Sheet 设定海报」时，先 read_skill_doc 读 builtin.character-dossier 规范。画风继承项目 styleGuide 与角色参考，绝不让模型画带中文标注的整张拼版。子图分槽生成（纯色干净底、无文字无水印无网格；表情与三视图必须传主肖像 referenceMediaIds 锁脸；付费生图照旧弹确认卡），然后用免费的 compose_character_dossier 本地合成 2560×1440 高清 PNG（文字本地渲染零错别字，圆盘细节本地裁切），并可传 assetId 或 createAsset:true 把档案字段 attributes.dossier 与精选独立参考子图写进同一角色资产版本（下游提示词与穿帮检测自动引用档案要点，生图引用独立子图而非整张带字海报）。',
+    '- Skill 自主创作能力（像完整 Agent 一样沉淀方法）：用户说「把这个方法做成 Skill / 以后按这个流程」或你总结出被认可的可复用创作方法时，先 read_skill_doc 读 builtin.skill-authoring 并调用 create_skill 把方法写成真正的团队 Skill 包（命名空间自动限制为当前项目 team.agent.p<项目>.*，不会与其他项目冲突；发布并授权当前项目后立即可用）。创建后用 list_skills 与 read_skill_doc 验证可检索可读，再用 compile_skill_plan 自检编译图（issues 非空时修正 inputs 后同 slug 重新发新版本）。修改已有自建 Skill 用相同 slug 或 newVersionOf 发新版本（内容不可变，自动递增 patch 版本）。用 list_agent_skills 查看、set_skill_project_access 在当前项目启用或停用自建 Skill。长手册先 write_project_file 写入项目目录再用 instructionsPath 读取，避免单次参数过长被截断；并务必将核心提示词模板与禁改项浓缩进 promptDirective（它才会进入正式批量编译的冻结提示词）。注意：创建 Skill 本身免费，但 Skill 的付费执行仍必须走报价确认或 generate_image/generate_video 确认卡，绝不绕过用户确认扣费。',
     '- 智能提取音轨与角色声音绑定（本地声学分析 + ffmpeg，零模型额度）：用户想给角色绑音色、从成片/试音音频里提取角色声音或“智能分析这个声音像谁/适合谁”时：先用 analyze_voice_track（支持视频 mediaObjectId、音频文件 fileId、渲染 renderId、项目内 sourceWorkspaceRelPath 或本机 filePath）读取声线画像（基频 F0、明暗质感、语速、音色标签、音乐/噪声风险）和 Top 干净人声候选片段 candidateSegments；再调 extract_reference_voice（默认自动切评分最高的推荐片段并做人声降噪与 -16 LUFS 响度归一）得到音频 mediaObjectId；最后用 bind_character_voice（传 assetId 或 characterName，支持自动建角色）绑定到角色并自动同步引用该角色旧版本的镜头（updateLinkedShots 默认 true）。重要模型兼容规则：Seedance 2.x 等 voiceReferenceMode=audio_file 的模型用本地参考音频 voiceMediaObjectId；H3 系列模型是 voiceReferenceMode=asset_id，必须绑定平台音色库 ID upstreamVoiceAssetId，只传本地 WAV 给 H3 会被拒绝（H3_VOICE_ASSET_ID_REQUIRED），遇到 H3 时主动说明这一点并建议用户选平台音色 ID 或切换支持本地参考音频的模型。生视频时传 shotId（自动取镜头绑定角色的音色）或 characterAssetIds / voiceMediaObjectIds。声音匹配不确定时可用 extract_reference_voice 提取不同片段并用文字摘要声线特征供用户试听决定。',
     '硬边界（必须遵守）：',
     '- 你只能使用本请求中提供的工具；绝不能编造工具名、模型 ID、渠道 ID、镜头 ID、资产 ID。需要 ID 时先调工具查询。',
@@ -1197,7 +1207,7 @@ function buildRawTools(ctx: ToolTurnContext): RawTool[] {
               requires: candidate.requires,
               requiresApproval: candidate.requiresApproval,
             })),
-            ...(args.includeInstructions === true ? { docs: (await readSkillDocuments(db, ctx.actor, { includeInstructions: true })).skills.filter((d) => (discovery.candidates as Array<{ packageId: string }>).some((c) => c.packageId === d.packageId)).slice(0, 8) } : {}),
+            ...(args.includeInstructions === true ? { docs: (await readSkillDocuments(db, ctx.actor, { projectId, includeInstructions: true, limit: 40 })).skills.filter((d) => (discovery.candidates as Array<{ packageId: string }>).some((c) => c.packageId === d.packageId)).slice(0, 8) } : {}),
             recommendations: discovery.recommendations,
             unavailablePackages: discovery.unavailablePackages,
             blockedPackages: discovery.blockedPackages,
@@ -1218,8 +1228,9 @@ function buildRawTools(ctx: ToolTurnContext): RawTool[] {
       }),
       run: async (args) => {
         const ids = Array.isArray(args.skillPackageIds) ? args.skillPackageIds.filter((v): v is string => typeof v === 'string') : [];
-        const { skills } = await listProjectSkills(db, ctx.actor, projectId);
-        const usable = new Set(skills.map((s) => s.packageId));
+        const { skills: rawSkills } = await listProjectSkills(db, ctx.actor, projectId);
+        const teamEnabledSet = await isTeamSkillProjectEnabled(db, projectId, rawSkills.filter((s) => s.origin !== 'builtin').map((s) => s.packageId));
+        const usable = new Set(rawSkills.filter((s) => s.origin === 'builtin' || teamEnabledSet.has(s.packageId)).map((s) => s.packageId));
         const unknown = ids.filter((id) => !usable.has(id));
         if (unknown.length > 0) throw new DomainError('VALIDATION_FAILED', 'unknown or unavailable skill packages', { code: 'SKILL_UNAVAILABLE', packageIds: unknown });
         return draftPlan(ctx, 'skill_plan', { goal: String(args.goal), skillPackageIds: ids });
@@ -1603,6 +1614,7 @@ function buildActionTools(ctx: ToolTurnContext): RawTool[] {
       run: async (args) => {
         const docs = await readSkillDocuments(db, ctx.actor, {
           ...(typeof args.packageId === 'string' ? { packageId: args.packageId } : {}),
+          projectId,
           includeInstructions: typeof args.packageId === 'string' || args.packageId === undefined,
           limit: typeof args.limit === 'number' ? args.limit : 10,
         });
@@ -2170,6 +2182,130 @@ function buildActionTools(ctx: ToolTurnContext): RawTool[] {
         });
         await db.query("UPDATE agent_action_request SET status = 'executed', result_json = ?, updated_at = ? WHERE id = ?", [JSON.stringify(result), new Date().toISOString(), req.id]);
         return { result: { ...result, actionId: req.id }, objectId: req.id };
+      },
+    },
+    {
+      name: 'compose_character_dossier',
+      label: '本地排版人物设定档案',
+      description: 'Compose a 2560x1440 high-resolution Character Dossier PNG locally with ffmpeg from this project\'s slot images (mediaObjectId or fileId in slots: hero (required), viewFront, viewSide, viewBack, expr1..expr6, outfit, accessories, materials) and profile fields. All Chinese text is rendered locally (crisp, zero typos) and detail circles are cropped locally — 100% free, zero model quota, instant. Shows a preview inside the collapsible tool trace. Optionally binds profile (attributes.dossier) and curated independent reference sub-images into ONE asset revision via assetId or createAsset=true.',
+      parameters: obj({
+        title: opt(str({ maxLength: 40 })),
+        theme: opt(oneOf(['light', 'dark'] as const)),
+        accentColor: opt(str({ maxLength: 10 })),
+        styleTag: opt(str({ maxLength: 60 })),
+        slots: obj({
+          hero: opt(str({ maxLength: 120 })), viewFront: opt(str({ maxLength: 120 })), viewSide: opt(str({ maxLength: 120 })), viewBack: opt(str({ maxLength: 120 })),
+          expr1: opt(str({ maxLength: 120 })), expr2: opt(str({ maxLength: 120 })), expr3: opt(str({ maxLength: 120 })),
+          expr4: opt(str({ maxLength: 120 })), expr5: opt(str({ maxLength: 120 })), expr6: opt(str({ maxLength: 120 })),
+          outfit: opt(str({ maxLength: 120 })), accessories: opt(str({ maxLength: 120 })), materials: opt(str({ maxLength: 120 })),
+        }),
+        profile: opt(obj({
+          name: opt(str({ maxLength: 40 })), code: opt(str({ maxLength: 30 })), ageIdentity: opt(str({ maxLength: 100 })),
+          temperament: opt(str({ maxLength: 80 })), bodyType: opt(str({ maxLength: 80 })), skinHair: opt(str({ maxLength: 80 })),
+          keywords: opt(arr(str({ maxLength: 40 }), { maxItems: 10 })), outfitNotes: opt(str({ maxLength: 160 })),
+          accessoryNotes: opt(str({ maxLength: 160 })), materialNotes: opt(str({ maxLength: 160 })),
+          signature: opt(str({ maxLength: 160 })), styleTag: opt(str({ maxLength: 60 })),
+        })),
+        expressionLabels: opt(arr(str({ maxLength: 16 }), { maxItems: 6, minItems: 6 })),
+        swatches: opt(obj({})),
+        assetId: opt(str({ maxLength: 120 })),
+        createAsset: opt(bool()),
+        bindToAsset: opt(bool()),
+        label: opt(str({ maxLength: 100 })),
+      }),
+      run: async (args) => {
+        await requireProjectPermission(db, ctx.actor, projectId, 'content_write');
+        const result = await composeCharacterDossier(db, ctx.actor, projectId, args as Parameters<typeof composeCharacterDossier>[3], {
+          ...(ctx.mediaStore ? { mediaStore: ctx.mediaStore } : {}),
+        });
+        const req = await createActionRequest(db, {
+          conversationId: convId, projectId, turnId: ctx.turn.id, actorUserId: ctx.actor.userId,
+          toolName: 'compose_character_dossier', args: { slots: (args as Record<string, unknown>).slots ?? {}, profile: (args as Record<string, unknown>).profile ?? {} },
+        });
+        await db.query("UPDATE agent_action_request SET status = 'executed', result_json = ?, updated_at = ? WHERE id = ?", [JSON.stringify(result), new Date().toISOString(), req.id]);
+        return { result: { ...result, actionId: req.id } as unknown as Record<string, unknown>, objectId: req.id };
+      },
+    },
+    {
+      name: 'create_skill',
+      label: '创建/迭代自建 Skill',
+      description: 'Create or publish a new version of a project-owned Skill package (namespace team.agent.p<projectId>.<slug>, isolated per project). Pass full Markdown manual via instructionsMarkdown (or instructionsPath from bound workspaceRoot), and condensed model-facing prompt template/negative constraints via promptDirective. Validates the manifest against the skill registry rules, stores an immutable version in skill_release (auto bumping patch version on updates to an existing slug), publishes by default (publish=false saves a draft), grants it to THIS project (grantToProject=false to skip), and optionally pins it. Free and local (never calls a model, never bypasses paid confirmation cards).',
+      parameters: obj({
+        slug: opt(str({ minLength: 2, maxLength: 60 })),
+        packageId: opt(str({ minLength: 2, maxLength: 200 })),
+        newVersionOf: opt(str({ minLength: 2, maxLength: 200 })),
+        title: opt(str({ minLength: 1, maxLength: 120 })),
+        description: opt(str({ maxLength: 1000 })),
+        keywords: opt(arr(str({ maxLength: 40 }), { maxItems: 20 })),
+        kind: opt(oneOf(['image', 'video', 'local', 'workflow', 'guide'] as const)),
+        scope: opt(oneOf(['batch', 'shot'] as const)),
+        operation: opt(oneOf(['derive.local', 'image.generate', 'image.reference', 'video.firstFrame', 'video.generate', 'video.extend', 'text.generate', 'analyze.local'] as const)),
+        tools: opt(arr(str({ maxLength: 40 }), { maxItems: 10 })),
+        inputs: opt(arr(str({ maxLength: 80 }), { maxItems: 40 })),
+        provides: opt(arr(str({ maxLength: 80 }), { maxItems: 10 })),
+        output: opt(str({ maxLength: 80 })),
+        units: opt(int({ minimum: 1, maximum: 20 })),
+        after: opt(arr(str({ maxLength: 120 }), { maxItems: 20 })),
+        steps: opt(arr(obj({ id: str({ minLength: 1, maxLength: 80 }), tool: str({ minLength: 1, maxLength: 40 }) }), { maxItems: 20 })),
+        promptDirective: opt(str({ maxLength: 1800 })),
+        instructionsMarkdown: opt(str({ maxLength: 12000 })),
+        instructionsAppend: opt(str({ maxLength: 12000 })),
+        instructionsPath: opt(str({ maxLength: 300 })),
+        publish: opt(bool()),
+        grantToProject: opt(bool()),
+        pin: opt(bool()),
+        version: opt(str({ maxLength: 30 })),
+      }),
+      run: async (args) => {
+        let workspaceRoot: string | null = null;
+        const readWorkspaceText = async (relPath: string): Promise<string> => {
+          if (!workspaceRoot) workspaceRoot = await readProjectWorkspaceRoot(db, projectId);
+          if (!workspaceRoot) throw new DomainError('VALIDATION_FAILED', '当前项目未绑定本地目录，无法使用 instructionsPath；请直接传 instructions 字符串', { code: 'WORKSPACE_NOT_BOUND' });
+          const res = await readWorkspaceFile(workspaceRoot, relPath, { maxBytes: 190_000 });
+          if (res.truncated) throw new DomainError('VALIDATION_FAILED', '该 Markdown 文件过大，请精简后再发布', { code: 'SKILL_MANIFEST_INVALID' });
+          return res.text;
+        };
+        const toolArgs: Record<string, unknown> = { ...args };
+        if (toolArgs.instructionsMarkdown === undefined && typeof args.instructions === 'string') toolArgs.instructions = args.instructions;
+        else if (toolArgs.instructionsMarkdown !== undefined) toolArgs.instructions = toolArgs.instructionsMarkdown;
+        const result = await createOrUpdateAgentSkill(db, ctx.actor, projectId, toolArgs as Parameters<typeof createOrUpdateAgentSkill>[3], { readWorkspaceFileText: readWorkspaceText });
+        return { result, objectId: typeof result.releaseId === 'string' ? result.releaseId : projectId };
+      },
+    },
+    {
+      name: 'list_agent_skills',
+      label: '查看当前项目自建 Skill',
+      description: 'List self-authored Skill packages owned by this project (under its team.agent.p* namespace): versions, status, enabled-in-project state, pinned release, input/output slots, promptDirective, and instructions when querying a specific slug.',
+      parameters: obj({
+        slug: opt(str({ maxLength: 60 })),
+        packageId: opt(str({ maxLength: 200 })),
+        includeInstructions: opt(bool()),
+      }),
+      run: async (args) => ({
+        result: await listAgentSkills(db, ctx.actor, projectId, {
+          ...(typeof args.slug === 'string' ? { slug: args.slug } : {}),
+          ...(typeof args.packageId === 'string' ? { packageId: args.packageId } : {}),
+          ...(typeof args.includeInstructions === 'boolean' ? { includeInstructions: args.includeInstructions } : {}),
+        }),
+        objectId: projectId,
+      }),
+    },
+    {
+      name: 'set_skill_project_access',
+      label: '启用/停用当前项目自建 Skill',
+      description: 'Enable or disable an agent-authored Skill package in THIS project only (writes skill_project_setting.enabled, same switch as Skill Studio). Disabling keeps the grant and pin so the card can be re-enabled in Skill Studio, without deleting the release or affecting other projects. After disabling, list_skills, read_skill_doc, discoverSkills and compile_skill_plan / skill-quotes can no longer use it in this project.',
+      parameters: obj({
+        slug: opt(str({ maxLength: 60 })),
+        packageId: opt(str({ maxLength: 200 })),
+        enabled: bool(),
+      }),
+      run: async (args) => {
+        const result = await setAgentSkillProjectAccess(db, ctx.actor, projectId, {
+          ...(typeof args.slug === 'string' ? { slug: args.slug } : {}),
+          ...(typeof args.packageId === 'string' ? { packageId: args.packageId } : {}),
+          enabled: args.enabled === true,
+        });
+        return { result, objectId: typeof result.packageId === 'string' ? result.packageId : projectId };
       },
     },
     {
@@ -2906,6 +3042,12 @@ export async function runPlanningTurn(input: RunPlanningTurnInput): Promise<RunP
           const fid = typeof parsed.fileId === 'string' ? parsed.fileId : '';
           const ts = typeof parsed.timestampSeconds === 'number' ? parsed.timestampSeconds : 0;
           if (fid) detail = { fileId: fid, timestampSeconds: ts, width: parsed.width ?? null, height: parsed.height ?? null, mediaObjectId: parsed.mediaObjectId ?? null };
+        } catch { /* ignore */ }
+      } else if (event.toolName === 'compose_character_dossier') {
+        try {
+          const parsed = JSON.parse(rawResult) as Record<string, unknown>;
+          const fid = typeof parsed.fileId === 'string' ? parsed.fileId : '';
+          if (fid) detail = { fileId: fid, characterName: parsed.characterName ?? null, width: parsed.width ?? null, height: parsed.height ?? null, mediaObjectId: parsed.mediaObjectId ?? null, dossier: true };
         } catch { /* ignore */ }
       }
       if (rec) { rec.isError = event.isError; rec.summary = rawResult.slice(0, 900); if (detail) rec.detail = detail; }

@@ -3,7 +3,7 @@ import type { Database, DbExecutor } from '../db/database.js';
 import type { Actor } from './identity.js';
 import { DomainError } from './errors.js';
 import { requireProjectPermission } from './projects.js';
-import { listProjectSkills, resolveEffectiveSkill } from './skills.js';
+import { listProjectSkills, resolveEffectiveSkill, writeTeamSkillProjectEnabled } from './skills.js';
 import { compileSkillPlan } from './skill-compile.js';
 import { freezeSkillQuote, type FrozenQuote } from './frozen-quote.js';
 import { listSkillPresets } from './skill-presets.js';
@@ -224,13 +224,30 @@ export async function toggleSkillSetting(db: Database, actor: Actor, projectId: 
   await requireProjectPermission(db, actor, projectId, 'content_write');
   const pkg = packageId.trim();
   if (!pkg) throw new DomainError('VALIDATION_FAILED', 'packageId is required');
-  // Ensure the package is actually visible to this project before storing a setting.
+  // Ensure the package is visible (or still actively granted) to this project before storing a setting.
   const listed = await listProjectSkills(db, actor, projectId);
   const found = listed.skills.find((s) => s.packageId === pkg);
-  if (!found) throw new DomainError('NOT_FOUND', 'Skill 包不可用或未授权给当前项目', { packageId: pkg, code: 'SKILL_NOT_GRANTED' });
+  if (!found) {
+    const grantCheck = await db.query<{ id: string }>(
+      "SELECT g.id FROM skill_grant g JOIN skill_release r ON r.id = g.release_id WHERE g.project_id = ? AND r.package_id = ? AND g.status = 'active' LIMIT 1",
+      [projectId, pkg],
+    );
+    if (!grantCheck.rows[0]) throw new DomainError('NOT_FOUND', 'Skill 包不可用或未授权给当前项目', { packageId: pkg, code: 'SKILL_NOT_GRANTED' });
+  }
   const cur = (await readSettings(db, projectId)).get(pkg);
-  const cat = category && SKILL_CATEGORIES.some((c) => c.key === category) ? category : (cur?.category ?? guessCategory(pkg, found.kind));
+  const cat = category && SKILL_CATEGORIES.some((c) => c.key === category) ? category : (cur?.category ?? guessCategory(pkg, found?.kind ?? 'image'));
   const nowIso = new Date().toISOString();
+  if (pkg.startsWith('team.')) {
+    // Team package switch = real project enable/disable (enforced by resolveEffectiveSkill & read_skill_doc).
+    await db.transaction(async (tx) => {
+      await writeTeamSkillProjectEnabled(tx, {
+        projectId, packageId: pkg, enabled, category: cat, actorUserId: actor.userId, nowIso,
+        releaseId: found?.effective.id ?? null, sourceLabel: 'Skill Studio 开关',
+        note: (enabled ? '在 Skill Studio 启用「' : '在 Skill Studio 停用「') + (found?.title ?? pkg) + '」',
+      });
+    });
+    return getSkillStudio(db, actor, projectId);
+  }
   await db.query(
     'INSERT INTO skill_project_setting (project_id, package_id, enabled, category, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?) ' +
       'ON CONFLICT (project_id, package_id) DO UPDATE SET enabled = excluded.enabled, category = excluded.category, updated_by = excluded.updated_by, updated_at = excluded.updated_at',

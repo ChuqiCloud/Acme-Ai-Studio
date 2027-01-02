@@ -3,6 +3,7 @@ import type { Database } from '../db/database.js';
 import type { MediaStore } from '../media/store.js';
 import { requireActor } from '../auth.js';
 import { DomainError } from '../domain/errors.js';
+import { MEDIA_BODY_LIMIT_BYTES } from '../config.js';
 import {
   updateProjectWorkspaceRoot,
   createProject,
@@ -118,7 +119,8 @@ export function registerProjectRoutes(app: FastifyInstance, database: Database, 
     return { files: await listProjectFiles(database, projectId) };
   });
 
-  app.post('/v1/projects/:projectId/files', async (request, reply) => {
+  // base64 JSON adds ~33%: a 4 MiB decoded file is ~5.6 MiB on the wire, above Fastify's 1 MiB default.
+  app.post('/v1/projects/:projectId/files', { bodyLimit: MEDIA_BODY_LIMIT_BYTES }, async (request, reply) => {
     const actor = requireActor(request);
     const { projectId } = request.params as { projectId: string };
     await requireProjectPermission(database, actor, projectId, 'content_write');
