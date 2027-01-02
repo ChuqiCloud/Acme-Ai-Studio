@@ -854,7 +854,15 @@ export function ModelComparePanel({ projectId, initialKind, initialShotId, initi
                   {confirmView.badgeText}
                 </span>
               </div>
-              <pre className="mc-confirm-summary" data-testid="mc-confirm-summary">{confirm.actionRequest.summary}</pre>
+              <pre className="mc-confirm-summary" data-testid="mc-confirm-summary">{
+                confirmView.approved || confirmView.isTerminal || confirmView.cancelled
+                  ? [
+                      '提示词：' + (confirmView.session.prompt || '—'),
+                      '对比模型（' + confirmView.totalSlots + ' 个）：' + confirmView.session.slots.map((sl, i) => (i + 1) + '. ' + (sl.label || sl.modelId) + '（' + (SLOT_STATUS_LABELS[sl.status] ?? sl.status) + '）').join('；'),
+                      '整批预估合计：' + formatYuan(confirmView.session.quotedMinor),
+                    ].join('\n')
+                  : confirm.actionRequest.summary
+              }</pre>
               <div className="mc-confirm-note">
                 {confirmView.isTerminal
                   ? '本批对比已结束，下方为各模型最终结果。可调整模型或提示词后重新生成新的对比确认卡。'

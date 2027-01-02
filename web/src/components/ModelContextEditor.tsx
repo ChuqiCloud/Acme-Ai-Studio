@@ -15,12 +15,31 @@ export function ModelContextEditor(props: {
 }): JSX.Element {
   const { modelId, capability, onSaved, onClose } = props;
   const limits = capability?.limits ?? {};
+  const limitsKey = JSON.stringify({
+    cw: limits.contextWindow ?? null,
+    mo: limits.maxOutputTokens ?? null,
+    th: limits.autoCompactThreshold ?? null,
+    ac: limits.autoCompactEnabled ?? null,
+    vis: limits.supportsVision ?? null,
+    rea: limits.supportsReasoning ?? null,
+  });
   const [contextWindow, setContextWindow] = useState<string>(typeof limits.contextWindow === 'number' ? String(limits.contextWindow) : '');
   const [maxOutputTokens, setMaxOutputTokens] = useState<string>(typeof limits.maxOutputTokens === 'number' ? String(limits.maxOutputTokens) : '');
   const [thresholdPct, setThresholdPct] = useState<string>(String(Math.round((typeof limits.autoCompactThreshold === 'number' ? limits.autoCompactThreshold : 0.8) * 100)));
   const [autoCompactEnabled, setAutoCompactEnabled] = useState<boolean>(limits.autoCompactEnabled !== false);
   const [supportsVision, setSupportsVision] = useState<boolean | null>(typeof limits.supportsVision === 'boolean' ? limits.supportsVision : null);
   const [supportsReasoning, setSupportsReasoning] = useState<boolean | null>(typeof limits.supportsReasoning === 'boolean' ? limits.supportsReasoning : null);
+
+  // Keep inputs & summary in sync when capability limits refresh externally (or after reset/smart-fill).
+  useEffect(() => {
+    const l = capability?.limits ?? {};
+    setContextWindow(typeof l.contextWindow === 'number' ? String(l.contextWindow) : '');
+    setMaxOutputTokens(typeof l.maxOutputTokens === 'number' ? String(l.maxOutputTokens) : '');
+    setThresholdPct(String(Math.round((typeof l.autoCompactThreshold === 'number' ? l.autoCompactThreshold : 0.8) * 100)));
+    setAutoCompactEnabled(l.autoCompactEnabled !== false);
+    setSupportsVision(typeof l.supportsVision === 'boolean' ? l.supportsVision : null);
+    setSupportsReasoning(typeof l.supportsReasoning === 'boolean' ? l.supportsReasoning : null);
+  }, [capability?.id, limitsKey]);
   const [resolved, setResolved] = useState<ResolvedModelMetadata | null>(null);
   const [sourceLabel, setSourceLabel] = useState<string>('');
   const [busy, setBusy] = useState<string | null>(null);
@@ -43,7 +62,7 @@ export function ModelContextEditor(props: {
       })
       .catch(() => undefined);
     return () => { cancelled = true; };
-  }, [modelId, capability?.id]);
+  }, [modelId, capability?.id, limitsKey]);
 
   async function save(): Promise<void> {
     if (!capability) { setError('该模型尚未有具体模型能力记录，请先添加该用途（如 text.chat）'); return; }
