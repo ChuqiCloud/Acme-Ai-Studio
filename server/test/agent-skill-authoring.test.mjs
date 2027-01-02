@@ -242,6 +242,8 @@ test('agent skill authoring: project namespace isolation, permissions, versionin
     assert.equal(listDisabled.packages[0].enabledInProject, false);
     assert.ok(listDisabled.packages[0].instructions === undefined || String(listDisabled.packages[0].instructions) === '', 'disabled package never exposes instructions via list_agent_skills');
     assert.equal(listDisabled.packages[0].instructionsIncluded, false);
+    assert.equal(listDisabled.packages[0].promptDirective, '', 'disabled package never returns promptDirective');
+    assert.ok(!JSON.stringify(listDisabled).includes('UNIQUE_PROMPT_DIRECTIVE_XYZ_2077'), 'disabled package promptDirective absent from full serialized list response');
 
     // Publishing a new version of a disabled package (even with grantToProject true) must NOT silently re-enable it.
     const vNextWhileOff = await createOrUpdateAgentSkill(ctx.db, editorActor, pA.id, {
@@ -251,6 +253,8 @@ test('agent skill authoring: project namespace isolation, permissions, versionin
     assert.equal(vNextWhileOff.version, '1.0.2');
     await assert.rejects(readSkillDocuments(ctx.db, editorActor, { projectId: pA.id, packageId: pkgA }), (e) => e.code === 'NOT_FOUND');
     assert.equal((await listAgentSkills(ctx.db, editorActor, pA.id, { slug: 'rain-noir' })).packages[0].enabledInProject, false);
+    const afterNewVerOffList = await listAgentSkills(ctx.db, editorActor, pA.id, { slug: 'rain-noir', includeInstructions: true });
+    assert.ok(!JSON.stringify(afterNewVerOffList).includes('NEW_DIRECTIVE_WHILE_OFF'), 'disabled package promptDirective from newer version never leaks');
 
     // Re-enable in project A restores access (effective becomes 1.0.2).
     const on = await setAgentSkillProjectAccess(ctx.db, editorActor, pA.id, { slug: 'rain-noir', enabled: true });
@@ -450,7 +454,8 @@ test('agent skill authoring: disabled self-built skill blocks frozen quote confi
     assert.equal(mock.core.log().filter((e) => e.op === 'submit').length, 0, 'disabled package unsubmitted batch nodes NEVER reach vendor');
     const jobs = await db.query("SELECT id, state, error_code FROM job WHERE project_id = ? AND payload LIKE ?", [projectId, '%' + q2.id + '%']);
     const rejectedByGuard = jobs.rows.filter((r) => r.state === 'rejected' && String(r.error_code) === 'SKILL_NOT_GRANTED');
-    assert.ok(rejectedByGuard.length > 0, 'unsubmitted batch jobs rejected locally by guardNodeSubmit: ' + JSON.stringify(jobs.rows));
+    assert.ok(jobs.rows.length > 0, 'batch created pending jobs before worker ran: ' + jobs.rows.length);
+    assert.equal(rejectedByGuard.length, jobs.rows.length, 'ALL unsubmitted batch jobs rejected locally by guardNodeSubmit: ' + JSON.stringify(jobs.rows));
     for (const j of rejectedByGuard) {
       const ch = await db.query('SELECT COALESCE(SUM(amount), 0) AS total FROM job_charge WHERE job_id = ?', [j.id]);
       assert.equal(Number(ch.rows[0].total), 0, 'rejected unsubmitted job charged 0 minor units');

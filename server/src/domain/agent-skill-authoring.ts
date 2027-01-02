@@ -662,7 +662,8 @@ export async function listAgentSkills(
       requiredInputs: head.requires,
       provides: head.provides,
       output: typeof head.manifest.output === 'string' ? head.manifest.output : (head.provides[0] ?? null),
-      promptDirective: typeof head.manifest.promptDirective === 'string' ? head.manifest.promptDirective : '',
+      // promptDirective is distilled from the manual body: never return it for disabled/ungranted packages.
+      promptDirective: effective && typeof effective.manifest.promptDirective === 'string' ? effective.manifest.promptDirective : '',
       tools: head.tools,
       versions: sorted.map((v) => ({ id: v.id, version: v.version, status: v.status, granted: activeGrantSet.has(v.id), pinned: pinId === v.id })),
       // Only expose full manual text for a package that is currently enabled & granted in this project;
