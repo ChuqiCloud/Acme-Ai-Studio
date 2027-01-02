@@ -23,7 +23,8 @@ import { DomainError } from './errors.js';
 import { requireProjectPermission } from './projects.js';
 import {
   CHANNEL_PROTOCOLS, createChannel, updateChannel, setChannelKey, rotateChannelKey,
-  getChannel, listChannels, listCapabilities, createCapability, updateCapability,
+  getChannel, getCapability, listChannels, listCapabilities, createCapability, updateCapability,
+  type CapabilityRecord,
   publishRateVersion, getRateVersion, readActiveChannelCredential, resolveRouteCapability,
   routeKeyFor, type ChannelProtocol, type RateItemInput, type RateUnit,
 } from './channels.js';
@@ -44,6 +45,7 @@ import { listEpisodes, listScenes, listScriptRevisions, listShots, listAssets } 
 import { getLatestCutRevision, createCutRevision } from './cut-timeline.js';
 import { createRender, listRenders } from './render.js';
 import { normalizeTextProviderBaseUrl } from '../adapters/base-url.js';
+import { resolveModelMetadata, buildSmartLimitsPatch, type ResolvedModelMeta } from './model-metadata.js';
 
 // ---------------------------------------------------------------------------
 // Small utilities & secret hygiene
@@ -139,6 +141,7 @@ export const HARNESS_CONFIG_TOOL_NAMES = [
   'configure_provider_channel',
   'enable_model_capability',
   'set_agent_brain_model',
+  'configure_model_context',
   'update_agent_settings',
 ] as const;
 export type HarnessConfigToolName = (typeof HARNESS_CONFIG_TOOL_NAMES)[number];
@@ -200,10 +203,20 @@ export async function readAgentSelfConfig(
       maxToolCallsPerTurn: cfg.limits.maxToolCallsPerTurn,
       maxContextChars: cfg.limits.maxContextChars,
       turnTimeoutMs: cfg.limits.turnTimeoutMs,
+      contextWindow: cfg.limits.contextWindow ?? 0,
+      autoCompactThreshold: cfg.limits.autoCompactThreshold ?? 0.8,
+      autoCompactEnabled: cfg.limits.autoCompactEnabled ?? true,
       conversationCostLimitMinor: cfg.limits.conversationCostLimitMinor,
       turnCostLimitMinor: cfg.limits.turnCostLimitMinor,
       currency: sub?.rate?.currency ?? 'CNY',
     },
+    modelMetadata: route ? await resolveModelMetadata(db, route.modelId, {
+      planningContextWindow: cfg.limits.contextWindow,
+      planningMaxOutputTokens: cfg.limits.maxOutputTokens,
+      planningAutoCompactThreshold: cfg.limits.autoCompactThreshold,
+      planningAutoCompactEnabled: cfg.limits.autoCompactEnabled,
+    }).catch(() => null) : null,
+
     policy: {
       autoApprovePaid: cfg.autoApprovePaid === true,
       agentEnabled: safety.agentEnabled !== false,
@@ -224,7 +237,8 @@ export function describeSelfIdentityForPrompt(self: Record<string, unknown>, lim
     '- 你当前的大脑模型 ID：' + String(brain.modelId ?? '未配置') + '，模型版本：' + String(brain.modelVersion ?? 'default'),
     '- 所属渠道：' + String(ch.channelName ?? '未知') + '（channelId=' + String(ch.channelId ?? '-') + '，协议=' + String(ch.protocol ?? '-') + '，Base URL=' + String(ch.baseUrl ?? '-') + '，区域=' + String(brain.region ?? '-') + '，zone=' + String(ch.zone ?? '-') + '）',
     '- 路由 routeId：' + String(brain.routeId ?? '-') + '，API 协议族：文本对话走 ' + String(textApiLabel(ch.protocol)),
-    '- 本轮运行限额：最大输出 ' + limits.maxOutputTokens + ' tokens，单轮最多 ' + limits.maxToolCallsPerTurn + ' 次工具调用，上下文快照上限 ' + limits.maxContextChars + ' 字符，回合超时 ' + Math.round(limits.turnTimeoutMs / 1000) + ' 秒。',
+    '- 本轮运行限额：单次模型响应最大输出 ' + limits.maxOutputTokens + ' tokens，模型上下文窗口 ' + (limits.contextWindow && limits.contextWindow >= 1024 ? limits.contextWindow : '按模型元数据智能匹配') + ' tokens，单轮最多 ' + limits.maxToolCallsPerTurn + ' 次工具调用，无输出空闲超时 ' + limits.turnTimeoutMs + ' 毫秒（只要模型在持续输出、流式传输工具参数或执行本地工具就不会因超时中断；连续 ' + limits.turnTimeoutMs + ' 毫秒无任何响应才会判超时）。',
+    '- 写本地长文件防截断：write_project_file 单次 content 控制在 8000 字符以内，超长文件先用 mode:"overwrite" 写首段、再用 mode:"append" 分多次追加，切勿一次输出超长 JSON。',
     '- 当前用户是否实例管理员：' + (policy.isInstanceAdmin === true ? '是（可请求配置渠道/模型能力，仍需确认卡批准）' : '否（不能修改渠道/密钥/大脑配置，只能使用已配置模型）') + '；付费生成确认模式：' + (autoApprovePaid ? '免确认自动执行' : '逐次确认卡') + '。',
     '- 自我扩展能力：你具备完整 Harness 内置工具——可通过 list_provider_channels / discover_provider_models 查看和发现模型，通过 configure_provider_channel / enable_model_capability / set_agent_brain_model 发起渠道与模型配置（带确认卡），通过 call_text_model 安全调用其他已配置的文本模型当子助手，通过 generate_image / generate_video 生图生视频并用 check_generation_status 跟进结果，通过 render_screenplay_flow 渲染专业剧本流程看板。',
     '- 当用户问「你是什么模型 / 你用的哪个渠道 / 你能配置自己吗」时，直接根据以上事实准确回答，不要回答「我无法知道自己是哪个模型」。需要最新配置时调用 get_agent_self_config。',
@@ -286,6 +300,7 @@ export async function listProviderChannelsForAgent(
         hasApiKey: Boolean(c.keyRef),
         keyMaskedHint: c.keyRef ? c.keyMaskedHint : null,
         rateTableVersion: c.rateTableVersion,
+        dataPolicy: c.dataPolicy,
         blockedByProjectEgress: blockedByEgress,
         capabilities: caps
           .filter((cap) => cap.channelId === c.id)
@@ -528,8 +543,29 @@ export async function prepareHarnessConfigAction(
 
   if (toolName === 'update_agent_settings') {
     const clean = stripSensitiveArgs(rawArgs);
-    if (Object.keys(clean).length === 0) throw new DomainError('VALIDATION_FAILED', '请至少指定一项要修改的设置（autoApprovePaid、maxOutputTokens、maxToolCallsPerTurn、turnTimeoutMs 等）');
+    if (Object.keys(clean).length === 0) throw new DomainError('VALIDATION_FAILED', '请至少指定一项要修改的设置（autoApprovePaid、maxOutputTokens、maxToolCallsPerTurn、turnTimeoutMs、contextWindow、autoCompactThreshold 等）');
     return { toolName: 'update_agent_settings', args: clean, needsApiKey: false };
+  }
+
+  if (toolName === 'configure_model_context') {
+    const clean = stripSensitiveArgs(rawArgs);
+    const capId = str(clean.capabilityId, 120);
+    const modelId = str(clean.modelId, 120);
+    const channelId = str(clean.channelId, 120);
+    if (!capId && !modelId) throw new DomainError('VALIDATION_FAILED', 'configure_model_context 需要 capabilityId，或 modelId（可搭配 channelId）');
+    const cw = clean.contextWindow;
+    if (cw !== undefined && (typeof cw !== 'number' || !Number.isInteger(cw) || (cw !== 0 && cw < 1024) || cw > 10000000)) {
+      throw new DomainError('VALIDATION_FAILED', 'contextWindow 必须为 0（跟随元数据自动匹配）或 1024~10000000 之间的整数');
+    }
+    const mo = clean.maxOutputTokens;
+    if (mo !== undefined && (typeof mo !== 'number' || !Number.isInteger(mo) || (mo !== 0 && mo < 256) || mo > 2000000)) {
+      throw new DomainError('VALIDATION_FAILED', 'maxOutputTokens 必须为 0（按元数据）或 256~2000000 之间的整数');
+    }
+    const th = clean.autoCompactThreshold;
+    if (th !== undefined && (typeof th !== 'number' || th < 0.1 || th > 0.95)) {
+      throw new DomainError('VALIDATION_FAILED', 'autoCompactThreshold 必须在 0.1 到 0.95 之间');
+    }
+    return { toolName: 'configure_model_context', args: { ...clean, ...(channelId ? { channelId } : {}) }, needsApiKey: false };
   }
 
   throw new DomainError('VALIDATION_FAILED', '未知的配置工具: ' + toolName);
@@ -563,11 +599,25 @@ export function describeHarnessConfigAction(toolName: string, args: Record<strin
       summary: '模型：' + String(args.modelId ?? '') + '（版本 ' + String(args.modelVersion ?? 'default') + '）\n渠道：' + String(args.channelId) + '\n确认后生效：下一轮对话由新模型接管。',
     };
   }
+  if (toolName === 'configure_model_context') {
+    const parts = [
+      args.capabilityId ? '能力 ID：' + String(args.capabilityId) : null,
+      args.modelId ? '模型：' + String(args.modelId) + (args.channelId ? '（渠道 ' + String(args.channelId) + '）' : '') : null,
+      args.applySmartDefaults === true ? '应用 models.dev 智能默认填充（同时填入 contextWindow/maxOutputTokens/视觉/推理标记）' : null,
+      args.contextWindow !== undefined ? '上下文窗口 contextWindow → ' + (Number(args.contextWindow) === 0 ? '自动跟随元数据' : String(args.contextWindow) + ' tokens') : null,
+      args.maxOutputTokens !== undefined ? '最大输出 maxOutputTokens → ' + (Number(args.maxOutputTokens) === 0 ? '按元数据上限' : String(args.maxOutputTokens) + ' tokens') : null,
+      args.autoCompactThreshold !== undefined ? '自动压缩阈值 → ' + Math.round(Number(args.autoCompactThreshold) * 100) + '%' : null,
+      args.autoCompactEnabled !== undefined ? '启用自动上下文压缩 → ' + (args.autoCompactEnabled ? '是' : '否') : null,
+      args.supportsVision !== undefined ? '支持视觉输入 → ' + (args.supportsVision ? '是' : '否') : null,
+    ].filter(Boolean);
+    return { title: '配置模型上下文与压缩参数', summary: parts.join('\n') || '更新模型上下文参数' };
+  }
   if (toolName === 'update_agent_settings') {
     const labels: Record<string, string> = {
       autoApprovePaid: '付费生成免确认', maxOutputTokens: '最大输出 tokens', maxToolCallsPerTurn: '单轮工具调用上限',
-      turnTimeoutMs: '回合超时(ms)', conversationCostLimitMinor: '对话预算上限(分)', turnCostLimitMinor: '单轮预算上限(分)',
-      maxContextChars: '上下文快照字符上限', agentEnabled: '启用 Agent 总开关',
+      turnTimeoutMs: '无输出空闲超时(ms)', conversationCostLimitMinor: '对话预算上限(分)', turnCostLimitMinor: '单轮预算上限(分)',
+      maxContextChars: '上下文快照字符上限', contextWindow: '上下文窗口 tokens(0=自动)', autoCompactThreshold: '自动压缩阈值(0.1~0.95)',
+      autoCompactEnabled: '启用自动上下文压缩', agentEnabled: '启用 Agent 总开关',
     };
     const lines = Object.entries(args).map(([k, v]) => (labels[k] ?? k) + ' → ' + String(v));
     return { title: '调整 Agent 运行参数', summary: lines.join('\n') || '更新 Agent 配置' };
@@ -647,12 +697,15 @@ export async function executeHarnessConfigAction(
       if (originChanged && !secretInput) {
         throw new DomainError('VALIDATION_FAILED', '渠道 Base URL 的域名/端口发生变化，为防止把原 API Key 发给新主机，请在确认卡密码框中同时输入新 API Key', { code: 'NEW_KEY_REQUIRED_FOR_NEW_ORIGIN' });
       }
-      const patch: { name?: string; protocol?: string; baseUrl?: string; region?: string; concurrencyLimit?: number; rateLimitPerMinute?: number; status?: string } = {};
+      const patch: { name?: string; protocol?: string; baseUrl?: string; region?: string; concurrencyLimit?: number; rateLimitPerMinute?: number; dataPolicy?: Record<string, unknown>; status?: string } = {};
       if (nextName) patch.name = nextName;
       if (nextProtocol) patch.protocol = nextProtocol;
       if (nextBaseUrl) patch.baseUrl = nextBaseUrl;
+      const nextRegion = str(args.region, 64);
+      if (nextRegion && nextRegion !== existing.region) patch.region = nextRegion;
       if (typeof args.concurrencyLimit === 'number' && args.concurrencyLimit >= 1) patch.concurrencyLimit = Math.round(args.concurrencyLimit);
       if (typeof args.rateLimitPerMinute === 'number' && args.rateLimitPerMinute >= 1) patch.rateLimitPerMinute = Math.round(args.rateLimitPerMinute);
+      if (args.dataPolicy && typeof args.dataPolicy === 'object' && !Array.isArray(args.dataPolicy)) patch.dataPolicy = { ...existing.dataPolicy, ...(args.dataPolicy as Record<string, unknown>) };
       if (nextStatus) patch.status = nextStatus;
       if (Object.keys(patch).length > 0) await updateChannel(db, actor, channelId, patch);
     } else {
@@ -809,9 +862,63 @@ export async function executeHarnessConfigAction(
     };
   }
 
+  if (toolName === 'configure_model_context') {
+    let target: CapabilityRecord | null = null;
+    const capId = str(args.capabilityId, 120);
+    const modelId = str(args.modelId, 120);
+    const channelId = str(args.channelId, 120);
+    if (capId) target = await getCapability(db, capId);
+    else if (modelId) {
+      const all = await listCapabilities(db, channelId ? { channelId } : {});
+      const matches = all.filter((c) => c.modelId === modelId);
+      if (matches.length === 0) throw new DomainError('NOT_FOUND', '未找到模型「' + modelId + '」对应的能力记录，请先通过 enable_model_capability 启用该模型');
+      target = matches.find((c) => c.operation === 'text.chat') ?? matches[0]!;
+    }
+    if (!target) throw new DomainError('NOT_FOUND', '模型能力不存在');
+    let limits: Record<string, unknown> = { ...target.limits };
+    let metaInfo: ResolvedModelMeta | null = null;
+    if (args.applySmartDefaults === true) {
+      const smart = await buildSmartLimitsPatch(db, target.modelId, limits);
+      limits = smart.limits;
+      metaInfo = smart.meta;
+    } else {
+      metaInfo = await resolveModelMetadata(db, target.modelId, { limits });
+    }
+    const cw = args.contextWindow;
+    const mo = args.maxOutputTokens;
+    if (typeof cw === 'number' && Number.isInteger(cw)) {
+      if (cw === 0) delete limits.contextWindow;
+      else limits.contextWindow = Math.max(1024, cw);
+    }
+    if (typeof mo === 'number' && Number.isInteger(mo)) {
+      if (mo === 0) delete limits.maxOutputTokens;
+      else limits.maxOutputTokens = Math.max(256, mo);
+    }
+    if (typeof args.autoCompactThreshold === 'number') limits.autoCompactThreshold = Math.min(0.95, Math.max(0.1, args.autoCompactThreshold));
+    if (typeof args.autoCompactEnabled === 'boolean') limits.autoCompactEnabled = args.autoCompactEnabled;
+    if (typeof args.supportsVision === 'boolean') limits.supportsVision = args.supportsVision;
+    if (typeof args.supportsReasoning === 'boolean') limits.supportsReasoning = args.supportsReasoning;
+    limits.metadataUpdatedAt = new Date().toISOString();
+    // Keep maxOutputTokens below half of contextWindow when contextWindow is explicitly set, so input budget never collapses to 0.
+    const finalCw = typeof limits.contextWindow === 'number' ? limits.contextWindow : metaInfo.contextWindow;
+    const finalMo = typeof limits.maxOutputTokens === 'number' ? limits.maxOutputTokens : metaInfo.maxOutputTokens;
+    if (finalMo >= finalCw) limits.maxOutputTokens = Math.max(256, Math.floor(finalCw * 0.5));
+    const updated = await updateCapability(db, actor, target.id, { limits });
+    return {
+      result: {
+        kind: 'model_context_configured', capabilityId: updated.id, modelId: updated.modelId, channelId: updated.channelId,
+        limits: updated.limits, resolved: await resolveModelMetadata(db, updated.modelId, { limits: updated.limits }),
+      },
+      message: '模型「' + updated.modelId + '」的上下文与压缩参数已更新（contextWindow=' + (limits.contextWindow ?? '自动') + '，maxOutputTokens=' + (limits.maxOutputTokens ?? '按元数据') + '，自动压缩阈值=' + Math.round(Number(limits.autoCompactThreshold ?? 0.8) * 100) + '%）。',
+    };
+  }
+
   if (toolName === 'update_agent_settings') {
-    const patch: { autoApprovePaid?: boolean; maxOutputTokens?: number; maxToolCallsPerTurn?: number; turnTimeoutMs?: number; maxContextChars?: number; conversationCostLimitMinor?: number; turnCostLimitMinor?: number } = {};
+    const patch: { autoApprovePaid?: boolean; autoCompactEnabled?: boolean; maxOutputTokens?: number; maxToolCallsPerTurn?: number; turnTimeoutMs?: number; maxContextChars?: number; contextWindow?: number; autoCompactThreshold?: number; conversationCostLimitMinor?: number; turnCostLimitMinor?: number } = {};
     if (typeof args.autoApprovePaid === 'boolean') patch.autoApprovePaid = args.autoApprovePaid;
+    if (typeof args.autoCompactEnabled === 'boolean') patch.autoCompactEnabled = args.autoCompactEnabled;
+    if (typeof args.autoCompactThreshold === 'number' && args.autoCompactThreshold >= 0.1 && args.autoCompactThreshold <= 0.95) patch.autoCompactThreshold = args.autoCompactThreshold;
+    if (typeof args.contextWindow === 'number' && Number.isSafeInteger(args.contextWindow) && (args.contextWindow === 0 || args.contextWindow >= 1024)) patch.contextWindow = args.contextWindow;
     for (const k of ['maxOutputTokens', 'maxToolCallsPerTurn', 'turnTimeoutMs', 'maxContextChars', 'conversationCostLimitMinor', 'turnCostLimitMinor'] as const) {
       const v = args[k];
       if (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0) patch[k] = v;
@@ -898,7 +1005,7 @@ export async function runDelegatedTextModel(
   const prompt = str(input.prompt, 24000);
   if (!prompt) throw new DomainError('VALIDATION_FAILED', 'call_text_model 需要非空 prompt（子模型看不到主对话历史，请把必要上下文写进 prompt）');
   const systemPrompt = str(input.systemPrompt, 4000);
-  const maxTokens = Math.min(8192, Math.max(64, typeof input.maxTokens === 'number' && Number.isSafeInteger(input.maxTokens) ? input.maxTokens : 2048));
+  const maxTokens = Math.min(32768, Math.max(64, typeof input.maxTokens === 'number' && Number.isSafeInteger(input.maxTokens) ? input.maxTokens : 8192));
 
   const capRows = await db.query<{ channel_id: string; model_id: string; model_version: string; region: string; protocol: string; channel_name: string; channel_status: string }>(
     "SELECT rc.channel_id, rc.model_id, rc.model_version, rc.region, c.protocol, c.name AS channel_name, c.status AS channel_status FROM route_capability rc JOIN provider_channel c ON c.id = rc.channel_id WHERE rc.status = 'enabled' AND rc.operation = 'text.chat' ORDER BY rc.created_at ASC",
@@ -947,7 +1054,12 @@ export async function runDelegatedTextModel(
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens,
   };
   const subController = new AbortController();
-  const timer = setTimeout(() => subController.abort(), Math.min(120_000, Math.max(15_000, Math.round(limits.turnTimeoutMs / 2))));
+  const idleLimitMs = Math.min(15 * 60_000, Math.max(30_000, limits.turnTimeoutMs));
+  let lastSubActivityAt = Date.now();
+  const timer = setInterval(() => {
+    if (Date.now() - lastSubActivityAt >= idleLimitMs) subController.abort();
+  }, Math.max(500, Math.min(10_000, Math.floor(idleLimitMs / 5))));
+  timer.unref?.();
   const onOuterAbort = () => subController.abort();
   signal?.addEventListener('abort', onOuterAbort, { once: true });
 
@@ -962,7 +1074,7 @@ export async function runDelegatedTextModel(
       systemPrompt: (systemPrompt ? systemPrompt + '\n\n' : '') + '你是被主导演 Agent 调用的专业子模型助手。只完成指定子任务并直接输出结果文本；你没有工具权限，不要编造工具调用，不要输出与任务无关的寒暄。',
       messages: [{ role: 'user', content: prompt, timestamp: Date.now() }],
     });
-    const streamOptions = { apiKey: secret, maxTokens, signal: subController.signal };
+    const streamOptions = { apiKey: secret, maxTokens, signal: subController.signal, onProviderStreamEvent: () => { lastSubActivityAt = Date.now(); } };
     let stream: AsyncIterable<{ type: string; delta?: string; message?: { content?: Array<{ type?: string; text?: string }>; usage?: { input?: number; output?: number }; stopReason?: string; errorMessage?: string }; error?: { errorMessage?: string; usage?: { input?: number; output?: number } } }>;
     if (api === 'anthropic-messages') {
       const mod = await import('@earendil-works/pi-ai/api/anthropic-messages');
@@ -975,6 +1087,7 @@ export async function runDelegatedTextModel(
       stream = mod.streamSimple(modelObj as never, transcript, streamOptions as never) as never;
     }
     for await (const ev of stream) {
+      lastSubActivityAt = Date.now();
       if (ev.type === 'text_delta' && typeof ev.delta === 'string') {
         text += ev.delta;
       } else if (ev.type === 'done' && ev.message) {
@@ -990,7 +1103,7 @@ export async function runDelegatedTextModel(
   } catch (err) {
     throw new DomainError('UPSTREAM_UNAVAILABLE', '子模型调用失败：' + String(scrubSecretsInValue(err instanceof Error ? err.message : String(err), [secret])).slice(0, 300));
   } finally {
-    clearTimeout(timer);
+    clearInterval(timer);
     signal?.removeEventListener('abort', onOuterAbort);
   }
 

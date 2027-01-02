@@ -33,7 +33,7 @@ interface ChatPanelProps {
   planning: PlanningEnvelope | undefined;
   projectId?: string | undefined;
   isAdmin?: boolean | undefined;
-  onOpenPanel?: ((panel: 'catalog' | 'script' | 'pro' | 'cut' | 'assets') => void) | undefined;
+  onOpenPanel?: ((panel: 'catalog' | 'script' | 'pro' | 'cut' | 'assets' | 'compare' | 'nle' | 'skill-studio' | 'image-studio') => void) | undefined;
   /** Tighter paddings and narrower bubbles for split-screen embedding in video pages. */
   compact?: boolean;
   /** Unique dock identifier so cross-component prompts target a specific mounted ChatPanel. */
@@ -307,13 +307,14 @@ function GenerationResultView({ projectId, action, onDismissed }: {
   );
 }
 
-function ActionCard({ action, projectId, decide, busy, onCancelOnly, onDismissed }: {
+function ActionCard({ action, projectId, decide, busy, onCancelOnly, onDismissed, onOpenPanel }: {
   action: AgentActionRequest;
   projectId: string | undefined;
   decide: (input: { actionId: string; decision: 'approve' | 'cancel'; credential?: string }) => void;
   busy: boolean;
   onCancelOnly?: boolean;
   onDismissed?: () => void;
+  onOpenPanel?: ((panel: 'catalog' | 'script' | 'pro' | 'cut' | 'assets' | 'compare' | 'nle' | 'skill-studio' | 'image-studio') => void) | undefined;
 }): JSX.Element {
   const queryClient = useQueryClient();
   const isConfig = CONFIG_TOOL_NAMES.has(action.toolName);
@@ -438,8 +439,14 @@ function ActionCard({ action, projectId, decide, busy, onCancelOnly, onDismissed
           >{action.status === 'executing' ? '取消提交' : '取消'}</button>
         </div>
       ) : null}
-      {!isConfig && projectId && (actionStatus === 'executed' || actionStatus === 'cancelled') ? (
+      {!isConfig && projectId && (actionStatus === 'executed' || actionStatus === 'cancelled') && action.toolName !== 'model_compare_batch' ? (
         <GenerationResultView projectId={projectId} action={action} onDismissed={onDismissed} />
+      ) : null}
+      {action.toolName === 'model_compare_batch' && actionStatus === 'executed' ? (
+        <div className="cp-compare-batch-done" data-testid="compare-batch-done-note" style={{ marginTop: 8, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <small className="muted">多模型对比已并行下发，结果将在「多模型对比」面板实时汇总。</small>
+          <button type="button" className="flat cp-mini-btn" data-testid="open-compare-panel-from-card" onClick={() => { if (onOpenPanel) onOpenPanel('compare'); else useStudio.getState().setPanel('compare'); }}>查看并排对比结果 →</button>
+        </div>
       ) : null}
       {actionStatus === 'failed' && !isConfig && projectId ? (
         <div className="cp-failed-gen-bar">
@@ -1543,7 +1550,7 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
               return <div key={keyPrefix + '-pending-' + actionId} className="cp-gen-placeholder muted"><span className="cp-gen-spin" aria-hidden="true" />正在读取生成任务卡片…</div>;
             }
             renderedActionIds.add(actionId);
-            return <ActionCard key={keyPrefix + '-act-' + action.id} action={action} projectId={projectId} decide={decideMutation.mutate} busy={decideMutation.isPending} onDismissed={() => { void queryClient.invalidateQueries({ queryKey: ['dismissed-generations', projectId ?? ''] }); }} />;
+            return <ActionCard key={keyPrefix + '-act-' + action.id} action={action} projectId={projectId} decide={decideMutation.mutate} busy={decideMutation.isPending} onDismissed={() => { void queryClient.invalidateQueries({ queryKey: ['dismissed-generations', projectId ?? ''] }); }} onOpenPanel={onOpenPanel} />;
           };
 
           for (const message of visibleMessages) {
@@ -1681,7 +1688,7 @@ export function ChatPanel({ conversationId, planning, projectId, isAdmin, onOpen
             {orphanPending.map((a) => {
               // Already rendered inline on a persisted message? Skip duplicate; render orphans that
               // belong to interrupted/turn-cancelled rounds even if a partial row exists.
-              return <ActionCard key={a.id} action={a} projectId={projectId} decide={decideMutation.mutate} busy={decideMutation.isPending} onDismissed={() => { void queryClient.invalidateQueries({ queryKey: ['dismissed-generations', projectId ?? ''] }); }} />;
+              return <ActionCard key={a.id} action={a} projectId={projectId} decide={decideMutation.mutate} busy={decideMutation.isPending} onDismissed={() => { void queryClient.invalidateQueries({ queryKey: ['dismissed-generations', projectId ?? ''] }); }} onOpenPanel={onOpenPanel} />;
             })}
           </div>
         ) : null}

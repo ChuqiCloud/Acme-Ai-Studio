@@ -16,6 +16,8 @@ export interface TurnTrace {
   reasoning: string;
   reasoningMs: number | null;
   tools: ToolTraceItem[];
+  /** Latest system recovery notice for this turn (e.g. auto-continuing after output token limit). */
+  notice: string | null;
   /** Unpersisted assistant text streamed so far (used while active or until messages refetch lands). */
   streamedText: string;
   startedAtMs: number | null;
@@ -27,7 +29,7 @@ export interface TurnTrace {
 
 const EMPTY_ARRAY: never[] = [];
 export const EMPTY_TRACE: TurnTrace = Object.freeze({
-  turnId: null, reasoning: '', reasoningMs: null, tools: EMPTY_ARRAY, streamedText: '',
+  turnId: null, reasoning: '', reasoningMs: null, tools: EMPTY_ARRAY, notice: null, streamedText: '',
   startedAtMs: null, finishedAtMs: null, isActive: false, hasTerminalEvent: false, phase: 'idle',
 });
 
@@ -43,6 +45,7 @@ export function buildTurnTraceFromEvents(
   const mine = events.filter((e) => e.turnId === turnId);
   let reasoning = '';
   let streamedText = '';
+  let notice: string | null = null;
   let reasoningFirstAt: number | null = null;
   let reasoningLastAt: number | null = null;
   let startedAtMs: number | null = null;
@@ -111,6 +114,13 @@ export function buildTurnTraceFromEvents(
       }
       // After a tool result, model will think again before next action.
       lastPhase = 'thinking';
+    } else if (e.type === 'agent_notice') {
+      const m = String(e.payload.message ?? '').trim();
+      if (m) {
+        notice = m;
+        reasoning = (reasoning ? reasoning + '\n' : '') + '[系统] ' + m;
+      }
+      lastPhase = 'thinking';
     } else if (isTerminalEv(e.type)) {
       hasTerminalEvent = true;
       if (finishedAtMs === null) finishedAtMs = ts;
@@ -128,7 +138,7 @@ export function buildTurnTraceFromEvents(
     : null;
 
   return {
-    turnId, reasoning, reasoningMs, tools, streamedText,
+    turnId, reasoning, reasoningMs, tools, notice, streamedText,
     startedAtMs, finishedAtMs: active ? null : (finishedAtMs ?? null),
     isActive: active, hasTerminalEvent, phase,
   };
@@ -167,7 +177,7 @@ export function buildTurnTraceFromMessage(message: Message, turn: Turn | undefin
   const startMs = turn?.startedAt ? Date.parse(turn.startedAt) : (turn?.createdAt ? Date.parse(turn.createdAt) : createdMs);
   const endMs = turn?.finishedAt ? Date.parse(turn.finishedAt) : createdMs;
   return {
-    turnId: message.turnId, reasoning, reasoningMs, tools,
+    turnId: message.turnId, reasoning, reasoningMs, tools, notice: null,
     streamedText: '', startedAtMs: startMs, finishedAtMs: endMs,
     isActive: false, hasTerminalEvent: true, phase: 'idle',
   };
@@ -203,6 +213,9 @@ export function summarizeTurnTrace(trace: TurnTrace, turn?: Turn | null): TraceS
   const totalMs = trace.startedAtMs !== null && trace.finishedAtMs !== null ? Math.max(0, trace.finishedAtMs - trace.startedAtMs) : null;
 
   if (trace.isActive) {
+    if (trace.notice && trace.notice.length > 0) {
+      return { headline: trace.notice, hint: toolCount > 0 ? '已调用 ' + toolCount + ' 个工具' : '', running: true, hasDetails };
+    }
     if (trace.phase === 'tool') {
       const runningTool = [...trace.tools].reverse().find((t) => t.running);
       const doneCount = trace.tools.filter((t) => !t.running).length;

@@ -63,6 +63,44 @@ test('shotRangeParam sends an explicit empty range as-is and falls back to a sho
   assert.notEqual(panel.selectionKey(['builtin.board'], []), panel.selectionKey(['builtin.board'], null));
 });
 
+test('liveSkillSelection filters archived shots from display, request range and overrides without widening to whole project', () => {
+  const shots = [
+    { id: 's1', status: 'draft' },
+    { id: 's-archived', status: 'archived' },
+    { id: 's2', status: 'draft' },
+  ];
+  const overrides = {
+    's-archived': { reason: '旧镜头覆盖', skipPackageIds: ['builtin.scene'], durationSeconds: null },
+    s2: { reason: '有效镜头覆盖', skipPackageIds: ['builtin.scene'], durationSeconds: null },
+  };
+  // Explicit selection with archived + live shot -> only live shot submitted, archived override dropped.
+  const mixed = panel.liveSkillSelection({ shotIds: ['s-archived', 's2'], shotOverrides: overrides }, { scopeMode: 'project', scopeShotIds: [] }, shots, ['builtin.scene']);
+  assert.deepEqual(mixed.effectiveShotIds, ['s2']);
+  assert.deepEqual(mixed.range, { shotIds: ['s2'] });
+  assert.deepEqual(Object.keys(mixed.overrides), ['s2']);
+  assert.equal(mixed.archivedFiltered, true);
+  assert.equal(mixed.isEmptyRange, false);
+
+  // Explicit selection whose shots were ALL archived -> stays [] (empty range, refused) never whole project {}.
+  const allArchived = panel.liveSkillSelection({ shotIds: ['s-archived'], shotOverrides: overrides }, { scopeMode: 'project', scopeShotIds: [] }, shots, ['builtin.scene']);
+  assert.deepEqual(allArchived.range, { shotIds: [] });
+  assert.deepEqual(allArchived.overrides, {});
+  assert.equal(allArchived.isEmptyRange, true);
+
+  // Pinned conversation scope where pinned shots were archived -> stays { shotIds: [] }.
+  const pinnedArchived = panel.liveSkillSelection({ shotIds: null, shotOverrides: {} }, { scopeMode: 'shots', scopeShotIds: ['s-archived'] }, shots, []);
+  assert.deepEqual(pinnedArchived.range, { shotIds: [] });
+  assert.equal(pinnedArchived.isEmptyRange, true);
+
+  // Normal whole-project default has no shotIds key and is not empty when live shots exist.
+  const whole = panel.liveSkillSelection({ shotIds: null, shotOverrides: overrides }, { scopeMode: 'project', scopeShotIds: [] }, shots, []);
+  assert.deepEqual(whole.range, {});
+  assert.deepEqual(whole.effectiveShotIds, ['s1', 's2']);
+  assert.equal(whole.pricedShotIds, null);
+  assert.deepEqual(Object.keys(whole.overrides), ['s2']);
+  assert.equal(whole.archivedFiltered, false);
+});
+
 test('pricedShotIds mirrors the range actually sent to the server', () => {
   const project = { scopeMode: 'project', scopeShotIds: [] };
   const pinned = { scopeMode: 'shots', scopeShotIds: ['s1'] };

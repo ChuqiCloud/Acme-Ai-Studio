@@ -275,7 +275,7 @@ async function readShotFacts(
   input: { projectId: string; scope: ShotScopeRecord; shotIds?: string[] },
 ): Promise<ShotFacts[]> {
   const params: unknown[] = [input.projectId];
-  let where = 'WHERE project_id = ?';
+  let where = "WHERE project_id = ? AND status <> 'archived'";
   const scoped = scopeClause(input.scope);
   where += scoped.clause;
   params.push(...scoped.params);

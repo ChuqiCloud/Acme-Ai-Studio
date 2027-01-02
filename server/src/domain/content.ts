@@ -1162,6 +1162,7 @@ export async function listShots(
   if (filter.sceneId !== undefined) { clauses.push('scene_id = ?'); params.push(filter.sceneId); }
   if (filter.episodeId !== undefined) { clauses.push('episode_id = ?'); params.push(filter.episodeId); }
   if (filter.status !== undefined) { clauses.push('status = ?'); params.push(filter.status); }
+  else { clauses.push("status <> 'archived'"); }
   const rows = await db.query<ShotRow>('SELECT * FROM shot WHERE ' + clauses.join(' AND ') + ' ORDER BY shot_no ASC, id ASC', params);
   const out: ShotRecord[] = [];
   for (const row of rows.rows) {

@@ -13,6 +13,7 @@ import type {
   VoiceProfileInfo, VoiceAnalysisResult,
   ContinuityRun, ContinuityRunList, ContinuityFindingList, FindingActionInput, FindingActionResult, PreExportCheckReport,
   ReviewCollabState, AnnotationResolutionRecord, AnnotationReply, RepairRequestRecord, VideoReviewPayload, CutVersionCompare,
+  ResolvedModelMetadata,
 } from './types';
 import type { HealthLive } from './appVersion';
 
@@ -125,7 +126,7 @@ export function resolveApiUrl(path: string): string {
   return path.startsWith('http://') || path.startsWith('https://') || apiBaseUrl.length === 0 ? path : apiBaseUrl + path;
 }
 
-async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const tokenUsed = token;
   const headers: Record<string, string> = { accept: 'application/json', ...(options.headers ?? {}) };
   if (options.body !== undefined) headers['content-type'] = 'application/json';
@@ -441,8 +442,36 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
     return request('/v1/agent/skill-docs' + query({ packageId, includeInstructions: 'true' }));
   },
 
-  async planningConversationConfig(): Promise<{ config: { channelId: string | null; modelId: string | null; modelVersion: string | null; autoApprovePaid?: boolean } }> {
+  async planningConversationConfig(): Promise<{ config: { channelId: string | null; modelId: string | null; modelVersion: string | null; autoApprovePaid?: boolean; limits?: { contextWindow?: number; maxOutputTokens?: number; autoCompactThreshold?: number; autoCompactEnabled?: boolean; turnTimeoutMs?: number; maxContextChars?: number } } }> {
     return request('/v1/admin/agent/planning-config');
+  },
+
+  async updatePlanningConfig(input: Record<string, unknown>): Promise<{ config: { channelId: string | null; modelId: string | null; modelVersion: string | null; limits: Record<string, number | boolean> } }> {
+    return request('/v1/admin/agent/planning-config', { method: 'PUT', body: input });
+  },
+
+  async lookupModelMetadata(modelId?: string, capabilityId?: string): Promise<import('./types').ModelMetadataLookupResponse> {
+    return request('/v1/admin/model-metadata/lookup' + query({ ...(modelId ? { modelId } : {}), ...(capabilityId ? { capabilityId } : {}) }));
+  },
+
+  async syncModelMetadata(offlineOnly = false): Promise<{ source: string; syncedCount: number; totalCached: number; message: string }> {
+    return request('/v1/admin/model-metadata/sync', { method: 'POST', body: { offlineOnly } });
+  },
+
+  async patchModelContext(capabilityId: string, input: { contextWindow?: number | null; maxOutputTokens?: number | null; autoCompactThreshold?: number | null; autoCompactEnabled?: boolean; supportsVision?: boolean; supportsReasoning?: boolean; applySmartDefaults?: boolean }): Promise<Capability & { resolvedMetadata?: { resolved: ResolvedModelMetadata } }> {
+    return request('/v1/admin/capabilities/' + capabilityId + '/model-context', { method: 'PATCH', body: input });
+  },
+
+  async applyModelMetadata(capabilityId: string): Promise<Capability & { resolvedMetadata?: { resolved: ResolvedModelMetadata } }> {
+    return request('/v1/admin/capabilities/' + capabilityId + '/apply-model-metadata', { method: 'POST', body: { applySmartDefaults: true } });
+  },
+
+  async conversationContext(conversationId: string): Promise<import('./types').ConversationContextState> {
+    return request('/v1/conversations/' + conversationId + '/context');
+  },
+
+  async compactConversation(conversationId: string, keepRecentMessages = 8): Promise<{ compactedCount: number; beforeChars: number; afterChars: number }> {
+    return request('/v1/conversations/' + conversationId + '/compact', { method: 'POST', body: { keepRecentMessages } });
   },
 
   async planning(conversationId: string): Promise<PlanningEnvelope> {
@@ -649,7 +678,7 @@ async updateShot(projectId: string, shotId: string, input: { expectedLockVersion
     return request<Channel>('/v1/admin/channels', { method: 'POST', body: input });
   },
 
-  async patchChannel(channelId: string, input: { name?: string; baseUrl?: string; protocol?: string; region?: string; status?: 'active' | 'disabled'; concurrencyLimit?: number; rateLimitPerMinute?: number }): Promise<Channel> {
+  async patchChannel(channelId: string, input: { name?: string; baseUrl?: string; protocol?: string; region?: string; zone?: 'internal' | 'external'; status?: 'active' | 'disabled'; concurrencyLimit?: number; rateLimitPerMinute?: number; dataPolicy?: Record<string, unknown>; availableAccounts?: string[]; apiKey?: string }): Promise<Channel> {
     return request<Channel>('/v1/admin/channels/' + channelId, { method: 'PATCH', body: input });
   },
 

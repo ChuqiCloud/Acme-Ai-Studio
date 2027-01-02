@@ -11,6 +11,7 @@ import {
   type PackageMediaFile, type RenderEngineOptions, type RenderPlan, type RenderReportInput,
 } from './render-engine.js';
 import type { MediaStore } from '../media/store.js';
+import { getNleTimeline, readStoredFileBytes, renderMultitrackOverlayPass } from './nle-multitrack.js';
 
 /**
  * P3-09 render exports: a render freezes the cut revision it was made from and records one
@@ -422,13 +423,51 @@ export async function createRender(ctx: CreateRenderContext): Promise<RenderReco
       const videoClipOrders = new Set<number>();
       for (const [order, info] of media) if (info.sourceKind === 'video') videoClipOrders.add(order);
       const plan = buildRenderPlan({ revision, width: parsed.width, height: parsed.height, burnSubtitles: parsed.burnSubtitles, availableSources, videoClipOrders });
+      // Apply per-clip audio gain / mute side-table transforms and loudness normalization before base render.
+      try {
+        const nle = await getNleTimeline(db, actor, projectId, revision.id);
+        plan.normalizeDialogue = nle.mix.normalizeDialogue;
+        for (const c of plan.clips) {
+          const clipRec = revision.clips.find((rc) => rc.clipOrder === c.clipOrder);
+          const tf = clipRec ? nle.transforms[clipRec.id] : undefined;
+          if (tf) { c.audioGain = tf.volume; c.muted = tf.muted; }
+        }
+      } catch { /* side table optional */ }
       const runner = options?.mp4Runner ?? ((input: { plan: RenderPlan; clipFiles: Map<number, Uint8Array> }) => renderMp4(input, {
         mediaDir, ...(options?.ffmpegPath === undefined ? {} : { ffmpegPath: options.ffmpegPath }),
         ...(options?.ffprobePath === undefined ? {} : { ffprobePath: options.ffprobePath }),
         ...(options?.runProcess === undefined ? {} : { runProcess: options.runProcess }),
         ...(options?.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
       }));
-      const result = await runner({ plan, clipFiles });
+      let result = await runner({ plan, clipFiles });
+      // Multi-track overlay & audio-track mix pass (画中画叠加、配音/音乐/音效轨) when side tracks exist.
+      try {
+        const nle = await getNleTimeline(db, actor, projectId, revision.id);
+        const activeItems = nle.items.filter((it) => it.endFrame > it.startFrame && it.mediaObjectId);
+        if (activeItems.length > 0) {
+          const itemFiles = new Map<string, Uint8Array>();
+          for (const it of activeItems) {
+            if (!it.mediaFileId) continue;
+            const b = await readStoredFileBytes(db, projectId, it.mediaFileId, mediaStore);
+            if (b) itemFiles.set(it.id, b);
+          }
+          const mixRes = await renderMultitrackOverlayPass({
+            baseMp4: result.mp4, planWidth: plan.width, planHeight: plan.height, fpsNum: plan.fpsNum, fpsDen: plan.fpsDen, totalFrames: plan.totalFrames,
+            burnSubtitlesSrt: parsed.burnSubtitles && !options?.runProcess ? null : null, // subtitles already burned into base render above
+            items: nle.items, itemFiles, mix: nle.mix,
+            ffmpegPath: options?.ffmpegPath ?? process.env.ACME_FFMPEG_PATH ?? 'ffmpeg',
+            ffprobePath: options?.ffprobePath ?? process.env.ACME_FFPROBE_PATH ?? 'ffprobe',
+            ...(options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+          }, options?.runProcess);
+          if (mixRes.report.status !== 'failed') {
+            result = { mp4: mixRes.mp4, report: { ...mixRes.report, details: { ...mixRes.report.details, multitrackItems: activeItems.length } }, srt: result.srt };
+          } else {
+            result.report = { ...result.report, status: 'warning', details: { ...result.report.details, multitrackWarning: mixRes.report.details.issues ?? '多轨叠加预检提示' } };
+          }
+        }
+      } catch (mixErr) {
+        result.report = { ...result.report, status: result.report.status === 'failed' ? 'failed' : 'warning', details: { ...result.report.details, multitrackError: mixErr instanceof Error ? mixErr.message : String(mixErr) } };
+      }
       if (result.report.status === 'failed') {
         const reason = Array.isArray((result.report.details as { issues?: unknown }).issues) ? ((result.report.details as { issues: string[] }).issues.join('; ')) : 'probe mismatch';
         throw new RenderEngineError('RENDER_PROBE_MISMATCH', 'rendered MP4 does not match the expected plan: ' + reason, { report: result.report });

@@ -1,8 +1,8 @@
 import { ApiError, apiErrorFromResponse } from './errors';
 import type { HealthLive } from './appUpdate';
 import type {
-  CreateReviewAnnotationResult, DecideReviewResult, MeEnvelope, NotificationList, PairingClaimResult,
-  Project, ProShotList, ProjectReviewState, SkillQuoteBatchResult, SkillQuoteConfirmResult, SyncOverview,
+  CreateReviewAnnotationResult, DecideReviewResult, Episode, MeEnvelope, MediaObjectItem, NotificationList, PairingClaimResult,
+  Project, ProShotList, ProjectReviewState, Shot, SkillQuoteBatchResult, SkillQuoteConfirmResult, SyncOverview,
   UploadCompleteResult, UploadPartResult, UploadSession,
 } from './types';
 
@@ -144,6 +144,51 @@ export function createApiClient(options: ApiClientOptions) {
         contentType: response.headers.get('content-type') ?? 'image/png',
         previewKind: response.headers.get('x-preview-kind'),
       };
+    },
+
+    /** Media objects of one project (kind/image/video/audio/document metadata). */
+    mediaObjects(projectId: string): Promise<{ mediaObjects: MediaObjectItem[] }> {
+      return request<{ mediaObjects: MediaObjectItem[] }>('/v1/projects/' + encodeURIComponent(projectId) + '/media-objects');
+    },
+
+    /** Authenticated file bytes for one project file (media thumbnails / previews). */
+    async fileContent(projectId: string, fileId: string): Promise<{ bytes: Uint8Array; contentType: string }> {
+      const headers: Record<string, string> = { accept: '*/*' };
+      const token = options.token();
+      if (token !== null) headers.authorization = 'Bearer ' + token;
+      const response = await fetchImpl(
+        base + '/v1/projects/' + encodeURIComponent(projectId) + '/files/' + encodeURIComponent(fileId) + '/content',
+        { method: 'GET', headers },
+      );
+      if (!response.ok) {
+        const text = await response.text();
+        const error = apiErrorFromResponse(response.status, text);
+        if (response.status === 401 && options.onUnauthorized !== undefined) options.onUnauthorized();
+        throw error;
+      }
+      const buffer = await response.arrayBuffer();
+      return {
+        bytes: new Uint8Array(buffer),
+        contentType: response.headers.get('content-type') ?? 'application/octet-stream',
+      };
+    },
+
+    /** Content shots of one project. */
+    shots(projectId: string): Promise<{ shots: Shot[] }> {
+      return request<{ shots: Shot[] }>('/v1/projects/' + encodeURIComponent(projectId) + '/shots');
+    },
+
+    /** Episodes of one project. */
+    episodes(projectId: string): Promise<{ episodes: Episode[] }> {
+      return request<{ episodes: Episode[] }>('/v1/projects/' + encodeURIComponent(projectId) + '/episodes');
+    },
+
+    /** Adopts one ready candidate as the shot's current version (appends an adoption pointer). */
+    adoptCandidate(projectId: string, shotId: string, input: { candidateId: string; note?: string; expectedAdoptionId?: string | null }): Promise<unknown> {
+      return request<unknown>(
+        '/v1/projects/' + encodeURIComponent(projectId) + '/shots/' + encodeURIComponent(shotId) + '/adoption',
+        { method: 'POST', body: input },
+      );
     },
 
     /** P4-06: the cross-client sync overview shared with the PC workspace. */

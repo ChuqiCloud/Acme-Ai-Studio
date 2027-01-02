@@ -26,3 +26,9 @@ export { registerContinuityQcRoutes, type ContinuityRouteOptions } from './conti
 export { registerReviewCollabRoutes } from './review-collab.js';
 export { registerSyncOverviewRoutes } from './sync-overview.js';
 export { registerOperationsRoutes, type OperationsRouteOptions } from './operations.js';
+export { registerNleMultitrackRoutes } from './nle-multitrack.js';
+export { registerModelCompareRoutes } from './model-compare.js';
+export { registerSkillStudioRoutes } from './skill-studio.js';
+export { registerStoryboardRoutes } from './storyboard.js';
+export { registerScriptVersionRoutes } from './script-versions.js';
+export { registerImageRefRoutes } from './image-refs.js';

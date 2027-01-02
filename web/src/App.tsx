@@ -19,6 +19,15 @@ import { CapabilityCatalog } from './components/CapabilityCatalog';
 import { OperationsPanel } from './components/OperationsPanel';
 import { ProWorkspace } from './components/ProWorkspace';
 import { CutWorkspace } from './components/CutWorkspace';
+import { NleTimelinePanel } from './components/studio17/NleTimelinePanel';
+import { ModelComparePanel } from './components/studio17/ModelComparePanel';
+import { SkillStudioPanel } from './components/studio17/SkillStudioPanel';
+import { ImageStudioPanel } from './components/studio17/ImageStudioPanel';
+import { StoryboardPanel } from './components/studio17/StoryboardPanel';
+import { ScriptVersionsPanel } from './components/studio17/ScriptVersionsPanel';
+import './components/studio17/nle-compare.css';
+import './components/studio17/skill-studio.css';
+import './components/studio17/studio-pages.css';
 import { GlobalDirectorAssistant } from './components/GlobalDirectorAssistant';
 import { QuickAgentPalette } from './components/QuickAgentPalette';
 import { SelectionActionBar } from './components/SelectionActionBar';
@@ -89,6 +98,14 @@ export function App(): JSX.Element {
   const setView = useStudio((state) => state.setView);
   const panel = useStudio((state) => state.panel);
   const setPanel = useStudio((state) => state.setPanel);
+  const [panelContext, setPanelContext] = useState<{ shotId?: string | null; workflow?: 'text_to_image' | 'image_to_image' | 'multi_reference' | 'inpaint' | 'outpaint' | 'background_replace' | 'style_transfer' | 'character_consistency' | 'upscale' | 'batch'; prompt?: string; compareKind?: 'image' | 'video' }>({});
+  const openAssistantDraft = (prompt: string): void => {
+    setAssistantOpen(true);
+    // GDA mounts ChatPanel with dockId="global-assistant"; deliver once its ChatPanel has subscribed.
+    window.setTimeout(() => {
+      useStudio.getState().requestChatPrompt(prompt, false, undefined, 'global-assistant');
+    }, 220);
+  };
   const wizardTemplate = useStudio((state) => state.wizardTemplate);
   const mode = useStudio((s) => s.mode);
   const setMode = useStudio((s) => s.setMode);
@@ -488,11 +505,17 @@ export function App(): JSX.Element {
             </span>
             {(() => {
               const moreItems = ([
-                { id: 'continuity', label: '连续性管理', show: project !== undefined },
-                { id: 'catalog', label: '模型配置', show: isAdmin },
-                { id: 'desktop', label: '连接与桌面', show: desktop },
-                { id: 'ops', label: '运维基线', show: isAdmin },
-              ] as Array<{ id: typeof panel; label: string; show: boolean }>).filter((m) => m.show);
+                { id: 'nle', label: '多轨剪辑', show: project !== undefined, testId: 'more-panel-nle' },
+                { id: 'compare', label: '多模型对比', show: project !== undefined, testId: 'more-panel-compare' },
+                { id: 'skill-studio', label: 'Skill 市场与编排', show: project !== undefined, testId: 'more-panel-skill-studio' },
+                { id: 'image-studio', label: '图片生成工作区', show: project !== undefined, testId: 'more-panel-image-studio' },
+                { id: 'storyboard', label: '分镜三视图', show: project !== undefined, testId: 'more-panel-storyboard' },
+                { id: 'script-versions', label: '编剧版本对比', show: project !== undefined, testId: 'more-panel-script-versions' },
+                { id: 'continuity', label: '连续性管理', show: project !== undefined, testId: 'more-panel-continuity' },
+                { id: 'catalog', label: '模型配置', show: isAdmin, testId: 'more-panel-catalog' },
+                { id: 'desktop', label: '连接与桌面', show: desktop, testId: 'more-panel-desktop' },
+                { id: 'ops', label: '运维基线', show: isAdmin, testId: 'more-panel-ops' },
+              ] as Array<{ id: typeof panel; label: string; show: boolean; testId: string }>).filter((m) => m.show);
               if (moreItems.length === 0 && project === undefined) return null;
               const activeMore = moreItems.find((m) => m.id === panel);
               return (
@@ -514,6 +537,8 @@ export function App(): JSX.Element {
                           key={m.id}
                           type="button"
                           role="menuitem"
+                          data-testid={m.testId}
+                          data-more-id={m.id}
                           className={panel === m.id ? 'on' : ''}
                           onClick={() => { setPanel(m.id); setView('studio'); setMoreOpen(false); }}
                         >
@@ -638,13 +663,25 @@ export function App(): JSX.Element {
         </ul>
       </aside>
       <WorkspaceErrorBoundary resetKey={panel + ":" + (project?.id ?? "")} onBackToChat={() => setPanel('chat')}> 
-      <main className={((panel === 'script' || panel === 'books' || panel === 'assets' || panel === 'continuity' || panel === 'brief' || panel === 'pro' || panel === 'cut' || panel === 'desktop') && project !== undefined ? 'workspace fullscript' : (panel === 'catalog' || panel === 'ops') && isAdmin ? 'workspace fullscript' : ('workspace' + (sideCollapsed && panel === 'chat' ? ' side-is-collapsed' : ''))) + (mode === 'normal' ? ' normal-mode' : ' pro-mode')}>
+      <main data-testid="studio-main-workspace" className={((panel === 'script' || panel === 'books' || panel === 'assets' || panel === 'continuity' || panel === 'brief' || panel === 'pro' || panel === 'cut' || panel === 'desktop' || panel === 'nle' || panel === 'compare' || panel === 'skill-studio' || panel === 'image-studio' || panel === 'storyboard' || panel === 'script-versions') && project !== undefined ? 'workspace fullscript' : (panel === 'catalog' || panel === 'ops') && isAdmin ? 'workspace fullscript' : ('workspace' + (sideCollapsed && panel === 'chat' ? ' side-is-collapsed' : ''))) + (mode === 'normal' ? ' normal-mode' : ' pro-mode')}>
           {wizardTemplate === null ? null : <ImportWizard templateId={wizardTemplate} />}
           {pairingOpen ? <PairingDialog onClose={() => setPairingOpen(false)} /> : null}
           {panel === 'desktop' && desktop ? (
             <DesktopPanel projectId={project?.id} />
           ) : panel === 'cut' && project !== undefined ? (
             <CutWorkspace projectId={project.id} />
+          ) : panel === 'nle' && project !== undefined ? (
+            <NleTimelinePanel projectId={project.id} onOpenAssistant={openAssistantDraft} />
+          ) : panel === 'compare' && project !== undefined ? (
+            <ModelComparePanel projectId={project.id} initialKind={panelContext.compareKind} initialShotId={panelContext.shotId} initialPrompt={panelContext.prompt} />
+          ) : panel === 'skill-studio' && project !== undefined ? (
+            <SkillStudioPanel projectId={project.id} onOpenAssistant={openAssistantDraft} />
+          ) : panel === 'image-studio' && project !== undefined ? (
+            <ImageStudioPanel projectId={project.id} initialShotId={panelContext.shotId} initialWorkflow={panelContext.workflow} onOpenAssistant={openAssistantDraft} />
+          ) : panel === 'storyboard' && project !== undefined ? (
+            <StoryboardPanel projectId={project.id} onOpenImageStudio={(shotId) => { setPanelContext({ shotId, workflow: 'text_to_image' }); setPanel('image-studio'); }} onOpenAssistant={openAssistantDraft} />
+          ) : panel === 'script-versions' && project !== undefined ? (
+            <ScriptVersionsPanel projectId={project.id} />
           ) : panel === 'pro' && project !== undefined ? (
             <ProWorkspace projectId={project.id} />
           ) : panel === 'catalog' && isAdmin ? (

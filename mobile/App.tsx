@@ -26,6 +26,9 @@ import { ProjectListScreen, ShotListScreen } from './src/ui/ProjectScreens';
 import { ProjectSyncScreen } from './src/ui/ProjectSyncScreen';
 import { ShotReviewScreen } from './src/ui/ShotReviewScreen';
 import { UploadScreen } from './src/ui/UploadScreen';
+import { MultiShotReviewScreen } from './src/ui/MultiShotReviewScreen';
+import { AssetsTab, BottomTabBar, CreateTab, HomeScreen, MeTab } from './src/ui/BottomTabScreens';
+import { tabForScreen, type BottomTabKey } from './src/lib/bottomTabs';
 import { LocalStudioHomeScreen, ModeSelectScreen } from './src/ui/LocalStudioScreens';
 import { MobileUpdateCard } from './src/ui/MobileUpdateCard';
 import { checkMobileOnlineUpdate } from './src/lib/mobileUpdateService';
@@ -34,13 +37,31 @@ import { theme } from './src/ui/theme';
 import { AppLogo } from './src/ui/AppLogo';
 
 type Screen =
+  | { name: 'home' }
   | { name: 'projects' }
   | { name: 'remote-create' }
+  | { name: 'create' }
+  | { name: 'assets' }
+  | { name: 'me' }
   | { name: 'shots'; project: Project }
   | { name: 'shot'; projectId: string; shotId: string; candidateId: string | null }
+  | { name: 'multi-review'; project: Project }
   | { name: 'upload'; project: Project }
   | { name: 'sync'; project: Project }
   | { name: 'notifications'; project: Project | null };
+
+type Stacks = Record<BottomTabKey, Screen[]>;
+const DEFAULT_TAB: BottomTabKey = 'home';
+const ROOT_SCREENS: Stacks = {
+  home: [{ name: 'home' }],
+  projects: [{ name: 'projects' }],
+  create: [{ name: 'create' }],
+  assets: [{ name: 'assets' }],
+  me: [{ name: 'me' }],
+};
+function rootStacks(): Stacks {
+  return { home: [{ name: 'home' }], projects: [{ name: 'projects' }], create: [{ name: 'create' }], assets: [{ name: 'assets' }], me: [{ name: 'me' }] };
+}
 
 type AppMode = 'mode-select' | 'remote' | 'local';
 
@@ -70,7 +91,8 @@ export default function App() {
   const [pairLinkUrl, setPairLinkUrl] = useState<string | null>(null);
   const [lastInstanceUrl, setLastInstanceUrl] = useState('');
   const [pendingTarget, setPendingTarget] = useState<DeepLinkTarget | null>(null);
-  const [stack, setStack] = useState<Screen[]>([{ name: 'projects' }]);
+  const [tabStacks, setTabStacks] = useState<Stacks>(() => rootStacks());
+  const [activeTab, setActiveTab] = useState<BottomTabKey>(DEFAULT_TAB);
   const [privacyMode, setPrivacyMode] = useState(true);
   const [draftCount, setDraftCount] = useState(0);
   const [update, setUpdate] = useState<UpdateAssessment | null>(null);
@@ -117,7 +139,8 @@ export default function App() {
           sessionRef.current = null;
           setSession(null);
           setApi(null);
-          setStack([{ name: 'projects' }]);
+          setTabStacks(rootStacks());
+          setActiveTab(DEFAULT_TAB);
         })();
       },
     });
@@ -167,7 +190,8 @@ export default function App() {
     sessionRef.current = next;
     setSession(next);
     setApi(buildApi(next));
-    setStack([{ name: 'projects' }]);
+    setTabStacks(rootStacks());
+    setActiveTab(DEFAULT_TAB);
     persistAppMode('remote');
     void attachDraftQueueForUser(next.user.id, next.instanceUrl);
     void ensureNotificationPermission();
@@ -189,7 +213,8 @@ export default function App() {
     setApi(null);
     setUpdate(null);
     setUpdateDismissed(false);
-    setStack([{ name: 'projects' }]);
+    setTabStacks(rootStacks());
+    setActiveTab(DEFAULT_TAB);
     setPairSessionCleared(true);
   }, [buildApi, detachTunnel, store]);
 
@@ -202,7 +227,8 @@ export default function App() {
     sessionRef.current = null;
     setSession(null);
     setApi(null);
-    setStack([{ name: 'projects' }]);
+    setTabStacks(rootStacks());
+    setActiveTab(DEFAULT_TAB);
   }, [detachTunnel, store]);
 
   // Boot: restore session and last chosen mode
@@ -300,10 +326,20 @@ export default function App() {
     if (sessionRef.current === null) { setPendingTarget(target); return; }
     setAppMode('remote');
     if (target.kind === 'notifications') {
-      setStack((prev) => [...prev, { name: 'notifications', project: null }]);
+      const notificationsTab = tabForScreen('notifications');
+      setTabStacks((prev) => ({
+        ...prev,
+        [notificationsTab]: [{ name: notificationsTab }, { name: 'notifications', project: null }],
+      }));
+      setActiveTab(notificationsTab);
       return;
     }
-    setStack([{ name: 'projects' }, { name: 'shot', projectId: target.projectId, shotId: target.shotId, candidateId: target.candidateId }]);
+    const shotTab = tabForScreen('shot');
+    setTabStacks((prev) => ({
+      ...prev,
+      [shotTab]: [{ name: shotTab }, { name: 'shot', projectId: target.projectId, shotId: target.shotId, candidateId: target.candidateId }],
+    }));
+    setActiveTab(shotTab);
   }, []);
 
   useEffect(() => {
@@ -354,9 +390,37 @@ export default function App() {
     applyTarget(target);
   }, [api, applyTarget, pendingTarget, session]);
 
-  const current = stack[stack.length - 1] ?? { name: 'projects' as const };
-  const push = useCallback((screen: Screen) => setStack((prev) => [...prev, screen]), []);
-  const back = useCallback(() => setStack((prev) => (prev.length <= 1 ? prev : prev.slice(0, -1))), []);
+  const backIn = useCallback((tab: BottomTabKey): void => {
+    setTabStacks((prev) => {
+      const cur = prev[tab];
+      if (cur.length <= 1) return prev;
+      return { ...prev, [tab]: cur.slice(0, -1) };
+    });
+  }, []);
+  const selectTab = useCallback((tab: BottomTabKey): void => {
+    if (tab === activeTab) {
+      setTabStacks((prev) => ({ ...prev, [tab]: ROOT_SCREENS[tab].map((s) => ({ ...s })) }));
+      return;
+    }
+    setActiveTab(tab);
+  }, [activeTab]);
+  const visibleStack = tabStacks[activeTab];
+  const activeScreen = visibleStack[visibleStack.length - 1] ?? ROOT_SCREENS[activeTab][0]!;
+  const screenTab: BottomTabKey = activeTab;
+  const showBottomBar = appMode === 'remote' && session !== null && api !== null && !pairSessionCleared && !(update !== null && update.state === 'required');
+  const pushIn = useCallback((tab: BottomTabKey, screen: Screen): void => {
+    setTabStacks((prev) => ({ ...prev, [tab]: [...prev[tab], screen] }));
+    setActiveTab(tab);
+  }, []);
+
+  function openProjectInProjects(project: Project, next: Screen): void {
+    setTabStacks((prev) => ({ ...prev, projects: [{ name: 'projects' }, { name: 'shots', project }, next] }));
+    setActiveTab('projects');
+  }
+  function openProjectShots(project: Project): void {
+    setTabStacks((prev) => ({ ...prev, projects: [{ name: 'projects' }, { name: 'shots', project }] }));
+    setActiveTab('projects');
+  }
 
   const contextValue = useMemo(() => ({
     session, api, signIn: (s: StoredSession) => signIn(s, null), signOut, expireSession,
@@ -422,7 +486,7 @@ export default function App() {
                   accessibilityLabel={onlineUpdateInfo ? '发现新版本，点击查看更新' : '检查应用更新'}
                 >
                   <View>
-                    <Text style={onlineUpdateInfo ? styles.updateBtnTextActive : styles.privacyText}>{compactTopbar ? '更新' : '更新'}</Text>
+                    <Text style={onlineUpdateInfo ? styles.updateBtnTextActive : styles.privacyText}>更新</Text>
                     {onlineUpdateInfo ? <View style={styles.dotBadge} /> : null}
                   </View>
                 </Pressable>
@@ -430,16 +494,6 @@ export default function App() {
               <Pressable style={styles.modeSwitchBtn} onPress={() => persistAppMode('mode-select')} accessibilityRole="button">
                 <Text style={styles.privacyText}>模式</Text>
               </Pressable>
-              {appMode === 'remote' && session && api ? (
-                <>
-                  <Pressable style={styles.privacyBtn} onPress={togglePrivacy} accessibilityRole="button" accessibilityLabel={privacyMode ? '隐私通知已开启，点击关闭' : '隐私通知已关闭，点击开启'}>
-                    <Text style={styles.privacyText}>{compactTopbar ? (privacyMode ? '隐' : '公') : (privacyMode ? '隐私开' : '隐私关')}</Text>
-                  </Pressable>
-                  <Pressable style={styles.signOut} onPress={() => void signOut()} accessibilityRole="button" accessibilityLabel="退出登录">
-                    <Text style={styles.signOutText}>退出</Text>
-                  </Pressable>
-                </>
-              ) : null}
             </View>
 
             {appMode === 'local' ? (
@@ -478,65 +532,120 @@ export default function App() {
                     </View>
                   </View>
                 ) : null}
-                <View style={styles.subBar}>
-                  <Pressable onPress={() => { setStack([{ name: 'projects' }]); }} style={styles.subLink} accessibilityRole="button">
-                    <Text style={styles.subLinkText}>远程项目</Text>
-                  </Pressable>
-                  <Pressable onPress={() => push({ name: 'remote-create' })} style={styles.subLinkAccent} accessibilityRole="button" accessibilityLabel="遥控电脑生成">
-                    <Text style={styles.subLinkAccentText}>＋ 遥控生成</Text>
-                  </Pressable>
-                  <Text style={styles.subStatus} numberOfLines={1}>{transportDetail}</Text>
-                </View>
 
                 <View style={styles.fill}>
-                  {current.name === 'projects' ? (
-                    <ProjectListScreen api={api} onOpenProject={(project) => push({ name: 'shots', project })} />
+                  {activeScreen.name === 'home' ? (
+                    <HomeScreen
+                      api={api}
+                      displayName={session.user.displayName || session.user.username}
+                      transportLabel={transportLabel}
+                      transportDetail={transportDetail}
+                      draftCount={draftCount}
+                      onOpenProjectsTab={() => setActiveTab('projects')}
+                      onOpenProject={(project) => openProjectShots(project)}
+                      onOpenMultiReview={(project) => openProjectInProjects(project, { name: 'multi-review', project })}
+                      onOpenUpload={(project) => pushIn('create', { name: 'upload', project })}
+                      onOpenNotifications={() => pushIn('me', { name: 'notifications', project: null })}
+                      onOpenRemoteCreate={() => pushIn('create', { name: 'remote-create' })}
+                      onSwitchMode={(mode) => persistAppMode(mode)}
+                    />
                   ) : null}
-                  {current.name === 'remote-create' ? (
+                  {activeScreen.name === 'projects' ? (
+                    <ProjectListScreen api={api} onOpenProject={(project) => openProjectShots(project)} />
+                  ) : null}
+                  {activeScreen.name === 'create' ? (
+                    <CreateTab
+                      api={api}
+                      onOpenRemoteCreate={() => pushIn('create', { name: 'remote-create' })}
+                      onSwitchMode={(mode) => persistAppMode(mode)}
+                      onOpenMultiReview={(project) => pushIn('create', { name: 'multi-review', project })}
+                      onOpenUpload={(project) => pushIn('create', { name: 'upload', project })}
+                      onOpenNotifications={(project) => pushIn('create', { name: 'notifications', project })}
+                    />
+                  ) : null}
+                  {activeScreen.name === 'assets' ? (
+                    <AssetsTab api={api} />
+                  ) : null}
+                  {activeScreen.name === 'me' ? (
+                    <MeTab
+                      api={api}
+                      user={session.user}
+                      instanceUrl={session.instanceUrl}
+                      transportLabel={transportLabel}
+                      transportDetail={transportDetail}
+                      draftCount={draftCount}
+                      privacyMode={privacyMode}
+                      onTogglePrivacy={togglePrivacy}
+                      onSwitchMode={(mode) => persistAppMode(mode)}
+                      onOpenNotifications={() => pushIn('me', { name: 'notifications', project: null })}
+                      onOpenSync={(project) => pushIn('me', { name: 'sync', project })}
+                      onSignOut={() => { void signOut(); }}
+                    />
+                  ) : null}
+                  {activeScreen.name === 'remote-create' ? (
                     <RemoteCreateScreen
                       baseUrl={session.instanceUrl}
                       token={session.token}
                       {...(tunnelFetchRef.current ? { fetchImpl: tunnelFetchRef.current } : {})}
-                      onBack={() => back()}
+                      onBack={() => backIn(activeTab)}
                     />
                   ) : null}
-                  {current.name === 'shots' ? (
+                  {activeScreen.name === 'shots' ? (
                     <ShotListScreen
                       api={api}
-                      project={current.project}
-                      onBack={back}
-                      onOpenShot={(shotId) => push({ name: 'shot', projectId: current.project.id, shotId, candidateId: null })}
-                      onOpenUpload={() => push({ name: 'upload', project: current.project })}
-                      onOpenNotifications={() => push({ name: 'notifications', project: current.project })}
-                      onOpenSync={() => push({ name: 'sync', project: current.project })}
+                      project={activeScreen.project}
+                      onBack={() => backIn(activeTab)}
+                      onOpenShot={(shotId) => pushIn(activeTab, { name: 'shot', projectId: activeScreen.project.id, shotId, candidateId: null })}
+                      onOpenUpload={() => pushIn(activeTab, { name: 'upload', project: activeScreen.project })}
+                      onOpenNotifications={() => pushIn(activeTab, { name: 'notifications', project: activeScreen.project })}
+                      onOpenSync={() => pushIn(activeTab, { name: 'sync', project: activeScreen.project })}
+                      onOpenMultiReview={() => pushIn(activeTab, { name: 'multi-review', project: activeScreen.project })}
                     />
                   ) : null}
-                  {current.name === 'sync' ? (
-                    <ProjectSyncScreen
+                  {activeScreen.name === 'multi-review' ? (
+                    <MultiShotReviewScreen
                       api={api}
-                      project={current.project}
+                      project={activeScreen.project}
                       userId={session.user.id}
                       instanceUrl={session.instanceUrl}
-                      onBack={back}
-                      onOpenShot={(shotId) => push({ name: 'shot', projectId: current.project.id, shotId, candidateId: null })}
+                      onBack={() => backIn(activeTab)}
                     />
                   ) : null}
-                  {current.name === 'shot' ? (
+                  {activeScreen.name === 'sync' ? (
+                    <ProjectSyncScreen
+                      api={api}
+                      project={activeScreen.project}
+                      userId={session.user.id}
+                      instanceUrl={session.instanceUrl}
+                      onBack={() => backIn(activeTab)}
+                      onOpenShot={(shotId) => pushIn(activeTab, { name: 'shot', projectId: activeScreen.project.id, shotId, candidateId: null })}
+                    />
+                  ) : null}
+                  {activeScreen.name === 'shot' ? (
                     <ShotReviewScreen
                       api={api}
-                      projectId={current.projectId}
-                      shotId={current.shotId}
-                      initialCandidateId={current.candidateId}
-                      onBack={back}
+                      projectId={activeScreen.projectId}
+                      shotId={activeScreen.shotId}
+                      initialCandidateId={activeScreen.candidateId}
+                      onBack={() => backIn(activeTab)}
                     />
                   ) : null}
-                  {current.name === 'upload' ? (
-                    <UploadScreen api={api} projectId={current.project.id} onBack={back} onDone={() => back()} {...(session.p2pLinkSecret ? { partSizeOverride: 256 * 1024 } : {})} />
+                  {activeScreen.name === 'upload' ? (
+                    <UploadScreen
+                      api={api}
+                      projectId={activeScreen.project.id}
+                      onBack={() => backIn(activeTab)}
+                      onDone={() => backIn(activeTab)}
+                      {...(session.p2pLinkSecret ? { partSizeOverride: 256 * 1024 } : {})}
+                    />
                   ) : null}
-                  {current.name === 'notifications' ? (
-                    <NotificationsScreen api={api} onBack={back} onOpenTarget={(target) => applyTarget(target)} />
+                  {activeScreen.name === 'notifications' ? (
+                    <NotificationsScreen api={api} onBack={() => backIn(activeTab)} onOpenTarget={(target) => applyTarget(target)} />
                   ) : null}
                 </View>
+                {showBottomBar ? (
+                  <BottomTabBar activeTab={screenTab} onPressTab={selectTab} />
+                ) : null}
               </View>
             )}
           </View>
@@ -561,16 +670,10 @@ const styles = StyleSheet.create({
   transportP2P: { color: theme.color.ok, backgroundColor: '#163828' },
   transportRelay: { color: '#f0c97a', backgroundColor: '#332814' },
   modeSwitchBtn: { minHeight: 40, paddingHorizontal: theme.space.xs, justifyContent: 'center' },
-  privacyBtn: { minHeight: 40, paddingHorizontal: theme.space.xs, justifyContent: 'center' },
   privacyText: { color: theme.color.textMuted, fontSize: theme.font.sm },
-  signOut: { minHeight: 40, paddingHorizontal: theme.space.sm, justifyContent: 'center' },
   signOutText: { color: theme.color.accent, fontSize: theme.font.sm },
-  subBar: { flexDirection: 'row', alignItems: 'center', gap: theme.space.sm, paddingHorizontal: theme.space.md, paddingVertical: 6, backgroundColor: theme.color.surface, borderBottomWidth: 1, borderBottomColor: theme.color.border },
-  subLink: { paddingVertical: 6, paddingHorizontal: 8 },
-  subLinkText: { color: theme.color.text, fontSize: theme.font.sm, fontWeight: '600' },
   subLinkAccent: { backgroundColor: theme.color.accent, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 5 },
   subLinkAccentText: { color: theme.color.bg, fontSize: theme.font.sm, fontWeight: '700' },
-  subStatus: { flex: 1, color: theme.color.textMuted, fontSize: 11, textAlign: 'right' },
   updateBanner: { flexDirection: 'row', alignItems: 'center', gap: theme.space.sm, paddingHorizontal: theme.space.lg, paddingVertical: theme.space.sm, backgroundColor: '#241d12', borderBottomWidth: 1, borderBottomColor: '#5a4420' },
   updateBannerText: { flex: 1, color: '#f0c97a', fontSize: theme.font.sm },
   updateBannerActions: { flexDirection: 'row', alignItems: 'center', gap: theme.space.xs },

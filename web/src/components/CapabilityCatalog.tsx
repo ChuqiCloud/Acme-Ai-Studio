@@ -1,7 +1,9 @@
-import { useMemo, useState, type JSX } from 'react';
+import { useEffect, useMemo, useState, type JSX } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../lib/api';
 import { ModelProfilePanel } from './ModelProfilePanel';
+import { ModelContextEditor } from './ModelContextEditor';
+import { ChannelEditForm } from './ChannelEditForm';
 import { BrandLogo, brandFromChannel, brandFromModelId, type BrandKey } from './BrandLogo';
 import { shortTime } from '../lib/format';
 import {
@@ -73,6 +75,14 @@ export function CapabilityCatalog(): JSX.Element {
   const familyOf = (id: string): StudioFamily => modelKindOverrides[id] ?? (isVideoModelName(id) ? 'video' : isTextModelName(id) ? 'text' : 'image');
   const [autoSetBrainForText, setAutoSetBrainForText] = useState(true);
   const [brainPickerOpen, setBrainPickerOpen] = useState(false);
+  const [brainContextOpen, setBrainContextOpen] = useState(false);
+  const [contextEditorFor, setContextEditorFor] = useState<string | null>(null); // key = group.modelId + '::' + channelId
+  const [channelEditorFor, setChannelEditorFor] = useState<string | null>(null);
+  const [brainAutoCompact, setBrainAutoCompact] = useState(true);
+  const [brainCompactPct, setBrainCompactPct] = useState('80');
+  const [brainContextWindow, setBrainContextWindow] = useState('0');
+
+
   const [brainChannelId, setBrainChannelId] = useState('');
   const [brainModelId, setBrainModelId] = useState('');
   const [wizSkipPrice, setWizSkipPrice] = useState(true);
@@ -88,6 +98,13 @@ export function CapabilityCatalog(): JSX.Element {
   const runList: ContractRun[] = runs.data?.runs ?? [];
   const preset: ModelProviderPreset = getModelPreset(presetId);
   const planningConfigs = useQuery({ queryKey: ['admin-agent-planning-config'], queryFn: async () => api.planningConversationConfig() });
+  useEffect(() => {
+    const lim = planningConfigs.data?.config.limits;
+    if (!lim) return;
+    setBrainAutoCompact(lim.autoCompactEnabled !== false);
+    setBrainCompactPct(String(Math.round((lim.autoCompactThreshold ?? 0.8) * 100)));
+    setBrainContextWindow(String(lim.contextWindow ?? 0));
+  }, [planningConfigs.data?.config.limits]);
   const brainCandidates = useQuery({ queryKey: ['admin-agent-model-options'], queryFn: async () => api.agentModelOptions(), enabled: brainPickerOpen });
 
   async function applyBrain(channelId: string, modelId: string): Promise<void> {
@@ -432,6 +449,33 @@ export function CapabilityCatalog(): JSX.Element {
     }
   }
 
+  async function saveBrainContextSettings(): Promise<void> {
+    setBusy('brain-ctx'); setError(null);
+    try {
+      const cw = Number(brainContextWindow || '0');
+      const pct = Number(brainCompactPct);
+      if (!Number.isFinite(cw) || cw < 0 || (cw > 0 && cw < 1024)) { setError('上下文窗口请填 0（跟随模型元数据）或 ≥1024 的整数'); setBusy(null); return; }
+      if (!Number.isFinite(pct) || pct < 10 || pct > 95) { setError('自动压缩阈值需在 10%~95% 之间'); setBusy(null); return; }
+      await api.updatePlanningConfig({ contextWindow: cw, autoCompactEnabled: brainAutoCompact, autoCompactThreshold: pct / 100 });
+      await queryClient.invalidateQueries({ queryKey: ['admin-agent-planning-config'] });
+      await queryClient.invalidateQueries({ queryKey: ['planning'] });
+      setNotice('对话大脑的全局上下文与智能压缩策略已保存。');
+      setBrainContextOpen(false);
+    } catch (caught) {
+      setError(errorText(caught));
+    } finally { setBusy(null); }
+  }
+
+  async function syncModelsDevMetadata(): Promise<void> {
+    setBusy('md-sync'); setError(null);
+    try {
+      const res = await api.syncModelMetadata(false);
+      setNotice(res.message);
+    } catch (caught) {
+      setError(errorText(caught));
+    } finally { setBusy(null); }
+  }
+
   async function toggleChannelStatus(ch: Channel): Promise<void> {
     setBusy('ch:' + ch.id);
     try {
@@ -530,8 +574,36 @@ export function CapabilityCatalog(): JSX.Element {
             <button type="button" className="flat" onClick={() => { setBrainPickerOpen((v) => !v); setTab('models'); }}>{brainPickerOpen ? '收起' : '更换对话大脑'}</button>
           ) : null}
           <button type="button" className="solid" onClick={() => { setBrainPickerOpen((v) => !v); setTab('models'); }}>{planningConfigs.data?.config.modelId ? '切换模型' : '一键配置对话模型'}</button>
+          <button type="button" className="flat" onClick={() => setBrainContextOpen((v) => !v)} data-testid="brain-context-settings-btn">{brainContextOpen ? '收起压缩设置' : '上下文与智能压缩'}</button>
         </div>
       </section>
+
+      {brainContextOpen ? (
+        <section className="mh-card" aria-label="对话大脑上下文与智能压缩" data-testid="brain-context-panel">
+          <div className="mh-cardhead">
+            <h2>对话大脑上下文窗口与智能压缩</h2>
+            <p className="muted">上下文窗口默认从 models.dev 公开元数据智能匹配；接近阈值时自动将较早跨轮历史压缩为结构化摘要（原始消息保留不删除）。模型还可在对话中主动调用 compact_context 工具做选择性压缩。</p>
+          </div>
+          <div className="mh-formrow" style={{ marginTop: 12 }}>
+            <label className="mh-field">
+              <span>全局上下文窗口 tokens（0 = 跟随模型元数据）</span>
+              <input value={brainContextWindow} onChange={(e) => setBrainContextWindow(e.target.value.replace(/[^0-9]/g, ''))} data-testid="brain-context-window-input" inputMode="numeric" />
+            </label>
+            <label className="mh-field">
+              <span>自动压缩阈值（%）</span>
+              <input value={brainCompactPct} onChange={(e) => setBrainCompactPct(e.target.value.replace(/[^0-9]/g, ''))} data-testid="brain-compact-threshold-input" inputMode="numeric" />
+            </label>
+            <label className="mh-field" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 40 }}>
+              <input type="checkbox" checked={brainAutoCompact} onChange={(e) => setBrainAutoCompact(e.target.checked)} style={{ width: 'auto', minHeight: 0 }} data-testid="brain-auto-compact-toggle" />
+              <span>启用跨轮历史自动智能压缩</span>
+            </label>
+          </div>
+          <div className="mh-model-actions" style={{ marginTop: 12 }}>
+            <button type="button" className="solid" disabled={busy !== null} onClick={() => void saveBrainContextSettings()} data-testid="brain-context-save">{busy === 'brain-ctx' ? '保存中…' : '保存大脑上下文设置'}</button>
+            <button type="button" className="flat" disabled={busy !== null} onClick={() => void syncModelsDevMetadata()} data-testid="sync-models-dev-btn">{busy === 'md-sync' ? '正在同步 models.dev…' : '在线同步 models.dev 模型元数据'}</button>
+          </div>
+        </section>
+      ) : null}
 
       {brainPickerOpen ? (
         <section className="mh-card" aria-label="选择对话模型">
@@ -903,7 +975,21 @@ export function CapabilityCatalog(): JSX.Element {
                         >设为对话大脑</button>
                       )
                     ) : null}
+                    <button type="button" className="flat" onClick={() => setContextEditorFor(contextEditorFor === group.modelId + '::' + (group.channel?.id ?? '') ? null : group.modelId + '::' + (group.channel?.id ?? ''))} data-testid={'open-context-editor-' + group.modelId}>上下文/压缩</button>
                   </div>
+                  {(() => {
+                    const key = group.modelId + '::' + (group.channel?.id ?? '');
+                    if (contextEditorFor !== key) return null;
+                    const textCap = group.caps.find((c) => c.operation === 'text.chat') ?? group.caps[0];
+                    return (
+                      <ModelContextEditor
+                        modelId={group.modelId}
+                        capability={textCap}
+                        onSaved={refreshAll}
+                        onClose={() => setContextEditorFor(null)}
+                      />
+                    );
+                  })()}
                   {priceEditor && priceEditor.channelId === group.channel?.id && priceEditor.modelId === group.modelId ? (
                     <div className="mh-inline-editor">
                       <label>参考单价（元）<input value={priceDraft} onChange={(e) => setPriceDraft(e.target.value)} /></label>
@@ -967,7 +1053,11 @@ export function CapabilityCatalog(): JSX.Element {
                     <button type="button" className="flat" disabled={busy !== null} onClick={() => void toggleChannelStatus(ch)}>
                       {ch.status === 'active' ? '停用渠道' : '启用渠道'}
                     </button>
+                    <button type="button" className="flat" onClick={() => setChannelEditorFor(channelEditorFor === ch.id ? null : ch.id)} data-testid={'open-channel-edit-' + ch.name}>{channelEditorFor === ch.id ? '收起编辑' : '编辑配置'}</button>
                   </div>
+                  {channelEditorFor === ch.id ? (
+                    <ChannelEditForm channel={ch} onSaved={refreshAll} onClose={() => setChannelEditorFor(null)} />
+                  ) : null}
                 </article>
               );
             })}

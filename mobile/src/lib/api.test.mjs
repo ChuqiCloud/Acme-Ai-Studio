@@ -144,3 +144,63 @@ test('P4-06 api client: quote confirm refusals get dedicated phone copy', () => 
   const confirmed = new errors.ApiError(409, 'CONFLICT', 'x', 'r4', { code: 'QUOTE_ALREADY_CONFIRMED' });
   assert.equal(errors.describeApiError(confirmed), '这份报价已经确认过了');
 });
+
+test('preview.17 api client: media objects, file content bytes and 401 expiry, shots, episodes, adopt', async () => {
+  let expired = 0;
+  const fake = fakeFetch((url, init) => {
+    if (url.endsWith('/v1/projects/p1/media-objects')) {
+      return { status: 200, body: JSON.stringify({ mediaObjects: [{ id: 'm1', projectId: 'p1', fileId: 'f1', kind: 'image', contentType: 'image/png', name: 'a.png' }] }) };
+    }
+    if (url.endsWith('/v1/projects/p1/files/f1/content')) {
+      return { status: 200, body: 'PNGDATA', headers: { 'content-type': 'image/png' } };
+    }
+    if (url.endsWith('/v1/projects/p1/files/f401/content')) {
+      return { status: 401, body: JSON.stringify({ error: { code: 'UNAUTHORIZED', message: 'x', requestId: 'r401' } }) };
+    }
+    if (url.endsWith('/v1/projects/p1/shots')) {
+      return { status: 200, body: JSON.stringify({ shots: [{ id: 's1', projectId: 'p1', episodeId: null, shotNo: 1, title: '开场', description: '', shotSize: null, cameraMove: null, durationFrames: 72, status: 'draft', lockVersion: 1 }] }) };
+    }
+    if (url.endsWith('/v1/projects/p1/episodes')) {
+      return { status: 200, body: JSON.stringify({ episodes: [{ id: 'e1', projectId: 'p1', episodeNo: 1, title: '第一集' }] }) };
+    }
+    if (url.endsWith('/v1/projects/p1/shots/s1/adoption')) {
+      return { status: 201, body: JSON.stringify({ adoption: { id: 'a2', candidateId: 'c2' }, previous: null, state: {} }) };
+    }
+    return { status: 200, body: '{}' };
+  });
+  const client = apiModule.createApiClient({ baseUrl: 'https://studio.example', token: () => 'tok', fetchImpl: fake.fetchImpl, onUnauthorized: () => { expired += 1; } });
+
+  const media = await client.mediaObjects('p1');
+  assert.equal(media.mediaObjects.length, 1);
+  assert.equal(media.mediaObjects[0].kind, 'image');
+  assert.equal(fake.calls[fake.calls.length - 1].init.headers.authorization, 'Bearer tok');
+
+  const content = await client.fileContent('p1', 'f1');
+  assert.equal(content.contentType, 'image/png');
+  assert.equal(content.bytes.length, 7);
+  assert.equal(fake.calls[fake.calls.length - 1].url, 'https://studio.example/v1/projects/p1/files/f1/content');
+  assert.equal(fake.calls[fake.calls.length - 1].init.headers.authorization, 'Bearer tok');
+
+  const shots = await client.shots('p1');
+  assert.equal(shots.shots[0].shotNo, 1);
+  assert.equal(shots.shots[0].durationFrames, 72);
+
+  const episodes = await client.episodes('p1');
+  assert.equal(episodes.episodes[0].title, '第一集');
+
+  const adopted = await client.adoptCandidate('p1', 's1', { candidateId: 'c2', expectedAdoptionId: null });
+  assert.equal(adopted.adoption.id, 'a2');
+  const adoptCall = fake.calls[fake.calls.length - 1];
+  assert.equal(adoptCall.init.method, 'POST');
+  assert.equal(adoptCall.init.headers.authorization, 'Bearer tok');
+  assert.deepEqual(JSON.parse(adoptCall.init.body), { candidateId: 'c2', expectedAdoptionId: null });
+
+  await assert.rejects(() => client.fileContent('p1', 'f401'), (error) => error instanceof errors.ApiError && error.status === 401);
+  assert.equal(expired, 1, 'a 401 on file content expires the session');
+});
+
+test('preview.17 api client: adoption refusals get dedicated phone copy', () => {
+  assert.equal(errors.describeApiError(new errors.ApiError(409, 'CONFLICT', 'x', 'r1', { code: 'ADOPTION_CONFLICT' })), '镜头采纳版本已更新，请刷新后重试');
+  assert.equal(errors.describeApiError(new errors.ApiError(409, 'CONFLICT', 'x', 'r2', { code: 'ADOPTION_UNCHANGED' })), '这个候选已经是当前采纳版本');
+  assert.equal(errors.describeApiError(new errors.ApiError(400, 'VALIDATION_FAILED', 'x', 'r3', { code: 'CANDIDATE_NOT_READY' })), '候选尚未就绪，暂时无法采纳');
+});

@@ -408,6 +408,8 @@ export function CutWorkspace({ projectId }: { projectId: string }): JSX.Element 
           </p>
         </div>
         <div className="scheadctl">
+          <button type="button" className="solid" data-testid="cut-open-nle" onClick={() => useStudioStore.getState().setPanel('nle')}>多轨剪辑 →</button>
+          <button type="button" className="flat" onClick={() => useStudioStore.getState().setPanel('compare')}>多模型对比</button>
           <button type="button" className="flat" onClick={() => { void refresh(); void queryClient.invalidateQueries({ queryKey: ['video-takes', projectId] }); }}>刷新</button>
           <button type="button" className="flat cut-ai-btn" data-testid="ai-edit-cut-btn" onClick={() => requestChatPrompt('请查看当前项目的分镜与已生成的视频素材，帮我生成一版粗剪时间线（调用 create_rough_cut，优先使用已生成的视频镜头），完成后简要说明剪辑结构与总时长。', true)}>✦ 让 AI 帮我剪一版</button>
         </div>

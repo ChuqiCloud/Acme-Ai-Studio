@@ -72,3 +72,24 @@ test('persisted message trace uses contentJson reasoning/toolTrace and turn dura
   assert.equal(s.hint, '用时 13 秒');
   assert.equal(formatDurationCompact(65000), '1 分 5 秒');
 });
+
+test('agent_notice auto-resume events surface in live trace headline and fold cleanly on completion', () => {
+  const events = [
+    ev(1, 't1', 'turn_started', {}, 0),
+    ev(2, 't1', 'agent_notice', { kind: 'output_limit_resume', message: '模型单次输出达到 token 上限，系统已拦截未完整的工具调用（未写入半截内容），正在自动指示模型分段续写…', attempt: 1 }, 1000),
+  ];
+  let tr = buildTurnTraceFromEvents('t1', events, true);
+  assert.equal(tr.isActive, true);
+  assert.ok(tr.notice && tr.notice.includes('分段续写'));
+  assert.equal(summarizeTurnTrace(tr).headline, tr.notice);
+  assert.equal(tr.reasoning.includes('[系统]'), true);
+
+  events.push(ev(3, 't1', 'tool_call', { toolCallId: 'c1', toolName: 'write_project_file', label: '写入目录文件' }, 2000));
+  tr = buildTurnTraceFromEvents('t1', events, true);
+  assert.equal(tr.phase, 'tool');
+
+  events.push(ev(4, 't1', 'turn_completed', {}, 5000));
+  tr = buildTurnTraceFromEvents('t1', events, true);
+  assert.equal(tr.isActive, false);
+  assert.equal(summarizeTurnTrace(tr).running, false);
+});

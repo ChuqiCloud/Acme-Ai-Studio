@@ -112,6 +112,68 @@ export function shotRangeParam(
 }
 
 /** Shots visible by default when the user has not narrowed the range: the whole conversation scope or the whole project. */
+export interface LiveSkillSelection {
+  activeShotIds: string[];
+  scopeShotIds: string[];
+  /** Effective active shots implied by this selection (explicit narrowing, pinned scope, or whole project). */
+  effectiveShotIds: string[];
+  /** Shot range fragment to send to compile/quote. Never widens an explicit/narrowed 0-shot range to whole project. */
+  range: { shotIds?: string[] };
+  /** Shot identity used for pricing/stale comparison (null only for whole-project scope with no narrowing). */
+  pricedShotIds: string[] | null;
+  /** Pruned overrides restricted to the effective active shot range (archived shots never leak in). */
+  overrides: Record<string, ShotOverrideInput>;
+  selectionKey: string;
+  /** True when the request range resolves to 0 shots — compile and quote must be blocked. */
+  isEmptyRange: boolean;
+  /** True when archived shots were dropped from an explicit selection or pinned conversation scope. */
+  archivedFiltered: boolean;
+}
+
+/**
+ * Resolves the range and per-shot overrides actually sent to compile/quote from live (non-archived)
+ * shots. Display lists and request payloads must derive from the same result so merging/splitting
+ * shots (which archives the old rows) can never silently submit archived ids or archived overrides.
+ */
+export function liveSkillSelection(
+  selection: { shotIds: string[] | null; shotOverrides?: Record<string, ShotOverrideInput> },
+  scope: { scopeMode: 'project' | 'shots'; scopeShotIds: string[] },
+  shots: Array<Pick<Shot, 'id' | 'status'>>,
+  packageIds: string[] = [],
+): LiveSkillSelection {
+  const activeShotIds = shots.filter((s) => s.status !== 'archived').map((s) => s.id);
+  const activeSet = new Set(activeShotIds);
+  const rawNarrowed = selection.shotIds === null ? null : [...new Set(selection.shotIds)];
+  const narrowed = rawNarrowed === null ? null : rawNarrowed.filter((id) => activeSet.has(id));
+  const scopeIds = scope.scopeShotIds.filter((id) => activeSet.has(id));
+  const range: { shotIds?: string[] } =
+    narrowed !== null ? { shotIds: narrowed }
+      : scope.scopeMode === 'shots' ? { shotIds: scopeIds }
+        : {};
+  const effectiveShotIds = range.shotIds ?? activeShotIds;
+  const pricedShotIds = range.shotIds ?? (scope.scopeMode === 'shots' ? scopeIds : null);
+  const pruned = pruneOverrides(selection.shotOverrides ?? {});
+  const inRange = new Set(effectiveShotIds);
+  const overrides: Record<string, ShotOverrideInput> = {};
+  for (const key of Object.keys(pruned).sort()) {
+    if (inRange.has(key)) overrides[key] = pruned[key]!;
+  }
+  const archivedFiltered =
+    (rawNarrowed !== null && narrowed !== null && rawNarrowed.length !== narrowed.length) ||
+    scope.scopeShotIds.length !== scopeIds.length;
+  return {
+    activeShotIds,
+    scopeShotIds: scopeIds,
+    effectiveShotIds,
+    range,
+    pricedShotIds,
+    overrides,
+    selectionKey: selectionKey(packageIds, pricedShotIds, overrides),
+    isEmptyRange: range.shotIds !== undefined && range.shotIds.length === 0,
+    archivedFiltered,
+  };
+}
+
 export function defaultShotIds(
   shotIds: string[] | null,
   scope: { scopeMode: 'project' | 'shots'; scopeShotIds: string[]; allShotIds: string[] },

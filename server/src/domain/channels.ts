@@ -1015,6 +1015,67 @@ export async function updateCapability(
   });
 }
 
+export interface ModelContextLimitsPatch {
+  contextWindow?: number | null;
+  maxOutputTokens?: number | null;
+  autoCompactThreshold?: number | null;
+  autoCompactEnabled?: boolean;
+  supportsVision?: boolean;
+  supportsReasoning?: boolean;
+  applySmartDefaults?: boolean;
+}
+
+/** Validates and merges model context/compaction fields into capability.limits without dropping other keys. */
+export async function updateCapabilityModelContext(
+  db: Database,
+  actor: Actor,
+  capabilityId: string,
+  input: ModelContextLimitsPatch,
+): Promise<{ capability: CapabilityRecord; meta: Record<string, unknown> }> {
+  const { buildSmartLimitsPatch, resolveModelMetadata, lookupModelMetadataFromCatalog } = await import('./model-metadata.js');
+  const current = await getCapability(db, capabilityId);
+  let limits: Record<string, unknown> = { ...current.limits };
+  let meta: Record<string, unknown> = {};
+  if (input.applySmartDefaults === true) {
+    const smart = await buildSmartLimitsPatch(db, current.modelId, limits);
+    limits = smart.limits;
+    meta = smart.meta as unknown as Record<string, unknown>;
+  } else {
+    meta = await lookupModelMetadataFromCatalog(db, current.modelId) as unknown as Record<string, unknown>;
+  }
+  if (input.contextWindow !== undefined) {
+    if (input.contextWindow === null || input.contextWindow === 0) delete limits.contextWindow;
+    else if (typeof input.contextWindow === 'number' && Number.isSafeInteger(input.contextWindow) && input.contextWindow >= 1024 && input.contextWindow <= 10000000) limits.contextWindow = input.contextWindow;
+    else throw new DomainError('VALIDATION_FAILED', 'contextWindow must be an integer between 1024 and 10000000 (or 0/null to follow model metadata)');
+  }
+  if (input.maxOutputTokens !== undefined) {
+    if (input.maxOutputTokens === null || input.maxOutputTokens === 0) delete limits.maxOutputTokens;
+    else if (typeof input.maxOutputTokens === 'number' && Number.isSafeInteger(input.maxOutputTokens) && input.maxOutputTokens >= 256 && input.maxOutputTokens <= 2000000) limits.maxOutputTokens = input.maxOutputTokens;
+    else throw new DomainError('VALIDATION_FAILED', 'maxOutputTokens must be an integer between 256 and 2000000 (or 0/null for metadata default)');
+  }
+  if (input.autoCompactThreshold !== undefined) {
+    if (input.autoCompactThreshold === null) delete limits.autoCompactThreshold;
+    else if (typeof input.autoCompactThreshold === 'number' && Number.isFinite(input.autoCompactThreshold) && input.autoCompactThreshold >= 0.1 && input.autoCompactThreshold <= 0.95) limits.autoCompactThreshold = input.autoCompactThreshold;
+    else throw new DomainError('VALIDATION_FAILED', 'autoCompactThreshold must be between 0.1 and 0.95');
+  }
+  if (input.autoCompactEnabled !== undefined) {
+    if (typeof input.autoCompactEnabled !== 'boolean') throw new DomainError('VALIDATION_FAILED', 'autoCompactEnabled must be a boolean');
+    limits.autoCompactEnabled = input.autoCompactEnabled;
+  }
+  if (input.supportsVision !== undefined) {
+    if (typeof input.supportsVision !== 'boolean') throw new DomainError('VALIDATION_FAILED', 'supportsVision must be a boolean');
+    limits.supportsVision = input.supportsVision;
+  }
+  if (input.supportsReasoning !== undefined) {
+    if (typeof input.supportsReasoning !== 'boolean') throw new DomainError('VALIDATION_FAILED', 'supportsReasoning must be a boolean');
+    limits.supportsReasoning = input.supportsReasoning;
+  }
+  limits.metadataUpdatedAt = new Date().toISOString();
+  const capability = await updateCapability(db, actor, capabilityId, { limits });
+  const resolved = await resolveModelMetadata(db, current.modelId, { limits });
+  return { capability, meta: { catalog: meta, resolved } };
+}
+
 export async function getCapability(db: DbExecutor, capabilityId: string): Promise<CapabilityRecord> {
   const row = await readCapabilityRow(db, capabilityId);
   return mapCapability(row, await loadTrialProjectIds(db, capabilityId));

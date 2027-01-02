@@ -132,6 +132,12 @@ export function QuickAgentPalette({ projectId }: { projectId: string }): JSX.Ele
       { id: 'nav-script', group: '快速跳转', title: '打开编剧工作台', run: () => { setOpen(false); setPanel('script'); } },
       { id: 'nav-pro', group: '快速跳转', title: '打开视频制作', run: () => { setOpen(false); setPanel('pro'); } },
       { id: 'nav-cut', group: '快速跳转', title: '打开视频编辑', run: () => { setOpen(false); setPanel('cut'); } },
+      { id: 'nav-nle', group: '快速跳转', title: '打开多轨剪辑（NLE）', run: () => { setOpen(false); setPanel('nle'); } },
+      { id: 'nav-compare', group: '快速跳转', title: '打开多模型对比', run: () => { setOpen(false); setPanel('compare'); } },
+      { id: 'nav-skill-studio', group: '快速跳转', title: '打开 Skill 市场与编排', run: () => { setOpen(false); setPanel('skill-studio'); } },
+      { id: 'nav-image-studio', group: '快速跳转', title: '打开图片生成工作区', run: () => { setOpen(false); setPanel('image-studio'); } },
+      { id: 'nav-storyboard', group: '快速跳转', title: '打开分镜三视图', run: () => { setOpen(false); setPanel('storyboard'); } },
+      { id: 'nav-script-versions', group: '快速跳转', title: '打开编剧版本对比与恢复', run: () => { setOpen(false); setPanel('script-versions'); } },
     );
     if (q.trim() && !trigger) {
       out.unshift({

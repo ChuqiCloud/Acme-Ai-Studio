@@ -4,6 +4,7 @@ import type { SecretBox } from '../secrets.js';
 import { requireActor } from '../auth.js';
 import { DomainError } from '../domain/errors.js';
 import { requireInstanceAdmin } from '../domain/identity.js';
+import { getModelMetadataLookup, syncModelMetadataCache } from '../domain/model-metadata.js';
 import {
   createCapability,
   createChannel,
@@ -22,6 +23,8 @@ import {
   setCapabilityStatus,
   setChannelKey,
   updateCapability,
+  updateCapabilityModelContext,
+  type ModelContextLimitsPatch,
   updateChannel,
   type CapabilityStatus,
   type RateItemInput,
@@ -124,7 +127,14 @@ export function registerChannelRoutes(app: FastifyInstance, database: Database, 
       ...(body.dataPolicy === undefined ? {} : { dataPolicy: body.dataPolicy as Record<string, unknown> }),
       ...(body.status === undefined ? {} : { status: body.status as string }),
     };
-    return updateChannel(database, actor, channelId, input);
+    const channel = await updateChannel(database, actor, channelId, input);
+    if (body.apiKey !== undefined && body.apiKey !== null && String(body.apiKey).trim() !== '') {
+      const secret = String(body.apiKey).trim();
+      if (channel.keyRef) await rotateChannelKey(database, actor, secretBox, { channelId, secret, note: '渠道编辑接口更新' });
+      else await setChannelKey(database, actor, secretBox, { channelId, secret });
+      return getChannel(database, channelId);
+    }
+    return channel;
   });
 
   // ---- channel credentials ----
@@ -378,7 +388,43 @@ export function registerChannelRoutes(app: FastifyInstance, database: Database, 
       ...(limits === undefined ? {} : { limits }),
       ...(trialProjectIds === undefined ? {} : { trialProjectIds }),
     };
-    return updateCapability(database, actor, capabilityId, input);
+    const capability = await updateCapability(database, actor, capabilityId, input);
+    const contextKeys = ['contextWindow', 'maxOutputTokens', 'autoCompactThreshold', 'autoCompactEnabled', 'supportsVision', 'supportsReasoning', 'applySmartDefaults'] as const;
+    if (contextKeys.some((k) => body[k] !== undefined)) {
+      const ctxInput: ModelContextLimitsPatch = {};
+      for (const k of contextKeys) if (body[k] !== undefined) (ctxInput as Record<string, unknown>)[k] = body[k];
+      const res = await updateCapabilityModelContext(database, actor, capability.id, ctxInput);
+      return res.capability;
+    }
+    return capability;
+  });
+
+  app.patch('/v1/admin/capabilities/:capabilityId/model-context', async (request) => {
+    const actor = requireActor(request);
+    requireInstanceAdmin(actor);
+    const { capabilityId } = request.params as { capabilityId: string };
+    const body = bodyObject(request.body);
+    const ctxInput: ModelContextLimitsPatch = {};
+    for (const k of ['contextWindow', 'maxOutputTokens', 'autoCompactThreshold', 'autoCompactEnabled', 'supportsVision', 'supportsReasoning', 'applySmartDefaults'] as const) {
+      if (body[k] !== undefined) (ctxInput as Record<string, unknown>)[k] = body[k];
+    }
+    const res = await updateCapabilityModelContext(database, actor, capabilityId, ctxInput);
+    return { ...res.capability, resolvedMetadata: res.meta };
+  });
+
+  app.post('/v1/admin/capabilities/:capabilityId/apply-model-metadata', async (request) => {
+    const actor = requireActor(request);
+    requireInstanceAdmin(actor);
+    const { capabilityId } = request.params as { capabilityId: string };
+    const body = bodyObject(request.body ?? {});
+    const res = await updateCapabilityModelContext(database, actor, capabilityId, {
+      applySmartDefaults: true,
+      ...(body.contextWindow !== undefined ? { contextWindow: body.contextWindow as number | null } : {}),
+      ...(body.maxOutputTokens !== undefined ? { maxOutputTokens: body.maxOutputTokens as number | null } : {}),
+      ...(body.autoCompactThreshold !== undefined ? { autoCompactThreshold: body.autoCompactThreshold as number | null } : {}),
+      ...(body.autoCompactEnabled !== undefined ? { autoCompactEnabled: body.autoCompactEnabled as boolean } : {}),
+    });
+    return { ...res.capability, resolvedMetadata: res.meta };
   });
 
   app.post('/v1/admin/capabilities/:capabilityId/status', async (request) => {
@@ -389,6 +435,31 @@ export function registerChannelRoutes(app: FastifyInstance, database: Database, 
     return setCapabilityStatus(database, actor, capabilityId, {
       status: body.status === undefined ? 'paused' : requireString(body.status, 'status'),
       ...(body.lastVerifiedAt === undefined ? {} : { lastVerifiedAt: body.lastVerifiedAt as string | null }),
+    });
+  });
+
+  // ---- public model metadata (models.dev) & smart context defaults ----
+  app.get('/v1/admin/model-metadata/lookup', async (request) => {
+    requireInstanceAdmin(requireActor(request));
+    const query = request.query as Record<string, unknown>;
+    const modelId = typeof query.modelId === 'string' ? query.modelId : '';
+    const capId = typeof query.capabilityId === 'string' ? query.capabilityId : '';
+    let limits: Record<string, unknown> | null | undefined;
+    if (capId) {
+      const cap = await getCapability(database, capId);
+      limits = cap.limits;
+      if (!modelId) return getModelMetadataLookup(database, cap.modelId, limits);
+    }
+    return getModelMetadataLookup(database, modelId, limits);
+  });
+
+  app.post('/v1/admin/model-metadata/sync', async (request) => {
+    const actor = requireActor(request);
+    requireInstanceAdmin(actor);
+    const body = bodyObject(request.body ?? {});
+    return syncModelMetadataCache(database, actor, {
+      forceOnline: body.offlineOnly === true ? false : true,
+      ...(body.payload !== undefined ? { payload: body.payload } : {}),
     });
   });
 }

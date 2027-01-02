@@ -475,3 +475,40 @@ export interface SkillQuoteBatchResult {
   blocked: number;
   pending: number;
 }
+
+
+/** One uploaded media object in a project (GET /v1/projects/:projectId/media-objects). */
+export interface MediaObjectItem {
+  id: string;
+  projectId: string;
+  fileId: string;
+  kind: 'image' | 'video' | 'audio' | 'document';
+  contentType: string;
+  name?: string;
+  width?: number | null;
+  height?: number | null;
+  durationMs?: number | null;
+}
+
+/** One shot from the content API (GET /v1/projects/:projectId/shots). */
+export interface Shot {
+  id: string;
+  projectId: string;
+  episodeId: string | null;
+  shotNo: number;
+  title: string;
+  description: string;
+  shotSize: string | null;
+  cameraMove: string | null;
+  durationFrames: number;
+  status: string;
+  lockVersion: number;
+}
+
+/** One episode from the content API (GET /v1/projects/:projectId/episodes). */
+export interface Episode {
+  id: string;
+  projectId: string;
+  episodeNo: number;
+  title: string;
+}

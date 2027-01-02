@@ -53,6 +53,10 @@ export interface RenderClipPlan {
   /** Source video stream frame rate (probed by renderMp4); sourceInFrame/sourceOutFrame are in this timebase. */
   sourceFpsNum?: number;
   sourceFpsDen?: number;
+  /** Optional per-clip audio gain (0..4, default 1). */
+  audioGain?: number;
+  /** Optional mute for this clip's own audio track. */
+  muted?: boolean;
 }
 
 export interface RenderPlan {
@@ -64,6 +68,8 @@ export interface RenderPlan {
   burnSubtitles: boolean;
   clips: RenderClipPlan[];
   srt: string;
+  /** When true, apply loudnorm loudness normalization on the mixed dialogue track (统一对白音量). */
+  normalizeDialogue?: boolean;
 }
 
 export interface ProbeStream {
@@ -272,7 +278,9 @@ export function buildFfmpegArgs(plan: RenderPlan, inputFiles: string[], outputFi
       : durSamples;
     segments.push(aSrc + 'aresample=' + String(sampleRate) + ',aformat=sample_fmts=fltp:channel_layouts=stereo,' +
       'atrim=start_sample=' + String(skipSamples) + ':end_sample=' + String(endSamples) + ',asetpts=PTS-STARTPTS,' +
-      'apad=whole_len=' + String(durSamples) + ',atrim=end_sample=' + String(durSamples) + ',asetpts=PTS-STARTPTS[a' + String(i) + ']');
+      'apad=whole_len=' + String(durSamples) + ',atrim=end_sample=' + String(durSamples) + ',asetpts=PTS-STARTPTS' +
+      (clip.muted || (clip.audioGain !== undefined && clip.audioGain <= 0) ? ',volume=0' : (clip.audioGain !== undefined && Math.abs(clip.audioGain - 1) > 0.001 ? ',volume=' + clip.audioGain.toFixed(3) : '')) +
+      '[a' + String(i) + ']');
   }
   const concatPairs = plan.clips.map((_, i) => '[v' + String(i) + '][a' + String(i) + ']').join('');
   let chain = concatPairs + 'concat=n=' + String(plan.clips.length) + ':v=1:a=1[vcat][acat]';
@@ -281,8 +289,13 @@ export function buildFfmpegArgs(plan: RenderPlan, inputFiles: string[], outputFi
     chain += ';' + lastLabel + 'subtitles=filename=' + srtFile + '[vsub]';
     lastLabel = '[vsub]';
   }
+  let audioMap = '[acat]';
+  if (plan.normalizeDialogue) {
+    chain += ';[acat]loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,apad,atrim=end_sample=' + String(Math.max(1, Math.round((plan.totalFrames * sampleRate * plan.fpsDen) / plan.fpsNum))) + '[anorm]';
+    audioMap = '[anorm]';
+  }
   args.push('-filter_complex', segments.join(';') + ';' + chain,
-    '-map', lastLabel, '-map', '[acat]',
+    '-map', lastLabel, '-map', audioMap,
     '-frames:v', String(plan.totalFrames),
     '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p',
     '-c:a', 'aac', '-b:a', '128k', '-ar', String(sampleRate), '-ac', '2',

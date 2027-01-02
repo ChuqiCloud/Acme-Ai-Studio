@@ -2,8 +2,8 @@ import { useMemo, useState, type JSX } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../lib/api';
 import {
-  defaultShotIds, issueViews, normalizeOverride, overrideActive, overrideChips, presetTitle, pruneOverrides,
-  remedyLabel, shotRangeParam, validateOverride,
+  issueViews, liveSkillSelection, normalizeOverride, overrideActive, overrideChips, presetTitle,
+  remedyLabel, validateOverride,
 } from '../lib/skill-panel';
 import { useStudio } from '../state/store';
 import type { Asset, BuiltinSkillPreset, CompileIssue, CompiledPlan, Shot, ShotOverrideInput, Skill, SkillPreset } from '../lib/types';
@@ -65,20 +65,26 @@ export function SkillPanel({ projectId, skills, presets, builtinPresets, shots, 
   const assets = useQuery({ queryKey: ['assets', projectId], queryFn: async () => api.assets(projectId) });
   const assetList: Asset[] = assets.data?.assets ?? [];
 
-  const effectiveShotIds = defaultShotIds(selection.shotIds, { scopeMode, scopeShotIds, allShotIds: shots.map((shot) => shot.id) });
+  const activeShots = useMemo(() => shots.filter((shot) => shot.status !== 'archived'), [shots]);
+  const live = useMemo(
+    () => liveSkillSelection({ shotIds: selection.shotIds, shotOverrides: selection.shotOverrides }, { scopeMode, scopeShotIds }, shots, selection.packageIds),
+    [selection.shotIds, selection.shotOverrides, selection.packageIds, scopeMode, scopeShotIds, shots],
+  );
+  const effectiveShotIds = live.effectiveShotIds;
   const scopedShots = useMemo(
-    () => (scopeMode === 'shots' ? shots.filter((shot) => scopeShotIds.includes(shot.id)) : shots),
-    [shots, scopeShotIds, scopeMode],
+    () => (scopeMode === 'shots' ? activeShots.filter((shot) => live.scopeShotIds.includes(shot.id)) : activeShots),
+    [activeShots, live.scopeShotIds, scopeMode],
   );
   const visibleShots = showAllShots ? scopedShots : scopedShots.slice(0, 6);
-  const overrides = pruneOverrides(selection.shotOverrides);
-  const activeOverrideChips = overrideChips(overrides, shots, skills);
+  const overrides = live.overrides;
+  const activeOverrideChips = overrideChips(overrides, activeShots, skills);
+  const rangeBlocked = selection.packageIds.length === 0 || live.isEmptyRange;
 
   const compile = useMutation({
     mutationFn: async () =>
       api.compilePlan(projectId, {
         packageIds: selection.packageIds,
-        ...shotRangeParam(selection.shotIds, { scopeMode, scopeShotIds }),
+        ...live.range,
         ...(Object.keys(selection.externalInputs).length > 0 ? { externalInputs: selection.externalInputs } : {}),
         ...(Object.keys(overrides).length > 0 ? { shotOverrides: overrides } : {}),
       }),
@@ -269,22 +275,24 @@ export function SkillPanel({ projectId, skills, presets, builtinPresets, shots, 
       <div className="picker">
         <div className="pickerhead">
           <b>2 · 镜头范围</b>
-          <span className="muted">
+          <span className="muted" data-testid="skill-range-summary">
             {selection.shotIds === null
               ? (scopeMode === 'shots' ? '默认：对话范围 ' : '默认：项目全部 ') + effectiveShotIds.length + ' 镜'
-              : selection.shotIds.length === 0
-                ? '已缩小到 0 镜（至少选 1 镜才能编译或报价）'
-                : '已缩小到 ' + selection.shotIds.length + ' 镜'}
+              : live.isEmptyRange
+                ? '已选镜头均已归档或取消（0 个有效镜头，请重新选择）'
+                : '已缩小到 ' + effectiveShotIds.length + ' 镜'}
           </span>
         </div>
-        {scopeMode === 'shots' ? <p className="muted">本对话锁定在这 {scopeShotIds.length} 镜内；只能在这个范围内再缩小，不能越界。</p> : null}
+        {scopeMode === 'shots' ? <p className="muted">本对话锁定在这 {live.scopeShotIds.length} 个有效镜头内；只能在这个范围内再缩小，不能越界。</p> : null}
+        {live.archivedFiltered ? <p className="muted small" data-testid="skill-archived-filtered-note">已自动排除因合并/归档失效的旧镜头及其覆盖项，提交范围与下方展示一致（当前 {effectiveShotIds.length} 个有效镜头）。</p> : null}
+        {live.isEmptyRange ? <p className="error small" role="alert" data-testid="skill-empty-range-warning">当前范围没有有效镜头，编译与报价已暂停；请勾选有效镜头或点击「取消缩小，恢复对话范围」。</p> : null}
         <ul className="shotpick">
           {visibleShots.map((shot) => (
             <li key={shot.id}>
               <label>
                 <input
                   type="checkbox"
-                  checked={selection.shotIds !== null && selection.shotIds.includes(shot.id)}
+                  checked={selection.shotIds !== null && live.range.shotIds !== undefined && live.range.shotIds.includes(shot.id)}
                   onChange={() => { useStudio.getState().toggleShot(shot.id); setPlan(null); }}
                 />
                 <span>{String(shot.shotNo).padStart(2, '0')} · {shot.title || '未命名镜头'}</span>
@@ -393,15 +401,15 @@ export function SkillPanel({ projectId, skills, presets, builtinPresets, shots, 
           <span className="muted">{plan === null ? '尚未编译' : plan.confirmable ? '可确认 · ' + plan.nodeCount + ' 个节点' : '有阻断项'}</span>
         </div>
         <div className="pickerfoot">
-          <button type="button" className="flat" disabled={selection.packageIds.length === 0 || compile.isPending} onClick={() => compile.mutate()}>
+          <button type="button" className="flat" disabled={rangeBlocked || compile.isPending} onClick={() => compile.mutate()}>
             {compile.isPending ? '编译中…' : '编译依赖图'}
           </button>
           {onPrice === undefined ? null : (
             <button
               type="button"
               className="solid"
-              disabled={selection.packageIds.length === 0 || pricing}
-              onClick={() => onPrice({ packageIds: selection.packageIds, shotIds: selection.shotIds, shotOverrides: overrides, externalInputs: selection.externalInputs })}
+              disabled={rangeBlocked || pricing}
+              onClick={() => onPrice({ packageIds: selection.packageIds, shotIds: live.pricedShotIds, shotOverrides: overrides, externalInputs: selection.externalInputs })}
             >
               {pricing ? '计算中…' : '生成报价'}
             </button>

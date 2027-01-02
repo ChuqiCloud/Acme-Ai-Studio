@@ -175,6 +175,7 @@ export async function listScopedShots(
     params.push(...wanted);
   }
   if (input.status !== undefined) { where += ' AND status = ?'; params.push(input.status); }
+  else { where += " AND status <> 'archived'"; }
   const rows = await db.query<{
     id: string; shot_no: number | string; title: string; status: string; shot_size: string | null; camera_move: string | null;
     duration_frames: number | string; lock_version: number | string; updated_at: string | Date;

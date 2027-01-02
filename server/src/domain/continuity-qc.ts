@@ -20,6 +20,7 @@ import { getShotAdoptionState } from './shot-adoption.js';
 import { upsertProjectMemory } from './project-memory.js';
 import { attachActionCardToTranscript, createActionRequest } from './agent-actions.js';
 import { resolveFfmpegTools } from './video-edit.js';
+import { analyzeVoiceIntelligence, type VoiceProfile } from './voice-intelligence.js';
 import { requireConversationAccess } from './conversations.js';
 
 /**
@@ -164,6 +165,7 @@ interface ShotContext {
   bindings: Array<{ role: string; assetId: string; assetName: string; label: string; description: string; attrs: Record<string, unknown> }>;
   referenceImages: Array<{ fileId: string; label: string }>;
   hasMedia: boolean;
+  voice: { source: 'shot_video' | 'character_voice' | 'voice_track'; label: string; profile: VoiceProfile } | null;
 }
 
 async function loadEpisodeShots(db: DbExecutor, projectId: string, episodeId: string | null): Promise<ShotLite[]> {
@@ -313,7 +315,74 @@ async function loadShotContext(db: DbExecutor, projectId: string, shot: ShotLite
     if (refs.rows[0]?.file_id) referenceImages.push({ fileId: refs.rows[0].file_id, label: '设定参考：' + String(b.asset_name) });
   }
   const primaryFrame: FrameRef | null = ff || video;
-  return { shot, ff, video, primaryFrame, bindings, referenceImages, hasMedia: Boolean(ff || video) };
+  const voice = await resolveShotVoiceSample(db, projectId, shot, video, bRows.rows, mediaStore);
+  return { shot, ff, video, primaryFrame, bindings, referenceImages, hasMedia: Boolean(ff || video), voice };
+}
+
+/**
+ * Resolves one deterministic voice sample for a shot (voice DSP, zero model quota):
+ * 1) the shot's own succeeded video take if it carries audio; 2) otherwise the bound character's
+ * reference voice media; 3) otherwise a project voiceover track item linked to this shot.
+ * All failures degrade to null (no finding is fabricated when no audio can be analyzed).
+ */
+async function resolveShotVoiceSample(
+  db: DbExecutor, projectId: string, shot: ShotLite, video: FrameRef | null,
+  bindingsRows: Array<Record<string, unknown>>, mediaStore?: MediaStore,
+): Promise<ShotContext['voice']> {
+  const tryAnalyze = async (mediaObjectId: string | null, fileId: string | null, source: 'shot_video' | 'character_voice' | 'voice_track', label: string): Promise<ShotContext['voice']> => {
+    try {
+      let bytes: Uint8Array | null = null;
+      let storedFileId = fileId;
+      if (!storedFileId && mediaObjectId) {
+        const mo = await db.query<{ file_id: string }>('SELECT file_id FROM media_object WHERE id = ? AND project_id = ?', [mediaObjectId, projectId]);
+        storedFileId = mo.rows[0]?.file_id ?? null;
+      }
+      if (!storedFileId) return null;
+      const pf = await db.query<{ storage_key: string | null; content: Uint8Array | null; name: string }>('SELECT storage_key, content, name FROM project_file WHERE id = ? AND project_id = ? LIMIT 1', [storedFileId, projectId]);
+      const row = pf.rows[0];
+      if (!row) return null;
+      if (row.storage_key && mediaStore) {
+        const b = await mediaStore.get(row.storage_key).catch(() => null);
+        if (b && b.byteLength > 0) bytes = new Uint8Array(b);
+      }
+      if (!bytes && row.content) bytes = row.content instanceof Uint8Array ? row.content : new Uint8Array(Buffer.from(String(row.content), 'base64'));
+      if (!bytes || bytes.byteLength < 2000) return null;
+      const extMatch = /\.([a-zA-Z0-9]{2,5})$/.exec(row.name ?? '');
+      const ext = extMatch ? extMatch[1]!.toLowerCase() : 'mp4';
+      const audioOnly = new Set(['mp3', 'wav', 'm4a', 'aac', 'flac', 'ogg', 'opus', 'wma']);
+      const analysis = analyzeVoiceIntelligence({ bytes, extension: '.' + ext, sourceLabel: label, maxAnalyzeSeconds: 60, topCandidates: 1 });
+      if (!analysis.profile) return null;
+      void audioOnly;
+      return { source, label, profile: analysis.profile };
+    } catch { return null; }
+  };
+  // 1) shot video take
+  if (video?.mediaObjectId || video?.fileId) {
+    const r = await tryAnalyze(video.mediaObjectId, video.fileId, 'shot_video', '第 ' + shot.shotNo + ' 镜视频原声');
+    if (r) return r;
+  }
+  // 2) bound character reference voice
+  for (const b of bindingsRows) {
+    if (String(b.role) !== 'character') continue;
+    const attrs = parseObj(b.attributes);
+    const refVoiceId = typeof attrs.referenceVoiceMediaObjectId === 'string' && attrs.referenceVoiceMediaObjectId ? attrs.referenceVoiceMediaObjectId : null;
+    if (!refVoiceId) continue;
+    const r = await tryAnalyze(refVoiceId, null, 'character_voice', '角色「' + String(b.asset_name ?? '') + '」参考音色');
+    if (r) return r;
+  }
+  // 3) project voiceover track item linked to this shot (latest cut revision side-track)
+  try {
+    const trk = await db.query<{ media_object_id: string }>(
+      "SELECT media_object_id FROM timeline_track_item WHERE project_id = ? AND shot_id = ? AND track_kind IN ('voiceover','sfx') AND media_object_id IS NOT NULL ORDER BY updated_at DESC LIMIT 1",
+      [projectId, shot.id],
+    );
+    const mid = trk.rows[0]?.media_object_id ?? null;
+    if (mid) {
+      const r = await tryAnalyze(mid, null, 'voice_track', '第 ' + shot.shotNo + ' 镜配音轨');
+      if (r) return r;
+    }
+  } catch { /* table may not exist on older schema */ }
+  return null;
 }
 
 async function loadImageBase64(db: DbExecutor, projectId: string, fileId: string, mediaStore?: MediaStore): Promise<{ b64: string; mime: string } | null> {
@@ -472,7 +541,7 @@ function extractJsonArray(raw: string): unknown[] {
   try { const parsed = JSON.parse(cleaned.slice(s, e + 1)) as unknown; return Array.isArray(parsed) ? parsed : []; } catch { return []; }
 }
 
-const VISION_SYSTEM_PROMPT = '你是影视制作现场的场记兼穿帮质检员。你的唯一任务是检查相邻镜头画面/设定之间是否存在连续性问题，并只按要求的 JSON 格式输出，不要输出解释性文字或代码块。检查维度：1) wardrobe 人物服装颜色/款式/材质；2) hairstyle 发型/发色/外貌特征；3) scene_time 场景地点/时间（昼夜/雨雪）；4) lighting 光线方向/色温；5) prop 关键道具位置/状态；6) aspect 画幅比例/构图一致性；7) plot 剧情连续性（与分镜描述矛盾）；8) character 人物设定一致。只报告有把握、可观察到的差异。每个问题必须给出 category（上述英文枚举之一）、severity（high/medium/low）、title（不超过 40 字的中文短标题）、detail（具体观察到的差异描述）、suggestion（尽量可执行的修改建议，如只重画某镜的某个元素）、scriptJustification（若分镜/剧本似乎有意安排该变化则写原因，否则留空）。如果没有任何问题，返回空数组 []。';
+const VISION_SYSTEM_PROMPT = '你是影视制作现场的场记兼穿帮质检员。你的唯一任务是检查相邻镜头画面/设定之间是否存在连续性问题，并只按要求的 JSON 格式输出，不要输出解释性文字或代码块。检查维度：1) wardrobe 人物服装颜色/款式/材质；2) hairstyle 发型/发色/外貌特征；3) scene_time 场景地点/时间（昼夜/雨雪）；4) lighting 光线方向/色温；5) prop 关键道具位置/朝向/持握状态（例如道具从左手换到右手、桌面物品位置移动）；6) aspect 画幅比例/构图一致性；7) plot 剧情连续性（与分镜描述矛盾）；8) character 人物设定一致。若两镜是同一角色且都存在可辨认的说话动作，也可报告 voice 关注点（如明显不同配音/音色），但不得凭空推断未听过的声音。只报告有把握、可观察到的差异。每个问题必须给出 category（上述英文枚举之一）、severity（high/medium/low）、title（不超过 40 字的中文短标题）、detail（具体观察到的差异描述）、suggestion（尽量可执行的修改建议，如只重画某镜的某个元素）、scriptJustification（若分镜/剧本似乎有意安排该变化则写原因，否则留空）。如果没有任何问题，返回空数组 []。';
 
 function buildComparePrompt(cA: ShotContext, cB: ShotContext, labels: string[]): string {
   const desc = (c: ShotContext) => ({ shotNo: c.shot.shotNo, title: c.shot.title, description: c.shot.description.slice(0, 300), shotSize: c.shot.shotSize, cameraMove: c.shot.cameraMove, bindings: c.bindings.map((b) => ({ role: b.role, name: b.assetName, label: b.label, attrs: b.attrs })) });
@@ -516,7 +585,59 @@ function aspectRatioOf(label: string): number | null {
   return a > 0 && b > 0 ? a / b : null;
 }
 
-function buildRuleFindings(pairs: Array<{ a: ShotContext; b: ShotContext }>, projectAspect: string): FindingDraft[] {
+/** Cosine/relative distance between two voice profiles; returns the dominant cue and a 0..1 severity ratio. */
+export function compareVoiceProfiles(a: VoiceProfile, b: VoiceProfile): { mismatch: boolean; score: number; reason: string } {
+  if (a.medianF0Hz <= 0 || b.medianF0Hz <= 0) return { mismatch: false, score: 0, reason: '' };
+  const f0Ratio = Math.abs(a.medianF0Hz - b.medianF0Hz) / Math.max(a.medianF0Hz, b.medianF0Hz);
+  const genderConflict = a.genderGuess !== 'unknown' && b.genderGuess !== 'unknown' && a.genderGuess !== b.genderGuess && a.genderConfidence !== 'low' && b.genderConfidence !== 'low';
+  const rateDelta = Math.abs(a.syllablesPerSec - b.syllablesPerSec) / Math.max(0.6, Math.max(a.syllablesPerSec, b.syllablesPerSec));
+  const brightConflict = a.brightness !== b.brightness && Math.abs(a.brightness === 'bright' ? 1 : a.brightness === 'balanced' ? 0.5 : 0) - (b.brightness === 'bright' ? 1 : b.brightness === 'balanced' ? 0.5 : 0) > 0.49;
+  const score = Math.min(1, f0Ratio * 1.6 + (genderConflict ? 0.45 : 0) + rateDelta * 0.35 + (brightConflict ? 0.15 : 0));
+  const reasons: string[] = [];
+  if (f0Ratio >= 0.2) reasons.push('中位基频 ' + Math.round(a.medianF0Hz) + 'Hz vs ' + Math.round(b.medianF0Hz) + 'Hz（偏差 ' + Math.round(f0Ratio * 100) + '%）');
+  if (genderConflict) reasons.push('声线性别倾向不同（' + a.genderGuess + ' vs ' + b.genderGuess + '）');
+  if (rateDelta >= 0.45) reasons.push('语速差异较大（' + a.syllablesPerSec.toFixed(1) + ' vs ' + b.syllablesPerSec.toFixed(1) + ' 音节/秒）');
+  if (brightConflict) reasons.push('音色亮度倾向不同（' + a.brightness + ' vs ' + b.brightness + '）');
+  const mismatch = f0Ratio >= 0.22 || genderConflict || (rateDelta >= 0.55 && f0Ratio >= 0.12);
+  return { mismatch, score, reason: reasons.join('；') };
+}
+
+export function buildVoiceFindings(pairs: Array<{ a: ShotContext; b: ShotContext }>): FindingDraft[] {
+  const out: FindingDraft[] = [];
+  for (let i = 0; i < pairs.length; i += 1) {
+    const { a, b } = pairs[i]!;
+    if (!a.voice || !b.voice) continue;
+    // Compare only when the character's voice is expected to be consistent. If both shots share a
+    // bound character asset with a voice profile, prefer character-level comparison; otherwise compare
+    // any analyzed voice track (skip when a shot has no analyzed audio, never fabricate findings).
+    const v = compareVoiceProfiles(a.voice.profile, b.voice.profile);
+    if (!v.mismatch) continue;
+    out.push({
+      category: 'voice', severity: v.score >= 0.6 ? 'high' : 'medium',
+      title: `第 ${b.shot.shotNo} 镜与第 ${a.shot.shotNo} 镜角色音色可能不一致`,
+      detail: `声纹 DSP 比对：${a.voice.label} 与 ${b.voice.label} 特征差异较大。${v.reason}。这是本地声学特征分析，仅提示可能存在音色/配音不连续，请人工试听确认。`,
+      suggestion: `核对第 ${b.shot.shotNo} 镜配音是否沿用了与第 ${a.shot.shotNo} 镜一致的角色音色；必要时重新绑定角色参考音色或重配音。`,
+      scriptJustification: null,
+      shotAId: a.shot.id, shotANo: a.shot.shotNo, shotBId: b.shot.id, shotBNo: b.shot.shotNo,
+      source: 'rule',
+      evidence: { rule: 'voice_dsp_mismatch', pair: i, voiceScore: Math.round(v.score * 100) / 100, reasons: v.reason, a: { source: a.voice.source, medianF0Hz: Math.round(a.voice.profile.medianF0Hz), brightness: a.voice.profile.brightness, genderGuess: a.voice.profile.genderGuess, syllablesPerSec: Math.round(a.voice.profile.syllablesPerSec * 10) / 10 }, b: { source: b.voice.source, medianF0Hz: Math.round(b.voice.profile.medianF0Hz), brightness: b.voice.profile.brightness, genderGuess: b.voice.profile.genderGuess, syllablesPerSec: Math.round(b.voice.profile.syllablesPerSec * 10) / 10 } },
+    });
+  }
+  return out;
+}
+
+export function propSignature(attrs: Record<string, unknown>): string {
+  const keys = ['location', 'position', 'hand', 'side', 'state', 'held', 'owner'];
+  const parts: string[] = [];
+  for (const k of keys) {
+    const v = attrs[k];
+    if (typeof v === 'string' && v.trim()) parts.push(k + '=' + v.trim());
+    else if (typeof v === 'boolean') parts.push(k + '=' + (v ? 'true' : 'false'));
+  }
+  return parts.sort().join('|');
+}
+
+export function buildRuleFindings(pairs: Array<{ a: ShotContext; b: ShotContext }>, projectAspect: string): FindingDraft[] {
   const out: FindingDraft[] = [];
   const expectedExp = aspectRatioOf(projectAspect);
   for (let i = 0; i < pairs.length; i += 1) {
@@ -543,6 +664,25 @@ function buildRuleFindings(pairs: Array<{ a: ShotContext; b: ShotContext }>, pro
           suggestion: `重新生成或裁切第 ${b.shot.shotNo} 镜画面，使其与项目画幅 ${projectAspect} 一致。`, scriptJustification: null,
           shotAId: a.shot.id, shotANo: a.shot.shotNo, shotBId: b.shot.id, shotBNo: b.shot.shotNo,
           source: 'rule', evidence: { rule: 'aspect_mismatch', pair: i, aDims: [a.primaryFrame.width, a.primaryFrame.height], bDims: [b.primaryFrame.width, b.primaryFrame.height] },
+        });
+      }
+    }
+    // Prop position/state consistency: same prop asset bound in adjacent shots with conflicting declared location/state.
+    const propsA = a.bindings.filter((x) => x.role === 'prop');
+    const propsB = b.bindings.filter((x) => x.role === 'prop');
+    for (const pb of propsB) {
+      const pa = propsA.find((x) => x.assetId === pb.assetId);
+      if (!pa) continue;
+      const sa = propSignature(pa.attrs); const sb = propSignature(pb.attrs);
+      if (sa && sb && sa !== sb) {
+        out.push({
+          category: 'prop', severity: 'medium',
+          title: `道具「${pb.assetName}」在第 ${b.shot.shotNo} 镜位置/状态与前镜不一致`,
+          detail: `第 ${a.shot.shotNo} 镜设定：${sa}；第 ${b.shot.shotNo} 镜设定：${sb}。同一道具在相邻镜头出现位置或状态差异，请在画面中确认道具摆放是否穿帮。`,
+          suggestion: `统一道具「${pb.assetName}」的位置/状态设定，或在分镜描述里标明这是有意移动；重画第 ${b.shot.shotNo} 镜时可注明道具所在位置。`,
+          scriptJustification: null,
+          shotAId: a.shot.id, shotANo: a.shot.shotNo, shotBId: b.shot.id, shotBNo: b.shot.shotNo,
+          source: 'rule', evidence: { rule: 'prop_position_mismatch', pair: i, propAssetId: pb.assetId, propName: pb.assetName, before: pa.attrs, after: pb.attrs },
         });
       }
     }
@@ -635,6 +775,12 @@ export async function runContinuityCheck(db: Database, box: SecretBox, actor: Ac
 
   const summary: Record<string, unknown> = { ruleEngine: 'local', pairs: pairs.length, visionRoute: visionRoute?.modelId ?? null };
   for (const f of buildRuleFindings(pairs, projectAspect)) await pushFinding(f, scope === 'timeline', null, null);
+  // Voice DSP cross-shot comparison (local deterministic acoustic features, 0 model quota).
+  const voiceDrafts = buildVoiceFindings(pairs);
+  for (const f of voiceDrafts) await pushFinding(f, scope === 'timeline', null, null);
+  if (voiceDrafts.length > 0) summary.voiceDspFindings = voiceDrafts.length;
+  const voiceAnalyzedCount = contexts.filter((c) => c.voice !== null).length;
+  if (voiceAnalyzedCount > 0) summary.voiceDspAnalyzedShots = voiceAnalyzedCount; else summary.voiceDspSkippedReason = 'NO_AUDIO_FOR_VOICE_DSP';
 
   let tokensIn = 0; let tokensOut = 0; let costMinor = 0; let pairsChecked = 0;
   let errorCode: string | null = null; let errorMessage: string | null = null;

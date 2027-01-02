@@ -21,6 +21,7 @@ import { getChannel, createCapability, updateCapability, listCapabilities, publi
 import { classifyRoute } from './egress.js';
 import { getPlanningConfig, updatePlanningConfig, type PlanningConfigRecord } from './conversations.js';
 import { updateAgentSafety } from './agent-safety.js';
+import { lookupModelMetadataFromCatalog } from './model-metadata.js';
 
 export const AGENT_MODEL_VERSION = 'default';
 export const AGENT_MODEL_REGION = 'cn';
@@ -29,8 +30,8 @@ export const DEFAULT_AGENT_RATE_MINOR_PER_1K = 0;
 export const DEFAULT_AGENT_CONVERSATION_LIMIT_MINOR = 100_000; // 1000 yuan upper bound for local cost stats
 export const DEFAULT_AGENT_TURN_LIMIT_MINOR = 10_000; // 100 yuan per turn upper bound
 export const DEFAULT_AGENT_MAX_TOOL_CALLS = 40;
-export const DEFAULT_AGENT_MAX_OUTPUT_TOKENS = 8192;
-export const DEFAULT_AGENT_TURN_TIMEOUT_MS = 300_000;
+export const DEFAULT_AGENT_MAX_OUTPUT_TOKENS = 32768;
+export const DEFAULT_AGENT_TURN_TIMEOUT_MS = 1_800_000;
 
 export function textChatRouteId(modelId: string, modelVersion = AGENT_MODEL_VERSION): string {
   return modelId.trim() + ':' + modelVersion + ':' + AGENT_MODEL_OPERATION;
@@ -164,6 +165,18 @@ export async function selectAgentModel(
   const nowIso = new Date().toISOString();
   const existingCaps = await listCapabilities(db, { channelId });
   const existingCap = existingCaps.find((c) => c.modelId === modelId && c.modelVersion === modelVersion && c.operation === AGENT_MODEL_OPERATION && c.region === region);
+  const smartMeta = await lookupModelMetadataFromCatalog(db, modelId).catch(() => null);
+  const defaultModelLimits: Record<string, unknown> = smartMeta
+    ? {
+        contextWindow: smartMeta.contextWindow,
+        maxOutputTokens: smartMeta.maxOutputTokens,
+        autoCompactThreshold: smartMeta.autoCompactThreshold,
+        autoCompactEnabled: smartMeta.autoCompactEnabled,
+        supportsVision: smartMeta.inputModalities.includes('image'),
+        supportsReasoning: smartMeta.reasoning,
+        metadataSource: smartMeta.source,
+      }
+    : {};
   if (!existingCap) {
     await createCapability(db, actor, channelId, {
       modelId,
@@ -174,8 +187,10 @@ export async function selectAgentModel(
       documentationUrl: bpDoc,
       lastVerifiedAt: nowIso,
       passedTests: ['text.chat'],
-      limits: {},
+      limits: defaultModelLimits,
     });
+  } else if (!existingCap.limits || Object.keys(existingCap.limits).length === 0) {
+    await updateCapability(db, actor, existingCap.id, { limits: defaultModelLimits });
   } else if (existingCap.status !== 'enabled') {
     await updateCapability(db, actor, existingCap.id, { status: 'enabled', lastVerifiedAt: nowIso, passedTests: existingCap.passedTests.length ? existingCap.passedTests : ['text.chat'] });
   }

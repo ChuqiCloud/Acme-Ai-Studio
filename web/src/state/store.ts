@@ -58,8 +58,8 @@ interface StudioState {
   /** Template the import wizard was opened for; null keeps the wizard closed. */
   wizardTemplate: string | null;
   /** Which studio panel the workspace shows: the chat, the screenplay workbench, the asset library, the desktop bridge or the admin capability catalog. */
-  panel: 'chat' | 'script' | 'books' | 'assets' | 'continuity' | 'brief' | 'pro' | 'cut' | 'catalog' | 'ops' | 'desktop';
-  setPanel(panel: 'chat' | 'script' | 'books' | 'assets' | 'continuity' | 'brief' | 'pro' | 'cut' | 'catalog' | 'ops' | 'desktop'): void;
+  panel: 'chat' | 'script' | 'books' | 'assets' | 'continuity' | 'brief' | 'pro' | 'cut' | 'catalog' | 'ops' | 'desktop' | 'nle' | 'compare' | 'skill-studio' | 'image-studio' | 'storyboard' | 'script-versions';
+  setPanel(panel: 'chat' | 'script' | 'books' | 'assets' | 'continuity' | 'brief' | 'pro' | 'cut' | 'catalog' | 'ops' | 'desktop' | 'nle' | 'compare' | 'skill-studio' | 'image-studio' | 'storyboard' | 'script-versions'): void;
   /** One-shot prompt handed to the next visible ChatPanel (from video workspaces or flow cards). */
   pendingChatPrompt: { text: string; autoSend: boolean; nonce: number; targetConversationId?: string | null; targetDock?: string | null } | null;
   requestChatPrompt(text: string, autoSend?: boolean, targetConversationId?: string | null, targetDock?: string | null): void;

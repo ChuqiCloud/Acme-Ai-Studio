@@ -67,6 +67,11 @@ export function describeApiError(error: unknown): string {
   if (error.code === 'FORBIDDEN') return error.detailCode === 'CSRF_INVALID' ? '会话校验失败，请重新登录' : '没有权限执行该操作';
   if (error.detailCode === 'REVIEW_VERSION_CHANGED') return '镜头版本已更新，请刷新后重新核对';
   if (error.detailCode === 'REVIEW_IDEMPOTENCY_KEY_REUSED') return '这个草稿已用于另一条内容，请重新填写';
+  if (error.detailCode === 'ADOPTION_CONFLICT') return '镜头采纳版本已更新，请刷新后重试';
+  if (error.detailCode === 'ADOPTION_UNCHANGED') return '这个候选已经是当前采纳版本';
+  if (error.detailCode === 'CANDIDATE_NOT_READY') return '候选尚未就绪，暂时无法采纳';
+  if (error.detailCode === 'CANDIDATE_NOT_IN_SHOT') return '这个候选不属于当前镜头';
+  if (error.detailCode === 'SHOT_NOT_FOUND') return '镜头不存在或已被移除';
   if (error.code === 'REQUOTE_REQUIRED') return '报价条款已变化，需要重新报价后再确认';
   if (error.code === 'BUDGET_EXCEEDED') return '项目预算不足，无法确认这份报价';
   if (error.detailCode === 'IDEMPOTENCY_KEY_REUSED') return '这次确认的幂等键已用于另一份报价，请刷新后重试';

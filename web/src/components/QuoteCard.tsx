@@ -4,7 +4,7 @@ import { api, ApiError } from '../lib/api';
 import { expiryLabel, money, quoteBySkill, shortTime } from '../lib/format';
 import { suggestNarrowing } from '../lib/narrow';
 import { confirmKeyForQuote } from '../lib/previewLogic';
-import { costByShot, defaultShotIds, pricedShotIds, selectionKey, shotRangeParam, splitShotCost } from '../lib/skill-panel';
+import { costByShot, liveSkillSelection, selectionKey, splitShotCost } from '../lib/skill-panel';
 import type { BudgetSummary, FrozenQuote, Shot, ShotOverrideInput, Skill, BuiltinSkillPreset, SkillPreset } from '../lib/types';
 import { useStudio } from '../state/store';
 import { SkillPanel } from './SkillPanel';
@@ -43,16 +43,21 @@ export function QuoteCard({ projectId, skills, presets, builtinPresets, shots, b
   const [narrowing, setNarrowing] = useState(false);
 
   const quote = quoted.quote;
-  const effectiveShotIds = defaultShotIds(selection.shotIds, { scopeMode, scopeShotIds, allShotIds: shots.map((shot) => shot.id) });
+  const live = liveSkillSelection({ shotIds: selection.shotIds, shotOverrides: selection.shotOverrides }, { scopeMode, scopeShotIds }, shots, selection.packageIds);
+  const effectiveShotIds = live.effectiveShotIds;
 
   const price = useMutation({
-    mutationFn: async (input: { packageIds: string[]; shotIds: string[] | null; shotOverrides: Record<string, ShotOverrideInput>; externalInputs: Record<string, string> }) =>
-      api.quote(projectId, {
+    mutationFn: async (input: { packageIds: string[]; shotIds: string[] | null; shotOverrides: Record<string, ShotOverrideInput>; externalInputs: Record<string, string> }) => {
+      // Price using the exact live active-shot range (explicit narrowing via input.shotIds is re-filtered
+      // against live non-archived shots too) so archive/merge can never widen or leak archived ids.
+      const pricedInput = liveSkillSelection({ shotIds: input.shotIds, shotOverrides: input.shotOverrides }, { scopeMode, scopeShotIds }, shots, input.packageIds);
+      return api.quote(projectId, {
         packageIds: input.packageIds,
-        ...shotRangeParam(input.shotIds, { scopeMode, scopeShotIds }),
-        ...(Object.keys(input.shotOverrides).length > 0 ? { shotOverrides: input.shotOverrides } : {}),
+        ...pricedInput.range,
+        ...(Object.keys(pricedInput.overrides).length > 0 ? { shotOverrides: pricedInput.overrides } : {}),
         ...(Object.keys(input.externalInputs).length > 0 ? { externalInputs: input.externalInputs } : {}),
-      }),
+      });
+    },
     onMutate: () => setQuote({ pending: true, failure: null }),
     onSuccess: (next) => {
       setQuote({ quote: next, failure: null, pending: false, repriced: quote !== null });
@@ -136,7 +141,7 @@ export function QuoteCard({ projectId, skills, presets, builtinPresets, shots, b
 
   // A quote is only trustworthy for the ticks/overrides/range it was priced from: changing any
   // of them makes it stale, and the card says so instead of letting the old total look current.
-  const currentKey = selectionKey(selection.packageIds, pricedShotIds(selection.shotIds, { scopeMode, scopeShotIds }), selection.shotOverrides);
+  const currentKey = live.selectionKey;
   const stale = quote !== null && pricedKey !== null && pricedKey !== currentKey;
   const canConfirm = quote !== null && quote.status === 'open' && !stale && !confirm.isPending;
   const settledAmount = batchSafeTotal(quote);
@@ -148,7 +153,7 @@ export function QuoteCard({ projectId, skills, presets, builtinPresets, shots, b
       <header>
         <h2>计划与报价</h2>
         <span className="muted">
-          {scopeMode === 'shots' ? '镜头范围：本对话限定的 ' + scopeShotIds.length + ' 镜' : '镜头范围：整个项目'}
+          {scopeMode === 'shots' ? '镜头范围：本对话限定的 ' + live.scopeShotIds.length + ' 个有效镜头' : '镜头范围：整个项目（' + live.activeShotIds.length + ' 个有效镜头）'}
         </span>
       </header>
 
@@ -209,7 +214,7 @@ export function QuoteCard({ projectId, skills, presets, builtinPresets, shots, b
                       price.mutate({
                         packageIds: selection.packageIds,
                         shotIds: suggestedShotIds.remaining,
-                        shotOverrides: selection.shotOverrides,
+                        shotOverrides: live.overrides,
                         externalInputs: selection.externalInputs,
                       });
                     }}

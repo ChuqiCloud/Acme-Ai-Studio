@@ -377,7 +377,7 @@ input[type="checkbox"] { min-height: 0; width: 15px; height: 15px; accent-color:
 .mh-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 .mh-search { width: min(360px, 100%); min-height: 38px; }
 
-.mh-model-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(265px, 1fr)); gap: 14px; }
+.mh-model-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(265px, 1fr)); gap: 14px; align-items: start; }
 .mh-model-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; transition: border-color .15s, transform .15s; min-width: 0; }
 .mh-model-card:hover { border-color: rgba(91, 140, 255, 0.45); }
 .mh-model-card.is-off { opacity: .68; }
@@ -679,3 +679,26 @@ input[type="checkbox"] { min-height: 0; width: 15px; height: 15px; accent-color:
 .cp-cand-chip { display: inline-flex; align-items: center; gap: 7px; }
 .cp-confirm-head { justify-content: flex-start; }
 .cp-confirm-head .chip { margin-left: auto; }
+
+
+/* Context window & channel editing (preview.17) */
+
+
+/* Context window & channel editing (preview.17) */
+.mcx-editor { margin-top: 10px; font-size: 12px; }
+.mcx-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+.mcx-head b { color: var(--text); }
+.mcx-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; }
+.mcx-grid label, .ch-edit-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); min-width: 0; }
+.mcx-grid input, .ch-edit-grid input, .ch-edit-grid select { width: 100%; min-height: 36px; box-sizing: border-box; }
+.mcx-checks { display: flex; flex-wrap: wrap; gap: 10px 16px; font-size: 12px; color: var(--text); }
+.mh-inline-editor .mcx-checks label, .mcx-checks label { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; cursor: pointer; color: var(--text); }
+.mcx-checks label input[type="checkbox"] { width: auto; min-height: 0; margin: 0; }
+.ch-edit-form { margin-top: 10px; font-size: 12px; }
+.ch-edit-form > b { color: var(--text); }
+.ch-edit-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px 10px; }
+.ch-edit-wide { grid-column: 1 / -1; }
+.mcx-error { color: #f87171; margin: 2px 0; }
+.mcx-ok { color: #34d399; margin: 2px 0; }
+.mcx-warn { color: #fbbf24; margin: 2px 0; }
+

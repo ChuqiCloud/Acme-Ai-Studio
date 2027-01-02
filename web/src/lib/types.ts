@@ -151,7 +151,8 @@ export type ConversationEventType =
   | 'action_requested'
   | 'action_decided'
   | 'question_requested'
-  | 'question_answered';
+  | 'question_answered'
+  | 'agent_notice';
 
 export interface ConversationEvent {
   id: string;
@@ -563,13 +564,44 @@ export interface PlanningEnvelope {
     disabledReason: string | null;
     modelId?: string | null;
     route?: { modelId: string; modelVersion: string; channelName: string; channelId: string } | null;
-    limits: { conversationCostLimitMinor: number; turnCostLimitMinor: number; maxToolCallsPerTurn: number };
+    limits: { conversationCostLimitMinor: number; turnCostLimitMinor: number; maxToolCallsPerTurn: number; maxOutputTokens?: number; turnTimeoutMs?: number; maxContextChars?: number; contextWindow?: number; autoCompactThreshold?: number; autoCompactEnabled?: boolean };
   };
   autoApprovePaid?: boolean;
   conversationBudget: { allowed: boolean; reason: string | null };
   conversationPlanningCostMinor: number;
   agentEnabled: boolean;
   disabledReason?: string;
+}
+
+export interface ResolvedModelMetadata {
+  contextWindow: number;
+  maxOutputTokens: number;
+  inputModalities: string[];
+  reasoning: boolean;
+  toolCall: boolean;
+  autoCompactThreshold: number;
+  autoCompactEnabled: boolean;
+  source: 'user' | 'models.dev-cache' | 'models.dev-snapshot' | 'default' | string;
+  sourceModelId: string | null;
+  provider: string | null;
+  fetchedAt: string | null;
+}
+
+export interface ModelMetadataLookupResponse {
+  modelId: string;
+  meta: ResolvedModelMetadata;
+  effective: ResolvedModelMetadata;
+  catalogStats: { modelCount: number; cachedCount: number; snapshotCapturedAt: string; snapshotModelCount: number };
+}
+
+export interface ConversationContextState {
+  contextSummary: string;
+  contextSummaryUptoSeq: number;
+  contextCompactionCount: number;
+  totalMessages: number;
+  autoCompactEnabled: boolean;
+  autoCompactThreshold: number;
+  resolvedModel: ResolvedModelMetadata | null;
 }
 
 export interface BudgetExceededDetails {

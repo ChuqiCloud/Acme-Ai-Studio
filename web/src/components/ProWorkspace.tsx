@@ -507,6 +507,10 @@ export function ProWorkspace({ projectId }: { projectId: string }): JSX.Element 
             <button type="button" role="tab" aria-selected={filter === 'review'} tabIndex={filter === 'review' ? 0 : -1} className={filter === 'review' ? 'on' : ''} onClick={() => setFilter('review')}>有候选/入剪</button>
             <button type="button" role="tab" aria-selected={filter === 'all'} tabIndex={filter === 'all' ? 0 : -1} className={filter === 'all' ? 'on' : ''} onClick={() => setFilter('all')}>全部镜头（{shots.length}）</button>
           </span>
+          <button type="button" className="flat" onClick={() => useStudio.getState().setPanel('image-studio')}>图片工作区</button>
+          <button type="button" className="flat" onClick={() => useStudio.getState().setPanel('storyboard')}>分镜三视图</button>
+          <button type="button" className="flat" onClick={() => useStudio.getState().setPanel('compare')}>多模型对比</button>
+          <button type="button" className="flat" onClick={() => useStudio.getState().setPanel('skill-studio')}>Skill 市场</button>
           <button type="button" className="flat" onClick={() => void refresh()}>刷新</button>
         </div>
       </header>

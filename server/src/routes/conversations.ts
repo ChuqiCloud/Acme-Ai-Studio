@@ -33,6 +33,8 @@ import {
 } from '../domain/conversations.js';
 import { runPlanningTurn } from '../domain/agent.js';
 import { listAgentModelCandidates, selectAgentModel } from '../domain/agent-model-setup.js';
+import { compactConversationNow } from '../domain/context-compaction.js';
+import { resolveModelMetadata } from '../domain/model-metadata.js';
 import { STUDIO_TOOL_CATALOG, TOOL_NAME_LABELS, decideActionRequest, listActionRequests, readSkillDocuments } from '../domain/agent-actions.js';
 import { readGenerationStatus } from '../domain/agent-harness.js';
 import { forceCancelJobLocal, getJobRecord, nudgeJobsDueNow, notifyWorkerWake } from '../domain/jobs.js';
@@ -137,7 +139,7 @@ function parseConfigBody(body: Record<string, unknown>): {
     if (value !== null && typeof value !== 'string') throw new DomainError('VALIDATION_FAILED', field + ' must be a string or null');
     (input as Record<string, unknown>)[field] = value;
   }
-  const intFields: Array<keyof PlanningLimits> = ['conversationCostLimitMinor', 'turnCostLimitMinor', 'maxContextChars', 'maxToolCallsPerTurn', 'maxOutputTokens', 'turnTimeoutMs'];
+  const intFields: Array<keyof PlanningLimits> = ['conversationCostLimitMinor', 'turnCostLimitMinor', 'maxContextChars', 'maxToolCallsPerTurn', 'maxOutputTokens', 'turnTimeoutMs', 'contextWindow'];
   for (const field of intFields) {
     if (body[field] === undefined) continue;
     const value = body[field];
@@ -147,6 +149,14 @@ function parseConfigBody(body: Record<string, unknown>): {
   if (body.autoApprovePaid !== undefined) {
     if (typeof body.autoApprovePaid !== 'boolean') throw new DomainError('VALIDATION_FAILED', 'autoApprovePaid must be a boolean');
     input.autoApprovePaid = body.autoApprovePaid;
+  }
+  if (body.autoCompactEnabled !== undefined) {
+    if (typeof body.autoCompactEnabled !== 'boolean') throw new DomainError('VALIDATION_FAILED', 'autoCompactEnabled must be a boolean');
+    input.autoCompactEnabled = body.autoCompactEnabled;
+  }
+  if (body.autoCompactThreshold !== undefined) {
+    if (typeof body.autoCompactThreshold !== 'number' || !Number.isFinite(body.autoCompactThreshold)) throw new DomainError('VALIDATION_FAILED', 'autoCompactThreshold must be a number between 0.1 and 0.95');
+    input.autoCompactThreshold = body.autoCompactThreshold;
   }
   return { input };
 }
@@ -298,6 +308,48 @@ export function registerConversationRoutes(app: FastifyInstance, database: Datab
     const actor = requireActor(request);
     const { conversationId } = request.params as { conversationId: string };
     return archiveConversation(database, actor, conversationId);
+  });
+
+  app.get('/v1/conversations/:conversationId/context', async (request) => {
+    const actor = requireActor(request);
+    const { conversationId } = request.params as { conversationId: string };
+    const { conversation } = await requireConversationAccess(database, actor, conversationId, 'read');
+    const cfg = await getPlanningConfig(database).catch(() => null);
+    const modelId = cfg?.modelId ?? null;
+    const resolved = modelId ? await resolveModelMetadata(database, modelId, {
+      planningContextWindow: cfg?.limits.contextWindow,
+      planningMaxOutputTokens: cfg?.limits.maxOutputTokens,
+      planningAutoCompactThreshold: cfg?.limits.autoCompactThreshold,
+      planningAutoCompactEnabled: cfg?.limits.autoCompactEnabled,
+    }).catch(() => null) : null;
+    const rows = await database.query<{ n: number | string }>(
+      'SELECT COUNT(*) AS n FROM conversation_message WHERE conversation_id = ? AND (turn_id IS NULL OR turn_id IN (SELECT id FROM conversation_turn WHERE conversation_id = ? AND superseded_at IS NULL))',
+      [conversationId, conversationId],
+    ).catch(() => ({ rows: [{ n: 0 }] }));
+    return {
+      contextSummary: (conversation as { contextSummary?: string }).contextSummary ?? '',
+      contextSummaryUptoSeq: (conversation as { contextSummaryUptoSeq?: number }).contextSummaryUptoSeq ?? 0,
+      contextCompactionCount: (conversation as { contextCompactionCount?: number }).contextCompactionCount ?? 0,
+      totalMessages: Number(rows.rows[0]?.n ?? 0),
+      autoCompactEnabled: cfg?.limits.autoCompactEnabled ?? true,
+      autoCompactThreshold: cfg?.limits.autoCompactThreshold ?? 0.8,
+      resolvedModel: resolved,
+    };
+  });
+
+  app.post('/v1/conversations/:conversationId/compact', async (request) => {
+    const actor = requireActor(request);
+    const { conversationId } = request.params as { conversationId: string };
+    await requireConversationAccess(database, actor, conversationId, 'content_write');
+    const body = request.body === undefined || request.body === null ? {} : bodyObject(request.body);
+    const keepRecent = typeof body.keepRecentMessages === 'number' ? body.keepRecentMessages : 8;
+    if (!Number.isSafeInteger(keepRecent) || keepRecent < 0 || keepRecent > 200) {
+      throw new DomainError('VALIDATION_FAILED', 'keepRecentMessages must be an integer between 0 and 200');
+    }
+    return compactConversationNow(database, conversationId, {
+      keepRecentMessages: keepRecent,
+      ...(typeof body.focus === 'string' ? { focus: body.focus.slice(0, 500) } : {}),
+    });
   });
 
   // ---- authoritative shot scope (P2-03) ----

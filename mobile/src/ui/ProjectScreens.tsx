@@ -58,6 +58,8 @@ export interface ShotListScreenProps {
   onOpenUpload(): void;
   onOpenNotifications(): void;
   onOpenSync(): void;
+  /** preview.17: opens the native multi-shot review screen for this project. */
+  onOpenMultiReview?: () => void;
   onBack(): void;
 }
 
@@ -111,6 +113,11 @@ export function ShotListScreen(props: ShotListScreenProps) {
         <Pressable style={styles.action} onPress={props.onOpenSync} accessibilityRole="button" accessibilityLabel="组合与设定，与电脑端同步">
           <Text style={styles.actionText}>组合与设定</Text>
         </Pressable>
+        {props.onOpenMultiReview === undefined ? null : (
+          <Pressable style={[styles.action, styles.actionAccent]} onPress={props.onOpenMultiReview} accessibilityRole="button" accessibilityLabel="多镜审片">
+            <Text style={styles.actionAccentText}>多镜审片</Text>
+          </Pressable>
+        )}
       </View>
       {error === null ? null : <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
       {shots.length === 0 ? <Text style={styles.muted}>这个项目还没有镜头。</Text> : null}
@@ -135,9 +142,11 @@ const styles = StyleSheet.create({
   backBtn: { minHeight: theme.touch.minHeight, minWidth: theme.touch.minWidth, justifyContent: 'center' },
   backText: { color: theme.color.accent, fontSize: theme.font.md },
   title: { color: theme.color.text, fontSize: theme.font.lg, fontWeight: '700', flex: 1 },
-  actionRow: { flexDirection: 'row', gap: theme.space.md, marginBottom: theme.space.md },
-  action: { flex: 1, backgroundColor: theme.color.surface, borderWidth: 1, borderColor: theme.color.border, borderRadius: theme.radius.sm, minHeight: theme.touch.minHeight, alignItems: 'center', justifyContent: 'center' },
-  actionText: { color: theme.color.text, fontSize: theme.font.md, fontWeight: '600' },
+  actionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.space.sm, marginBottom: theme.space.md },
+  action: { flexGrow: 1, flexBasis: 72, backgroundColor: theme.color.surface, borderWidth: 1, borderColor: theme.color.border, borderRadius: theme.radius.sm, minHeight: theme.touch.minHeight, alignItems: 'center', justifyContent: 'center', paddingHorizontal: theme.space.xs },
+  actionAccent: { borderColor: theme.color.accent, backgroundColor: '#17314d' },
+  actionText: { color: theme.color.text, fontSize: theme.font.sm, fontWeight: '600' },
+  actionAccentText: { color: theme.color.accent, fontSize: theme.font.sm, fontWeight: '700' },
   card: { backgroundColor: theme.color.surface, borderRadius: theme.radius.sm, padding: theme.space.md, marginBottom: theme.space.sm, borderWidth: 1, borderColor: theme.color.border, minHeight: theme.touch.minHeight },
   cardTitle: { color: theme.color.text, fontSize: theme.font.md, fontWeight: '700', flexShrink: 1 },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: theme.space.sm },

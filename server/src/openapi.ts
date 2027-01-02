@@ -1551,6 +1551,24 @@ export function buildOpenApi(version: string) {
           },
         },
       },
+      '/v1/admin/capabilities/{capabilityId}/model-context': {
+        patch: {
+          operationId: 'updateCapabilityModelContext',
+          summary: 'Update model context window, max output tokens and auto-compaction settings (merges limits).',
+          parameters: [{ name: 'capabilityId', in: 'path', required: true, schema: { type: 'string' } }],
+          requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/ModelContextLimitsPatch' } } } },
+          responses: { '200': { description: 'Capability updated', content: json('Capability') } },
+        },
+      },
+      '/v1/admin/capabilities/{capabilityId}/apply-model-metadata': {
+        post: {
+          operationId: 'applyModelMetadataDefaults',
+          summary: 'Smart-fill model context defaults from models.dev metadata (cache or built-in snapshot).',
+          parameters: [{ name: 'capabilityId', in: 'path', required: true, schema: { type: 'string' } }],
+          requestBody: { required: false, content: { 'application/json': { schema: { type: 'object' } } } },
+          responses: { '200': { description: 'Capability updated', content: json('Capability') } },
+        },
+      },
       '/v1/admin/capabilities/{capabilityId}/status': {
         post: {
           operationId: 'setCapabilityStatus',
@@ -1562,6 +1580,22 @@ export function buildOpenApi(version: string) {
             '400': { description: 'Validation failed', content: json('ErrorEnvelope') },
             '404': { description: 'Capability not found', content: json('ErrorEnvelope') },
           },
+        },
+      },
+      '/v1/admin/model-metadata/lookup': {
+        get: {
+          operationId: 'lookupModelMetadata',
+          summary: 'Look up public model context metadata (user limits > cache > models.dev snapshot > default).',
+          parameters: [{ name: 'modelId', in: 'query', required: false, schema: { type: 'string' } }, { name: 'capabilityId', in: 'query', required: false, schema: { type: 'string' } }],
+          responses: { '200': { description: 'Model metadata', content: { 'application/json': { schema: { type: 'object' } } } } },
+        },
+      },
+      '/v1/admin/model-metadata/sync': {
+        post: {
+          operationId: 'syncModelMetadata',
+          summary: 'Sync public model metadata from models.dev into local cache (falls back to built-in snapshot on failure).',
+          requestBody: { required: false, content: { 'application/json': { schema: { type: 'object' } } } },
+          responses: { '200': { description: 'Sync result', content: { 'application/json': { schema: { type: 'object' } } } } },
         },
       },
       '/v1/admin/contracts/definitions': {
@@ -2283,6 +2317,23 @@ export function buildOpenApi(version: string) {
           },
         },
       },
+      '/v1/conversations/{conversationId}/context': {
+        get: {
+          operationId: 'getConversationContextSummary',
+          summary: 'Read persisted cross-turn context summary cursor and resolved model context metadata.',
+          parameters: [{ name: 'conversationId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: { '200': { description: 'Context summary state', content: json('ConversationContextSummary') } },
+        },
+      },
+      '/v1/conversations/{conversationId}/compact': {
+        post: {
+          operationId: 'compactConversationContext',
+          summary: 'Manually compact older uncompacted history into a persisted local summary without deleting messages.',
+          parameters: [{ name: 'conversationId', in: 'path', required: true, schema: { type: 'string' } }],
+          requestBody: { required: false, content: { 'application/json': { schema: { type: 'object', properties: { keepRecentMessages: { type: 'integer' }, focus: { type: 'string' } } } } } },
+          responses: { '200': { description: 'Compaction result', content: json('ConversationCompactionResult') } },
+        },
+      },
       '/v1/conversations/{conversationId}/archive': {
         post: {
           operationId: 'archiveConversation',
@@ -2758,6 +2809,7 @@ export function buildOpenApi(version: string) {
             rateTableVersion: { type: ['string', 'null'] },
             dataPolicy: { type: 'object' },
             status: { enum: ['active', 'disabled'] },
+            apiKey: { type: 'string', description: 'Optional new API key to set/rotate atomically with channel config; never returned.' },
             createdAt: { type: 'string' },
             updatedAt: { type: 'string' },
           },
@@ -2953,6 +3005,9 @@ export function buildOpenApi(version: string) {
             lastVerifiedAt: { type: ['string', 'null'] },
             passedTests: { type: 'array', items: { type: 'string' } },
             limits: { type: 'object' },
+            contextWindow: { type: ['integer', 'null'] }, maxOutputTokens: { type: ['integer', 'null'] },
+            autoCompactThreshold: { type: ['number', 'null'] }, autoCompactEnabled: { type: 'boolean' },
+            supportsVision: { type: 'boolean' }, supportsReasoning: { type: 'boolean' }, applySmartDefaults: { type: 'boolean' },
             trialProjectIds: { type: 'array', items: { type: 'string' } },
             createdAt: { type: 'string' },
             updatedAt: { type: 'string' },
@@ -5639,6 +5694,7 @@ export function buildOpenApi(version: string) {
             id: { type: 'string' }, projectId: { type: 'string' }, episodeId: { type: ['string', 'null'] },
             title: { type: 'string' }, createdBy: { type: ['string', 'null'] },
             status: { enum: ['active', 'archived'] }, contextVersion: { type: 'integer' },
+            contextSummary: { type: 'string' }, contextSummaryUptoSeq: { type: 'integer' }, contextCompactionCount: { type: 'integer' },
             lastPlanId: { type: ['string', 'null'] }, nextEventSeq: { type: 'integer' },
             shotScopeMode: { enum: ['project', 'shots'] },
             shotScopeIds: { type: 'array', items: { type: 'string' } },
@@ -5916,11 +5972,12 @@ export function buildOpenApi(version: string) {
             operation: { type: 'string' },
             limits: {
               type: 'object', additionalProperties: false,
-              required: ['conversationCostLimitMinor', 'turnCostLimitMinor', 'maxContextChars', 'maxToolCallsPerTurn', 'maxOutputTokens', 'turnTimeoutMs'],
+              required: ['conversationCostLimitMinor', 'turnCostLimitMinor', 'maxContextChars', 'maxToolCallsPerTurn', 'maxOutputTokens', 'turnTimeoutMs', 'contextWindow', 'autoCompactThreshold', 'autoCompactEnabled'],
               properties: {
                 conversationCostLimitMinor: { type: 'integer' }, turnCostLimitMinor: { type: 'integer' },
                 maxContextChars: { type: 'integer' }, maxToolCallsPerTurn: { type: 'integer' },
                 maxOutputTokens: { type: 'integer' }, turnTimeoutMs: { type: 'integer' },
+                contextWindow: { type: 'integer' }, autoCompactThreshold: { type: 'number' }, autoCompactEnabled: { type: 'boolean' },
               },
             },
             updatedBy: { type: ['string', 'null'] }, updatedAt: { type: ['string', 'null'] },
@@ -6015,6 +6072,31 @@ export function buildOpenApi(version: string) {
             conversationCostLimitMinor: { type: 'integer' }, turnCostLimitMinor: { type: 'integer' },
             maxContextChars: { type: 'integer' }, maxToolCallsPerTurn: { type: 'integer' },
             maxOutputTokens: { type: 'integer' }, turnTimeoutMs: { type: 'integer' },
+            contextWindow: { type: 'integer' }, autoCompactThreshold: { type: 'number' }, autoCompactEnabled: { type: 'boolean' },
+          },
+        },
+        ModelContextLimitsPatch: {
+          type: 'object', additionalProperties: false,
+          properties: {
+            contextWindow: { type: ['integer', 'null'] }, maxOutputTokens: { type: ['integer', 'null'] },
+            autoCompactThreshold: { type: ['number', 'null'] }, autoCompactEnabled: { type: 'boolean' },
+            supportsVision: { type: 'boolean' }, supportsReasoning: { type: 'boolean' }, applySmartDefaults: { type: 'boolean' },
+          },
+        },
+        ConversationContextSummary: {
+          type: 'object',
+          properties: {
+            contextSummary: { type: 'string' }, contextSummaryUptoSeq: { type: 'integer' },
+            contextCompactionCount: { type: 'integer' }, totalMessages: { type: 'integer' },
+            autoCompactEnabled: { type: 'boolean' }, autoCompactThreshold: { type: 'number' },
+            resolvedModel: { type: ['object', 'null'] },
+          },
+        },
+        ConversationCompactionResult: {
+          type: 'object',
+          properties: {
+            summary: { type: 'string' }, uptoSeq: { type: 'integer' }, compactedCount: { type: 'integer' },
+            beforeChars: { type: 'integer' }, afterChars: { type: 'integer' },
           },
         },
         PlanningConfigAuditList: {

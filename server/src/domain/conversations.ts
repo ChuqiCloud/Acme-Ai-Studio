@@ -61,6 +61,7 @@ export const CONVERSATION_EVENT_TYPES = [
   'action_decided',
   'question_requested',
   'question_answered',
+  'agent_notice',
 ] as const;
 export type ConversationEventType = (typeof CONVERSATION_EVENT_TYPES)[number];
 
@@ -82,8 +83,14 @@ export interface PlanningLimits {
   maxToolCallsPerTurn: number;
   /** Maximum assistant output tokens per turn. */
   maxOutputTokens: number;
-  /** Planning turn timeout in milliseconds. */
+  /** Max model idle time (ms) without any streamed output before a turn is aborted (also caps tool execution when idle). */
   turnTimeoutMs: number;
+  /** Model context window in tokens; 0 means auto-follow model metadata (models.dev / explicit model setting). */
+  contextWindow: number;
+  /** Fraction of context window (0.1-0.95) that triggers automatic cross-turn history compaction. */
+  autoCompactThreshold: number;
+  /** Whether cross-turn automatic history compaction is enabled. */
+  autoCompactEnabled: boolean;
 }
 
 export const DEFAULT_PLANNING_LIMITS: PlanningLimits = {
@@ -91,8 +98,11 @@ export const DEFAULT_PLANNING_LIMITS: PlanningLimits = {
   turnCostLimitMinor: 0,
   maxContextChars: 24000,
   maxToolCallsPerTurn: 8,
-  maxOutputTokens: 2048,
-  turnTimeoutMs: 60000,
+  maxOutputTokens: 32768,
+  turnTimeoutMs: 1800000,
+  contextWindow: 0,
+  autoCompactThreshold: 0.8,
+  autoCompactEnabled: true,
 };
 
 export interface PlanningSubscription {
@@ -134,6 +144,10 @@ export interface ConversationRecord {
   createdBy: string | null;
   status: ConversationStatus;
   contextVersion: number;
+  /** Persisted cross-turn summary of compacted history prefix (original messages remain untouched). */
+  contextSummary?: string;
+  contextSummaryUptoSeq?: number;
+  contextCompactionCount?: number;
   /** 'project' authorizes every shot in the project; 'shots' authorizes exactly shotScopeIds. */
   shotScopeMode: 'project' | 'shots';
   shotScopeIds: string[];
@@ -315,6 +329,7 @@ interface ConversationRow {
   workspace_focus_json?: string | null;
   id: string; project_id: string; episode_id: string | null; title: string; created_by: string | null;
   status: string; context_version: number | string; last_plan_id: string | null; next_event_seq: number | string;
+  context_summary?: string | null; context_summary_upto_seq?: number | string | null; context_compaction_count?: number | string | null;
   shot_scope_mode: string; shot_scope_ids: unknown;
   planning_cost_minor: number | string; planning_tokens_in: number | string; planning_tokens_out: number | string;
   created_at: string | Date; updated_at: string | Date;
@@ -330,6 +345,9 @@ function mapConversation(row: ConversationRow): ConversationRecord {
     createdBy: row.created_by,
     status: row.status as ConversationStatus,
     contextVersion: toNumber(row.context_version),
+    contextSummary: typeof row.context_summary === 'string' ? row.context_summary : '',
+    contextSummaryUptoSeq: toNumber(row.context_summary_upto_seq ?? 0),
+    contextCompactionCount: toNumber(row.context_compaction_count ?? 0),
     shotScopeMode: row.shot_scope_mode === 'shots' ? 'shots' : 'project',
     shotScopeIds: parseJsonArray(row.shot_scope_ids),
     lastPlanId: row.last_plan_id,
@@ -1286,7 +1304,7 @@ export async function buildProjectContextSnapshot(
   const shotClause = input.shotIds === undefined ? '' : (input.shotIds.length === 0 ? ' AND 1 = 0' : ' AND id IN (' + input.shotIds.map(() => '?').join(', ') + ')');
   const shotParams: unknown[] = input.shotIds === undefined ? [] : [...input.shotIds];
   const shots = await db.query<{ id: string; shot_no: number | string; title: string; status: string; shot_size: string | null; camera_move: string | null; duration_frames: number | string }>(
-    'SELECT id, shot_no, title, status, shot_size, camera_move, duration_frames FROM shot WHERE project_id = ?' + shotClause + ' ORDER BY shot_no ASC LIMIT 200',
+    "SELECT id, shot_no, title, status, shot_size, camera_move, duration_frames FROM shot WHERE project_id = ? AND status <> 'archived'" + shotClause + ' ORDER BY shot_no ASC LIMIT 200',
     [input.projectId, ...shotParams],
   );
   const assets = await db.query<{ id: string; kind: string; name: string }>('SELECT id, kind, name FROM asset WHERE project_id = ? ORDER BY created_at ASC LIMIT 200', [input.projectId]);
@@ -1395,6 +1413,7 @@ interface PlanningConfigRow {
   conversation_cost_limit_minor: number | string; turn_cost_limit_minor: number | string;
   max_context_chars: number | string; max_tool_calls_per_turn: number | string;
   max_output_tokens: number | string; turn_timeout_ms: number | string;
+  context_window?: number | string | null; auto_compact_threshold?: number | string | null; auto_compact_enabled?: number | string | null;
   auto_approve_paid?: number | string | null;
   updated_by: string | null; updated_at: string | Date;
 }
@@ -1421,6 +1440,9 @@ function mapPlanningConfig(row: PlanningConfigRow | undefined): PlanningConfigRe
       maxToolCallsPerTurn: toNumber(row.max_tool_calls_per_turn),
       maxOutputTokens: toNumber(row.max_output_tokens),
       turnTimeoutMs: toNumber(row.turn_timeout_ms),
+      contextWindow: row.context_window !== undefined && row.context_window !== null ? Math.max(0, toNumber(row.context_window)) : DEFAULT_PLANNING_LIMITS.contextWindow,
+      autoCompactThreshold: row.auto_compact_threshold !== undefined && row.auto_compact_threshold !== null ? Math.min(0.95, Math.max(0.1, toNumber(row.auto_compact_threshold) / 100)) : DEFAULT_PLANNING_LIMITS.autoCompactThreshold,
+      autoCompactEnabled: row.auto_compact_enabled === undefined || row.auto_compact_enabled === null ? DEFAULT_PLANNING_LIMITS.autoCompactEnabled : toNumber(row.auto_compact_enabled) === 1,
     },
     updatedBy: row.updated_by,
     updatedAt: iso(row.updated_at),
@@ -1459,6 +1481,9 @@ export async function updatePlanningConfig(
     maxToolCallsPerTurn?: number;
     maxOutputTokens?: number;
     turnTimeoutMs?: number;
+    contextWindow?: number;
+    autoCompactThreshold?: number;
+    autoCompactEnabled?: boolean;
     autoApprovePaid?: boolean;
     note?: string;
   },
@@ -1467,6 +1492,12 @@ export async function updatePlanningConfig(
   if (actor.instanceRole !== 'admin') throw new DomainError('FORBIDDEN', 'instance administrator required');
   if (input.autoApprovePaid !== undefined && typeof input.autoApprovePaid !== 'boolean') {
     throw new DomainError('VALIDATION_FAILED', 'autoApprovePaid must be a boolean');
+  }
+  if (input.autoCompactEnabled !== undefined && typeof input.autoCompactEnabled !== 'boolean') {
+    throw new DomainError('VALIDATION_FAILED', 'autoCompactEnabled must be a boolean');
+  }
+  if (input.autoCompactThreshold !== undefined && (typeof input.autoCompactThreshold !== 'number' || !Number.isFinite(input.autoCompactThreshold) || input.autoCompactThreshold < 0.1 || input.autoCompactThreshold > 0.95)) {
+    throw new DomainError('VALIDATION_FAILED', 'autoCompactThreshold must be a number between 0.1 and 0.95');
   }
   const current = await getPlanningConfig(db);
   const clean = (value: string | null | undefined, field: string, max: number): string | null | undefined => {
@@ -1498,6 +1529,9 @@ export async function updatePlanningConfig(
       maxToolCallsPerTurn: input.maxToolCallsPerTurn === undefined ? current.limits.maxToolCallsPerTurn : requireNonNegativeInt(input.maxToolCallsPerTurn, 'maxToolCallsPerTurn'),
       maxOutputTokens: input.maxOutputTokens === undefined ? current.limits.maxOutputTokens : requireNonNegativeInt(input.maxOutputTokens, 'maxOutputTokens', { min: 1 }),
       turnTimeoutMs: input.turnTimeoutMs === undefined ? current.limits.turnTimeoutMs : requireNonNegativeInt(input.turnTimeoutMs, 'turnTimeoutMs', { min: 100 }),
+      contextWindow: input.contextWindow === undefined ? (current.limits.contextWindow ?? DEFAULT_PLANNING_LIMITS.contextWindow) : requireNonNegativeInt(input.contextWindow, 'contextWindow', { min: 0 }),
+      autoCompactThreshold: input.autoCompactThreshold === undefined ? (current.limits.autoCompactThreshold ?? DEFAULT_PLANNING_LIMITS.autoCompactThreshold) : input.autoCompactThreshold,
+      autoCompactEnabled: input.autoCompactEnabled === undefined ? (current.limits.autoCompactEnabled ?? DEFAULT_PLANNING_LIMITS.autoCompactEnabled) : input.autoCompactEnabled,
     },
     updatedBy: actor.userId,
     updatedAt: now.toISOString(),
@@ -1525,7 +1559,7 @@ export async function updatePlanningConfig(
         next.limits.maxToolCallsPerTurn, next.limits.maxOutputTokens, next.limits.turnTimeoutMs, actor.userId, nowIso,
       ],
     );
-    await tx.query('UPDATE agent_planning_config SET auto_approve_paid = ? WHERE id = ?', [next.autoApprovePaid ? 1 : 0, 'default']);
+    await tx.query('UPDATE agent_planning_config SET auto_approve_paid = ?, context_window = ?, auto_compact_threshold = ?, auto_compact_enabled = ? WHERE id = ?', [next.autoApprovePaid ? 1 : 0, next.limits.contextWindow, Math.round(next.limits.autoCompactThreshold * 100), next.limits.autoCompactEnabled ? 1 : 0, 'default']);
     const auditId = randomUUID();
     // Two updates can land in the same millisecond (SQLite stores millisecond text); keep the
     // audit trail strictly ordered by moving created_at past the previous row when needed.
